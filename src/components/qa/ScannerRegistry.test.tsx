@@ -135,7 +135,7 @@ it("uses location then exact unique key disambiguation and keeps provisional/ret
       (unit) => unit.unitId === retired.id,
     ),
   ).toMatchObject({ retired: true });
-  expect(screen.getByRole("img", { name: "Scanner model not confirmed" })).not.toHaveClass("bg-ok");
+  expect(screen.getByRole("img", { name: "No intake folder selected" })).not.toHaveClass("bg-ok");
   expect(screen.queryByText("Daily missing")).toBeNull();
   // Already saved exact-unit evidence is distinct from unidentified legacy data.
   // A blanket provisional suppression would hide this printed exception.

@@ -14,8 +14,6 @@ export function scannerConnection(
 } {
   if (paused) return { state: "paused" as const, label: "Folder access paused" };
   if (group.retired) return { state: "unchecked" as const, label: "Retired scanner" };
-  if (group.provisional || !group.scanner)
-    return { state: "unchecked" as const, label: "Scanner model not confirmed" };
   if (!group.folders.length)
     return { state: "unchecked" as const, label: "No intake folder selected" };
   const checks = group.folders.map((source) => {

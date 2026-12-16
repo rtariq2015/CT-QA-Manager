@@ -432,6 +432,13 @@ it("Save & connect orders actual native CAS, login and exact committed revision 
     expect(qaWritesHeld()).toBe(true);
     return { ok: true };
   });
+  expect(page().getByText(/No separate Save is needed/)).toBeVisible();
+  const action = card(selected.id).getByRole("button", { name: "Save & connect" });
+  expect(
+    card(selected.id).getByLabelText("Password").compareDocumentPosition(action) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  // Unsaved path/account/password are committed by this action alone.
   await connect(selected.id);
   expect(events).toEqual(["settings", "login", "test"]);
   expect(vi.mocked(f.bridge.saveLogin).mock.calls[0]?.[0]).toEqual(f.qa.config.sources[0]);

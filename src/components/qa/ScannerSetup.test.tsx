@@ -541,7 +541,7 @@ it("browser registers a folderless scanner as metadata only and incomplete deskt
     </QaProvider>,
   );
   await waitFor(() => expect(qa.settingsReady).toBe(true));
-  expect(screen.getByText(/saving never creates folders/)).toBeInTheDocument();
+  expect(screen.getByText(/no folders are created/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Browser Xcite");
   await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());

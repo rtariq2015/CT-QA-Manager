@@ -13,6 +13,7 @@ export function ScannerLights() {
     <ul
       className="flex flex-wrap items-center gap-x-4 gap-y-2"
       aria-label="Scanner folder connections"
+      aria-description="Folder access only, not scanner model confirmation or QA results."
     >
       {scanners.map((group) => {
         const status = scannerConnection(group, connection, paused);
@@ -38,11 +39,17 @@ export function ScannerLights() {
               )}
             />
             <span className="font-medium break-words">{group.name}</span>
-            {status.at && (
-              <time className="text-muted-foreground" dateTime={status.at}>
-                {new Date(status.at).toLocaleTimeString()}
-              </time>
-            )}
+            <span className="text-muted-foreground">
+              {status.state === "reachable"
+                ? "Connected"
+                : status.state === "failed"
+                  ? "Check failed"
+                  : status.state === "paused"
+                    ? "Paused"
+                    : group.folders.length
+                      ? "Not checked"
+                      : "No folder"}
+            </span>
           </li>
         );
       })}

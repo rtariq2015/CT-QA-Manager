@@ -647,14 +647,6 @@ function Settings() {
             {outcome(s)!.message}
           </p>
         )}
-        {isDesktop && (
-          <Button
-            disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict || !configured}
-            onClick={() => void save(s.id)}
-          >
-            Save &amp; connect
-          </Button>
-        )}
         {kind === "network" && (
           <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
             <label className="text-sm">
@@ -724,6 +716,14 @@ function Settings() {
             </details>
           </div>
         )}
+        {isDesktop && (
+          <Button
+            disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict || !configured}
+            onClick={() => void save(s.id)}
+          >
+            Save &amp; connect
+          </Button>
+        )}
       </div>
     );
   };
@@ -733,6 +733,7 @@ function Settings() {
       <div className="sticky top-0 z-10 bg-background py-2">
         <PageHeader eyebrow="Settings" title="Settings">
           <Button
+            variant="outline"
             disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
             onClick={() => void save()}
           >
@@ -748,12 +749,13 @@ function Settings() {
         </PageHeader>
       </div>
       <p className="mb-3 text-sm">
-        Scanner, folder, username and schedule edits stay pending until Save. Choose an existing
-        folder; saving never creates folders or checks connections.
+        Scanner, folder, username and schedule edits stay pending until either Save action. Choose
+        an existing folder; no folders are created.
       </p>
       <p className="mb-3 text-sm">
-        Save applies all pending settings. Save &amp; connect then saves the entered login and
-        checks only the chosen folder. Passwords stay on this computer.
+        Save &amp; connect saves all pending settings, saves an entered login and checks only the
+        chosen folder in one action. No separate Save is needed. Use Save all settings for offline
+        changes. Passwords stay on this computer.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">
@@ -973,6 +975,7 @@ function Settings() {
                   </p>
                   <div className="flex gap-2">
                     <Button
+                      variant="outline"
                       onClick={() => void save()}
                       disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict}
                     >
