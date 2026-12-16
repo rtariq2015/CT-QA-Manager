@@ -37,14 +37,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.release }}
       CTQA_RELEASE_SCOPE: folder-copy
-      # Positive fixtures use the runner's explicit temp root, not an 8.3 profile alias.
-      TEMP: ${{ runner.temp }}
-      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Use canonical runner temp for synthetic fixtures
+        shell: pwsh
+        run: |
+          node -e 'const fs=require("node:fs");const p=fs.realpathSync(process.env.RUNNER_TEMP);fs.appendFileSync(process.env.GITHUB_ENV,"TEMP="+p+"\nTMP="+p+"\n");'
       - name: Check draft matches source
         shell: pwsh
         run: |
