@@ -26,10 +26,13 @@ function qaSync(channel, ...args) {
 contextBridge.exposeInMainWorld("ctqaDesktop", {
   readQaState: (legacy) => qaSync("ctqa:readQaState", legacy),
   compareQaState: (expected, values) => qaSync("ctqa:compareQaState", expected, values),
+  // This argument is supplied by main for packaged windows, never by renderer state.
+  ...(!process.argv.includes("--ctqa-portable") ? {
   beginCapture: () => captureInvoke("ctqa:beginCapture", false),
   readCaptureMember: (token, epoch, memberId) => captureInvoke("ctqa:readCaptureMember", false, token, epoch, memberId),
   finishCapture: (token, epoch, digest) => captureInvoke("ctqa:finishCapture", true, token, epoch, digest),
   cancelCapture: (token, epoch) => captureInvoke("ctqa:cancelCapture", true, token, epoch),
+  } : {}),
   assertSetupAvailable: () => ipcRenderer.invoke("ctqa:assertSetupAvailable"),
   setupCapabilities: () => ipcRenderer.invoke("ctqa:setupCapabilities"),
   pickSetupFolder: (purpose) => ipcRenderer.invoke("ctqa:pickSetupFolder", purpose),

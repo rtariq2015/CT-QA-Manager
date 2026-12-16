@@ -26,6 +26,9 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/components/qa/DriveBackup", () => ({ DriveBackup: () => null }));
 import { Route } from "@/routes/settings";
+// These named cases require positive directory-sync setup durability, unavailable on Windows.
+const posixSetup = it.skipIf(process.platform === "win32");
+
 const Settings = (Route as unknown as { component: ComponentType }).component;
 const fixtures: Awaited<ReturnType<typeof setupDesktop>>[] = [];
 afterEach(() => {
@@ -108,102 +111,117 @@ async function preview() {
   );
   await screen.findByText("These exact paths are ready for the pending Save:");
 }
-it("stages details/schedule and explicit read-only intake, previews actual suffixed archive, and saves whole target once", async () => {
-  const f = await start(false);
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
-  change("Scanner name", "New Xcite");
-  change("Scanner location (optional)", "Bay Ridge");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
-  const unitId = document.querySelector<HTMLElement>("[data-unit-id]")!.dataset["unitId"]!;
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
-  change("Monthly due day", "21");
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Scanner folders" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Scanner folders" }));
-  fs.chmodSync(f.folders.second, 0o555);
-  try {
+posixSetup(
+  "stages details/schedule and explicit read-only intake, previews actual suffixed archive, and saves whole target once",
+  async () => {
+    const f = await start(false);
+    fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
+    change("Scanner name", "New Xcite");
+    change("Scanner location (optional)", "Bay Ridge");
+    fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
+    const unitId = document.querySelector<HTMLElement>("[data-unit-id]")!.dataset["unitId"]!;
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
+    change("Monthly due day", "21");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Scanner folders" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Scanner folders" }));
+    fs.chmodSync(f.folders.second, 0o555);
+    try {
+      await choose(rows()[0]!, "existing", f, f.folders.second);
+      expect(f.qa.config.units).toHaveLength(0);
+      expect(fs.existsSync(f.library)).toBe(false);
+      await preview();
+      expect(fs.existsSync(f.library)).toBe(false);
+      const request = vi.mocked(f.bridge.previewSetup!).mock.calls[0]![0],
+        target = parseSettingsJson(request.target),
+        unit = target.units[0]!;
+      expect(unit.id).toBe(unitId);
+      expect(unit.archiveRoot).toContain(unitId.slice(5));
+      expect(unit.archiveRoot).toMatch(/New-Xcite--Bay-Ridge/);
+      expect(screen.getByText(`Reports arrive here: ${f.folders.second}`)).toBeInTheDocument();
+      expect(
+        screen.getByText(`New saved copies go here: ${path.join(f.library, unit.archiveRoot)}`),
+      ).toBeInTheDocument();
+      await act(async () =>
+        screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click(),
+      );
+      await waitFor(() => expect(f.qa.config.units).toHaveLength(1));
+      expect(f.native.read()).toBe(request.target);
+      expect(f.qa.config.dueDay).toBe(21);
+      expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
+      expect(f.qa.config.sources[0]?.bindingRevision).toBe(1);
+      expect(vi.mocked(f.bridge.beginSetup!)).toHaveBeenCalledTimes(1);
+      expect(fs.readdirSync(path.join(f.library, unit.archiveRoot))).toEqual([]);
+      expect(fs.readdirSync(f.folders.second)).toEqual(["sentinel.txt"]);
+      expect(fs.statSync(f.folders.second).mode & 0o222).toBe(0);
+      expect(localStorage.getItem("qa-filings")).toBe('{"r42":"Monthly","__proto__":"Other"}');
+      expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+      expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
+    } finally {
+      fs.chmodSync(f.folders.second, 0o755);
+    }
+  },
+);
+posixSetup(
+  "binding-only existing-unit rebind uses D with revision2, no bootstrap or intake mutation; cancelled/denied picks retain draft",
+  async () => {
+    const f = await start(),
+      source = f.initial.sources[0]!,
+      sentinel = fs.readFileSync(path.join(f.folders.second, "sentinel.txt"));
+    change("Scanner display name", "Renamed pending");
+    await choose(rows()[0]!, "existing", f, null);
+    expect(within(rows()[0]!).getByLabelText("Folder path")).toHaveValue(source.path);
+    await choose(rows()[0]!, "existing", f, Error("Synthetic picker denied"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Synthetic picker denied");
     await choose(rows()[0]!, "existing", f, f.folders.second);
-    expect(f.qa.config.units).toHaveLength(0);
-    expect(fs.existsSync(f.library)).toBe(false);
     await preview();
-    expect(fs.existsSync(f.library)).toBe(false);
-    const request = vi.mocked(f.bridge.previewSetup!).mock.calls[0]![0],
-      target = parseSettingsJson(request.target),
-      unit = target.units[0]!;
-    expect(unit.id).toBe(unitId);
-    expect(unit.archiveRoot).toContain(unitId.slice(5));
-    expect(unit.archiveRoot).toMatch(/New-Xcite--Bay-Ridge/);
-    expect(screen.getByText(`Reports arrive here: ${f.folders.second}`)).toBeInTheDocument();
-    expect(
-      screen.getByText(`New saved copies go here: ${path.join(f.library, unit.archiveRoot)}`),
-    ).toBeInTheDocument();
+    const request = vi.mocked(f.bridge.previewSetup!).mock.calls.at(-1)![0],
+      target = parseSettingsJson(request.target);
+    expect(target.sources[0]?.id).toBe(source.id);
+    expect(target.sources[0]?.bindingRevision).toBe(2);
+    expect(screen.getByText(/No new library folders are created/)).toBeInTheDocument();
     await act(async () =>
       screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click(),
     );
-    await waitFor(() => expect(f.qa.config.units).toHaveLength(1));
+    await waitFor(() => expect(f.qa.config.sources[0]?.path).toBe(f.folders.second));
     expect(f.native.read()).toBe(request.target);
-    expect(f.qa.config.dueDay).toBe(21);
-    expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
-    expect(f.qa.config.sources[0]?.bindingRevision).toBe(1);
-    expect(vi.mocked(f.bridge.beginSetup!)).toHaveBeenCalledTimes(1);
-    expect(fs.readdirSync(path.join(f.library, unit.archiveRoot))).toEqual([]);
-    expect(fs.readdirSync(f.folders.second)).toEqual(["sentinel.txt"]);
-    expect(fs.statSync(f.folders.second).mode & 0o222).toBe(0);
-    expect(localStorage.getItem("qa-filings")).toBe('{"r42":"Monthly","__proto__":"Other"}');
-    expect(f.bridge.saveLogin).not.toHaveBeenCalled();
-    expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
-  } finally {
-    fs.chmodSync(f.folders.second, 0o755);
-  }
-});
-it("binding-only existing-unit rebind uses D with revision2, no bootstrap or intake mutation; cancelled/denied picks retain draft", async () => {
-  const f = await start(),
-    source = f.initial.sources[0]!,
-    sentinel = fs.readFileSync(path.join(f.folders.second, "sentinel.txt"));
-  change("Scanner display name", "Renamed pending");
-  await choose(rows()[0]!, "existing", f, null);
-  expect(within(rows()[0]!).getByLabelText("Folder path")).toHaveValue(source.path);
-  await choose(rows()[0]!, "existing", f, Error("Synthetic picker denied"));
-  expect(screen.getByRole("alert")).toHaveTextContent("Synthetic picker denied");
-  await choose(rows()[0]!, "existing", f, f.folders.second);
-  await preview();
-  const request = vi.mocked(f.bridge.previewSetup!).mock.calls.at(-1)![0],
-    target = parseSettingsJson(request.target);
-  expect(target.sources[0]?.id).toBe(source.id);
-  expect(target.sources[0]?.bindingRevision).toBe(2);
-  expect(screen.getByText(/No new library folders are created/)).toBeInTheDocument();
-  await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
-  await waitFor(() => expect(f.qa.config.sources[0]?.path).toBe(f.folders.second));
-  expect(f.native.read()).toBe(request.target);
-  expect(f.qa.config.sources[0]?.bindingRevision).toBe(2);
-  expect(f.qa.config.units[0]?.archiveRoot).toBe(f.initial.units[0]?.archiveRoot);
-  expect(fs.existsSync(f.library)).toBe(false);
-  expect(fs.readFileSync(path.join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
-});
-it("managed selection preview invalidates on changed details, Cancel revokes without creation, and ordinary rename avoids D", async () => {
-  const f = await start();
-  await waitFor(() =>
-    expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeEnabled(),
-  );
-  await choose(rows()[0]!, "managed", f, f.folders.extra);
-  await preview();
-  expect(fs.existsSync(path.join(f.folders.extra, f.initial.units[0]!.archiveRoot))).toBe(false);
-  change("Scanner display name", "Pending rename");
-  await waitFor(() =>
-    expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull(),
-  );
-  await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
-  expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-  expect(screen.getByRole("alert")).toHaveTextContent(/Preview/);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
-  expect(fs.existsSync(path.join(f.folders.extra, f.initial.units[0]!.archiveRoot))).toBe(false);
-  change("Scanner display name", "Metadata only");
-  const prepared = vi.mocked(f.bridge.previewSetup!).mock.calls.length;
-  await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
-  await waitFor(() => expect(f.qa.config.units[0]?.name).toBe("Metadata only"));
-  expect(vi.mocked(f.bridge.previewSetup!).mock.calls).toHaveLength(prepared);
-  expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-});
+    expect(f.qa.config.sources[0]?.bindingRevision).toBe(2);
+    expect(f.qa.config.units[0]?.archiveRoot).toBe(f.initial.units[0]?.archiveRoot);
+    expect(fs.existsSync(f.library)).toBe(false);
+    expect(fs.readFileSync(path.join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
+  },
+);
+posixSetup(
+  "managed selection preview invalidates on changed details, Cancel revokes without creation, and ordinary rename avoids D",
+  async () => {
+    const f = await start();
+    await waitFor(() =>
+      expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeEnabled(),
+    );
+    await choose(rows()[0]!, "managed", f, f.folders.extra);
+    await preview();
+    expect(fs.existsSync(path.join(f.folders.extra, f.initial.units[0]!.archiveRoot))).toBe(false);
+    change("Scanner display name", "Pending rename");
+    await waitFor(() =>
+      expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull(),
+    );
+    await act(async () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click(),
+    );
+    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Preview/);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
+    expect(fs.existsSync(path.join(f.folders.extra, f.initial.units[0]!.archiveRoot))).toBe(false);
+    change("Scanner display name", "Metadata only");
+    const prepared = vi.mocked(f.bridge.previewSetup!).mock.calls.length;
+    await act(async () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click(),
+    );
+    await waitFor(() => expect(f.qa.config.units[0]?.name).toBe("Metadata only"));
+    expect(vi.mocked(f.bridge.previewSetup!).mock.calls).toHaveLength(prepared);
+    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
+  },
+);
 it("desktop missing D APIs refuses a new root without ordinary CAS; browser Save is metadata-only", async () => {
   const f = await start(false),
     before = f.native.read();
@@ -216,7 +234,7 @@ it("desktop missing D APIs refuses a new root without ordinary CAS; browser Save
   expect(f.native.read()).toBe(before);
   expect(f.qa.config.units).toHaveLength(0);
 });
-it.each(["native", "cleanup"])(
+posixSetup.each(["native", "cleanup"])(
   "failed %s setup save keeps pending draft and pauses, never announces completion",
   async (failure) => {
     const f = await start();
@@ -239,7 +257,7 @@ it.each(["native", "cleanup"])(
     ).toBe(true);
   },
 );
-it.each(["link", "rebind"] as const)(
+posixSetup.each(["link", "rebind"] as const)(
   "actual zero-root %s pre/postcommit recovery retains IDs, exact filings and untouched intake bytes",
   async (mode) => {
     for (const phase of ["native", "committed"]) {
@@ -357,112 +375,126 @@ it("browser registers a folderless scanner as metadata only and incomplete deskt
     "Scanner settings registered in this browser. No computer folders were created or granted access.",
   );
 });
-it("unsupported managed capability offers existing selection without promising Windows folder creation", async () => {
-  const f = await start(true, true);
-  await screen.findByText(
-    "This desktop build cannot create folders on this computer. Choose an existing folder instead.",
-  );
-  expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeDisabled();
-  expect(within(rows()[0]!).getByRole("button", { name: /^Choose existing/ })).toBeEnabled();
-  await choose(rows()[0]!, "existing", f, f.folders.second);
-  await preview();
-  expect(fs.existsSync(f.library)).toBe(false);
-});
-it("managed Save creates exactly the previewed dedicated child, leaves parent bytes and old archive root unchanged", async () => {
-  const f = await start(),
-    unit = f.initial.units[0]!,
-    bytes = fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"));
-  await waitFor(() =>
-    expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeEnabled(),
-  );
-  await choose(rows()[0]!, "managed", f, f.folders.extra);
-  await preview();
-  const child = path.join(f.folders.extra, unit.archiveRoot);
-  expect(screen.getByText(`Reports arrive here: ${child}`)).toBeInTheDocument();
-  expect(fs.existsSync(child)).toBe(false);
-  await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
-  await waitFor(() => expect(f.qa.config.sources[0]?.path).toBe(child));
-  expect(fs.readdirSync(child)).toEqual([]);
-  expect(fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"))).toEqual(bytes);
-  expect(f.qa.config.units[0]?.archiveRoot).toBe(unit.archiveRoot);
-  expect(fs.existsSync(f.library)).toBe(false);
-  expect(f.bridge.testFolder).not.toHaveBeenCalled();
-  expect(screen.getByText("Awaiting check")).toBeInTheDocument();
-});
-it("duplicate Save remains one transaction and publishes no target while native CAS is deferred", async () => {
-  const f = await start();
-  await choose(rows()[0]!, "existing", f, f.folders.second);
-  await preview();
-  let release: () => void = () => {};
-  const gate = new Promise<void>((done) => {
-    release = done;
-  });
-  const original = f.bridge.compareSettings!;
-  const compare = vi.fn(async (expected: string | null, next: string | null) => {
-    await gate;
-    await original(expected, next);
-  });
-  f.bridge.compareSettings = compare;
-  const before = localStorage.getItem(SETTINGS_KEY),
-    native = f.native.read(),
-    save = screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ });
-  try {
-    act(() => {
-      save.click();
-      save.click();
+posixSetup(
+  "unsupported managed capability offers existing selection without promising Windows folder creation",
+  async () => {
+    const f = await start(true, true);
+    await screen.findByText(
+      "This desktop build cannot create folders on this computer. Choose an existing folder instead.",
+    );
+    expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeDisabled();
+    expect(within(rows()[0]!).getByRole("button", { name: /^Choose existing/ })).toBeEnabled();
+    await choose(rows()[0]!, "existing", f, f.folders.second);
+    await preview();
+    expect(fs.existsSync(f.library)).toBe(false);
+  },
+);
+posixSetup(
+  "managed Save creates exactly the previewed dedicated child, leaves parent bytes and old archive root unchanged",
+  async () => {
+    const f = await start(),
+      unit = f.initial.units[0]!,
+      bytes = fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"));
+    await waitFor(() =>
+      expect(within(rows()[0]!).getByRole("button", { name: /^Create local child/ })).toBeEnabled(),
+    );
+    await choose(rows()[0]!, "managed", f, f.folders.extra);
+    await preview();
+    const child = path.join(f.folders.extra, unit.archiveRoot);
+    expect(screen.getByText(`Reports arrive here: ${child}`)).toBeInTheDocument();
+    expect(fs.existsSync(child)).toBe(false);
+    await act(async () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click(),
+    );
+    await waitFor(() => expect(f.qa.config.sources[0]?.path).toBe(child));
+    expect(fs.readdirSync(child)).toEqual([]);
+    expect(fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"))).toEqual(bytes);
+    expect(f.qa.config.units[0]?.archiveRoot).toBe(unit.archiveRoot);
+    expect(fs.existsSync(f.library)).toBe(false);
+    expect(f.bridge.testFolder).not.toHaveBeenCalled();
+    expect(screen.getByText("Awaiting check")).toBeInTheDocument();
+  },
+);
+posixSetup(
+  "duplicate Save remains one transaction and publishes no target while native CAS is deferred",
+  async () => {
+    const f = await start();
+    await choose(rows()[0]!, "existing", f, f.folders.second);
+    await preview();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
     });
-    await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
-    expect(f.bridge.beginSetup).toHaveBeenCalledTimes(1);
+    const original = f.bridge.compareSettings!;
+    const compare = vi.fn(async (expected: string | null, next: string | null) => {
+      await gate;
+      await original(expected, next);
+    });
+    f.bridge.compareSettings = compare;
+    const before = localStorage.getItem(SETTINGS_KEY),
+      native = f.native.read(),
+      save = screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ });
+    try {
+      act(() => {
+        save.click();
+        save.click();
+      });
+      await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+      expect(f.bridge.beginSetup).toHaveBeenCalledTimes(1);
+      expect(f.qa.config).toEqual(f.initial);
+      expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
+      expect(f.native.read()).toBe(native);
+      expect(compare.mock.calls[0]?.[0]).toBe(native);
+      expect(notices.success).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    } finally {
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull());
+    }
+    expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
+    expect(notices.success).toHaveBeenCalledTimes(1);
+  },
+);
+posixSetup(
+  "reserves pending preview against competing edits and rejects a changed native base before any begin",
+  async () => {
+    const f = await start();
+    await choose(rows()[0]!, "existing", f, f.folders.second);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    const original = f.bridge.previewSetup!;
+    const previewCall = vi.fn(async (request: Parameters<typeof original>[0]) => {
+      await gate;
+      return original(request);
+    });
+    f.bridge.previewSetup = previewCall;
+    try {
+      act(() =>
+        screen.getByRole<HTMLButtonElement>("button", { name: "Preview folder changes" }).click(),
+      );
+      await waitFor(() => expect(previewCall).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("button", { name: "Add scanner" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Scanner display name"), {
+        target: { value: "Blocked raw edit" },
+      });
+      expect(screen.getByLabelText("Scanner display name")).toHaveValue("Old Xcite");
+      await f.native.write(
+        (await import("@/lib/qa-settings")).buildSettingsJson({ ...f.initial, dueDay: 11 }),
+        f.native.read(),
+      );
+    } finally {
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull());
+    }
+    expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull();
+    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
     expect(f.qa.config).toEqual(f.initial);
-    expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
-    expect(f.native.read()).toBe(native);
-    expect(compare.mock.calls[0]?.[0]).toBe(native);
-    expect(notices.success).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  } finally {
-    await act(async () => release());
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull());
-  }
-  expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
-  expect(notices.success).toHaveBeenCalledTimes(1);
-});
-it("reserves pending preview against competing edits and rejects a changed native base before any begin", async () => {
-  const f = await start();
-  await choose(rows()[0]!, "existing", f, f.folders.second);
-  let release: () => void = () => {};
-  const gate = new Promise<void>((done) => {
-    release = done;
-  });
-  const original = f.bridge.previewSetup!;
-  const previewCall = vi.fn(async (request: Parameters<typeof original>[0]) => {
-    await gate;
-    return original(request);
-  });
-  f.bridge.previewSetup = previewCall;
-  try {
-    act(() =>
-      screen.getByRole<HTMLButtonElement>("button", { name: "Preview folder changes" }).click(),
-    );
-    await waitFor(() => expect(previewCall).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: "Add scanner" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Scanner display name"), {
-      target: { value: "Blocked raw edit" },
-    });
-    expect(screen.getByLabelText("Scanner display name")).toHaveValue("Old Xcite");
-    await f.native.write(
-      (await import("@/lib/qa-settings")).buildSettingsJson({ ...f.initial, dueDay: 11 }),
-      f.native.read(),
-    );
-  } finally {
-    await act(async () => release());
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull());
-  }
-  expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull();
-  expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-  expect(f.qa.config).toEqual(f.initial);
-  expect(screen.getByRole("alert")).toHaveTextContent(/changed/);
-  expect(fs.existsSync(f.library)).toBe(false);
-});
+    expect(screen.getByRole("alert")).toHaveTextContent(/changed/);
+    expect(fs.existsSync(f.library)).toBe(false);
+  },
+);
 it("legacy display rename exposes the naming distinction and does not move or create historical folders", async () => {
   const f = await setupDesktop((folders) => {
     const unit = newUnit("MDP Building", "drive");
@@ -504,67 +536,70 @@ it("legacy display rename exposes the naming distinction and does not move or cr
   expect(fs.existsSync(f.library)).toBe(false);
   expect(screen.getByText(`Future saved-copy root: QA Library / ${root}`)).toBeInTheDocument();
 });
-it("zero-root native plans refuse true no-op, revoked selection and stale CAS without creating library folders", async () => {
-  const f = await setupDesktop((folders) => {
-    const unit = newUnit("Existing", "xcite");
-    return normalizeConfig({
-      schemaVersion: 3,
-      units: [unit],
-      sources: [newSource(unit, folders.original)],
-      assignments: {},
-      identifierMappings: [],
-      dueDay: 10,
-      days: "every",
-      sync: "launch",
+posixSetup(
+  "zero-root native plans refuse true no-op, revoked selection and stale CAS without creating library folders",
+  async () => {
+    const f = await setupDesktop((folders) => {
+      const unit = newUnit("Existing", "xcite");
+      return normalizeConfig({
+        schemaVersion: 3,
+        units: [unit],
+        sources: [newSource(unit, folders.original)],
+        assignments: {},
+        identifierMappings: [],
+        dueDay: 10,
+        days: "every",
+        sync: "launch",
+      });
     });
-  });
-  fixtures.push(f);
-  const { buildSettingsJson } = await import("@/lib/qa-settings");
-  await expect(
-    f.store.preview(f.owner, {
-      target: buildSettingsJson({ ...f.initial, dueDay: 11 }),
-      expected: f.native.read(),
-      choices: [],
-    }),
-  ).rejects.toThrow(/No new folders or changed/);
-  f.queue.push(f.folders.second);
-  const selected = await f.bridge.pickSetupFolder!("existing");
-  const target = normalizeConfig({
-    ...f.initial,
-    sources: [{ ...f.initial.sources[0]!, path: f.folders.second, bindingRevision: 2 }],
-  });
-  await f.bridge.cancelSetup!(selected!.token);
-  await expect(
-    f.bridge.previewSetup!({
+    fixtures.push(f);
+    const { buildSettingsJson } = await import("@/lib/qa-settings");
+    await expect(
+      f.store.preview(f.owner, {
+        target: buildSettingsJson({ ...f.initial, dueDay: 11 }),
+        expected: f.native.read(),
+        choices: [],
+      }),
+    ).rejects.toThrow(/No new folders or changed/);
+    f.queue.push(f.folders.second);
+    const selected = await f.bridge.pickSetupFolder!("existing");
+    const target = normalizeConfig({
+      ...f.initial,
+      sources: [{ ...f.initial.sources[0]!, path: f.folders.second, bindingRevision: 2 }],
+    });
+    await f.bridge.cancelSetup!(selected!.token);
+    await expect(
+      f.bridge.previewSetup!({
+        target: buildSettingsJson(target),
+        expected: f.native.read(),
+        choices: [{ sourceId: target.sources[0]!.id!, token: selected!.token }],
+      }),
+    ).rejects.toThrow(/changed/);
+    f.queue.push(f.folders.second);
+    const fresh = await f.bridge.pickSetupFolder!("existing"),
+      expected = f.native.read();
+    const plan = await f.bridge.previewSetup!({
       target: buildSettingsJson(target),
-      expected: f.native.read(),
-      choices: [{ sourceId: target.sources[0]!.id!, token: selected!.token }],
-    }),
-  ).rejects.toThrow(/changed/);
-  f.queue.push(f.folders.second);
-  const fresh = await f.bridge.pickSetupFolder!("existing"),
-    expected = f.native.read();
-  const plan = await f.bridge.previewSetup!({
-    target: buildSettingsJson(target),
-    expected,
-    choices: [{ sourceId: target.sources[0]!.id!, token: fresh!.token }],
-  });
-  await f.native.write(buildSettingsJson({ ...f.initial, dueDay: 12 }), expected);
-  const now = f.native.read();
-  await expect(
-    f.store.begin(
-      f.owner,
-      plan.token,
       expected,
-      { settings: JSON.stringify(f.initial), filings: null },
-      plan.digest,
-    ),
-  ).rejects.toThrow(/changed/);
-  expect(f.native.read()).toBe(now);
-  expect(fs.existsSync(f.journal)).toBe(false);
-  expect(fs.existsSync(f.library)).toBe(false);
-  expect(fs.readdirSync(f.folders.second)).toEqual(["sentinel.txt"]);
-});
+      choices: [{ sourceId: target.sources[0]!.id!, token: fresh!.token }],
+    });
+    await f.native.write(buildSettingsJson({ ...f.initial, dueDay: 12 }), expected);
+    const now = f.native.read();
+    await expect(
+      f.store.begin(
+        f.owner,
+        plan.token,
+        expected,
+        { settings: JSON.stringify(f.initial), filings: null },
+        plan.digest,
+      ),
+    ).rejects.toThrow(/changed/);
+    expect(f.native.read()).toBe(now);
+    expect(fs.existsSync(f.journal)).toBe(false);
+    expect(fs.existsSync(f.library)).toBe(false);
+    expect(fs.readdirSync(f.folders.second)).toEqual(["sentinel.txt"]);
+  },
+);
 it("metadata Restore retains names/filings/paths but clears prior session reachability until an actual fresh check", async () => {
   const f = await setupDesktop((folders) => {
     const unit = newUnit("Restored Xcite", "xcite");
@@ -667,7 +702,7 @@ function unchangedPreparation(f: Awaited<ReturnType<typeof start>>) {
     expect(notices.success).not.toHaveBeenCalled();
   };
 }
-it.each(["Save", "Preview"])(
+posixSetup.each(["Save", "Preview"])(
   "selection at0, preview at9, %s at11 refuses before persistence; fresh reselection saves exactly once",
   async (action) => {
     const f = await start(),
@@ -718,7 +753,7 @@ it.each(["Save", "Preview"])(
     expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
   },
 );
-it.each([10 * minute - 1, 10 * minute])(
+posixSetup.each([10 * minute - 1, 10 * minute])(
   "folderless archive plan uses its own conservative exact boundary at %ims",
   async (age) => {
     const f = await start(false),
@@ -745,94 +780,99 @@ it.each([10 * minute - 1, 10 * minute])(
     expect(f.bridge.pickSetupFolder).not.toHaveBeenCalled();
   },
 );
-it("multiple selections retain earliest deadline instead of the younger selection/plan", async () => {
-  const f = await start(),
-    clock = preparationClock();
-  change("Link folder to scanner", f.initial.units[0]!.id);
-  fireEvent.click(screen.getByRole("button", { name: /^Link folder$/ }));
-  const secondId = rows()[1]!.dataset["sourceId"];
-  await choose(rows()[0]!, "existing", f, f.folders.second);
-  clock.at(8 * minute);
-  await choose(rows()[1]!, "existing", f, f.folders.extra);
-  clock.at(9 * minute);
-  await preview();
-  const noWrites = unchangedPreparation(f);
-  clock.at(10 * minute);
-  await clickSave();
-  noWrites();
-  expect(screen.getByRole("alert")).toHaveTextContent(/expired/);
-  expect(rows()[1]!.dataset["sourceId"]).toBe(secondId);
-  expect(within(rows()[1]!).getByLabelText("Folder path")).toHaveValue(f.folders.extra);
-  const tokens = await Promise.all(
-    vi.mocked(f.bridge.pickSetupFolder!).mock.results.map((r) => r.value),
-  );
-  for (const value of tokens) expect(f.bridge.cancelSetup).toHaveBeenCalledWith(value!.token);
-});
-it.each(["picker", "preview", "preview-read", "save-read"])(
-  "expires during awaited %s without publishing persistence or attaching late tokens",
-  async (phase) => {
+posixSetup(
+  "multiple selections retain earliest deadline instead of the younger selection/plan",
+  async () => {
     const f = await start(),
       clock = preparationClock();
-    if (phase !== "picker") await choose(rows()[0]!, "existing", f, f.folders.second);
-    if (phase === "save-read") await preview();
-    let release: () => void = () => {};
-    const gate = new Promise<void>((done) => {
-      release = done;
-    });
-    let requested = false;
-    if (phase === "picker") {
-      const original = f.bridge.pickSetupFolder!;
-      f.bridge.pickSetupFolder = vi.fn(async (purpose) => {
-        const result = await original(purpose);
-        requested = true;
-        await gate;
-        return result;
-      });
-      f.queue.push(f.folders.second);
-    } else if (phase === "preview") {
-      const original = f.bridge.previewSetup!;
-      f.bridge.previewSetup = vi.fn(async (request) => {
-        const result = await original(request);
-        requested = true;
-        await gate;
-        return result;
-      });
-    } else {
-      const original = f.bridge.readSettings!;
-      f.bridge.readSettings = async () => {
-        const result = await original();
-        requested = true;
-        await gate;
-        return result;
-      };
-    }
+    change("Link folder to scanner", f.initial.units[0]!.id);
+    fireEvent.click(screen.getByRole("button", { name: /^Link folder$/ }));
+    const secondId = rows()[1]!.dataset["sourceId"];
+    await choose(rows()[0]!, "existing", f, f.folders.second);
+    clock.at(8 * minute);
+    await choose(rows()[1]!, "existing", f, f.folders.extra);
+    clock.at(9 * minute);
+    await preview();
     const noWrites = unchangedPreparation(f);
-    try {
-      act(() =>
-        screen
-          .getByRole<HTMLButtonElement>("button", {
-            name:
-              phase === "picker"
-                ? /^Choose existing folder/
-                : phase === "save-read"
-                  ? /^Save$/
-                  : "Preview folder changes",
-          })
-          .click(),
-      );
-      await waitFor(() => expect(requested).toBe(true));
-      clock.at(10 * minute);
-    } finally {
-      await act(async () => release());
-      await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
-    }
+    clock.at(10 * minute);
+    await clickSave();
     noWrites();
     expect(screen.getByRole("alert")).toHaveTextContent(/expired/);
-    expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull();
-    expect(f.bridge.cancelSetup).toHaveBeenCalled();
+    expect(rows()[1]!.dataset["sourceId"]).toBe(secondId);
+    expect(within(rows()[1]!).getByLabelText("Folder path")).toHaveValue(f.folders.extra);
+    const tokens = await Promise.all(
+      vi.mocked(f.bridge.pickSetupFolder!).mock.results.map((r) => r.value),
+    );
+    for (const value of tokens) expect(f.bridge.cancelSetup).toHaveBeenCalledWith(value!.token);
   },
 );
-it.each(["rollback", "monotonic"])(
+for (const phase of ["picker", "preview", "preview-read", "save-read"] as const) {
+  it.skipIf(process.platform === "win32" && (phase === "preview" || phase === "save-read"))(
+    `expires during awaited ${phase} without publishing persistence or attaching late tokens`,
+    async () => {
+      const f = await start(),
+        clock = preparationClock();
+      if (phase !== "picker") await choose(rows()[0]!, "existing", f, f.folders.second);
+      if (phase === "save-read") await preview();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      let requested = false;
+      if (phase === "picker") {
+        const original = f.bridge.pickSetupFolder!;
+        f.bridge.pickSetupFolder = vi.fn(async (purpose) => {
+          const result = await original(purpose);
+          requested = true;
+          await gate;
+          return result;
+        });
+        f.queue.push(f.folders.second);
+      } else if (phase === "preview") {
+        const original = f.bridge.previewSetup!;
+        f.bridge.previewSetup = vi.fn(async (request) => {
+          const result = await original(request);
+          requested = true;
+          await gate;
+          return result;
+        });
+      } else {
+        const original = f.bridge.readSettings!;
+        f.bridge.readSettings = async () => {
+          const result = await original();
+          requested = true;
+          await gate;
+          return result;
+        };
+      }
+      const noWrites = unchangedPreparation(f);
+      try {
+        act(() =>
+          screen
+            .getByRole<HTMLButtonElement>("button", {
+              name:
+                phase === "picker"
+                  ? /^Choose existing folder/
+                  : phase === "save-read"
+                    ? /^Save$/
+                    : "Preview folder changes",
+            })
+            .click(),
+        );
+        await waitFor(() => expect(requested).toBe(true));
+        clock.at(10 * minute);
+      } finally {
+        await act(async () => release());
+        await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+      }
+      noWrites();
+      expect(screen.getByRole("alert")).toHaveTextContent(/expired/);
+      expect(screen.queryByText("These exact paths are ready for the pending Save:")).toBeNull();
+      expect(f.bridge.cancelSetup).toHaveBeenCalled();
+    },
+  );
+}
+posixSetup.each(["rollback", "monotonic"])(
   "%s clock changes cannot extend preparation authority",
   async (mode) => {
     const f = await start(),

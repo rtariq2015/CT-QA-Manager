@@ -12,6 +12,8 @@ import {
   SETTINGS_JOURNAL,
   type SettingsIO,
 } from "./qa-settings-transaction";
+// These named cases require positive directory-sync setup durability, unavailable on Windows.
+const posixSetup = it.skipIf(process.platform === "win32");
 const require = createRequire(import.meta.url);
 const { createSetupStore } = require("../../electron/setup-store.cjs");
 const { createSettingsStore } = require("../../electron/settings-store.cjs");
@@ -163,7 +165,7 @@ async function fixture(
     },
   };
 }
-it.each(["existing", "managed"] as const)(
+posixSetup.each(["existing", "managed"] as const)(
   "creates only exact planned %s/new archive folders and preserves decisions and sentinels",
   async (mode) => {
     const f = await fixture({ mode });
@@ -202,92 +204,101 @@ it.each(["existing", "managed"] as const)(
     }
   },
 );
-it("existing-folder pick/cancel is read-only and managed remote/unknown/preexisting children refuse without writes", async () => {
-  const cancelled = await fixture();
-  cancelled.select(null);
-  const original = tree(cancelled.root);
-  expect(await cancelled.store.pick(cancelled.owner, "managed")).toBeNull();
-  expect(tree(cancelled.root)).toEqual(original);
-  for (const locality of ["unknown", "remote"]) {
-    const f = await fixture({ locality }),
-      pre = tree(f.root);
-    await expect(f.choose()).rejects.toThrow(/verified local/);
-    expect(tree(f.root)).toEqual(pre);
-  }
-  for (const nonempty of [false, true]) {
+posixSetup(
+  "existing-folder pick/cancel is read-only and managed remote/unknown/preexisting children refuse without writes",
+  async () => {
+    const cancelled = await fixture();
+    cancelled.select(null);
+    const original = tree(cancelled.root);
+    expect(await cancelled.store.pick(cancelled.owner, "managed")).toBeNull();
+    expect(tree(cancelled.root)).toEqual(original);
+    for (const locality of ["unknown", "remote"]) {
+      const f = await fixture({ locality }),
+        pre = tree(f.root);
+      await expect(f.choose()).rejects.toThrow(/verified local/);
+      expect(tree(f.root)).toEqual(pre);
+    }
+    for (const nonempty of [false, true]) {
+      const f = await fixture();
+      fs.mkdirSync(f.intake);
+      if (nonempty) fs.writeFileSync(path.join(f.intake, "unknown.txt"), "keep");
+      const pre = tree(f.root);
+      await expect(f.choose()).rejects.toThrow(/already exists/);
+      expect(tree(f.root)).toEqual(pre);
+    }
+  },
+);
+posixSetup(
+  "rejects aliases, protected overlap, wrong requester, changed digest/settings/base and leaves no intent",
+  async () => {
     const f = await fixture();
-    fs.mkdirSync(f.intake);
-    if (nonempty) fs.writeFileSync(path.join(f.intake, "unknown.txt"), "keep");
-    const pre = tree(f.root);
-    await expect(f.choose()).rejects.toThrow(/already exists/);
-    expect(tree(f.root)).toEqual(pre);
-  }
-});
-it("rejects aliases, protected overlap, wrong requester, changed digest/settings/base and leaves no intent", async () => {
-  const f = await fixture();
-  const alias = path.join(f.root, "alias");
-  fs.symlinkSync(f.base, alias, "dir");
-  f.select(alias);
-  await expect(f.store.pick(f.owner, "managed")).rejects.toThrow(/Aliased/);
-  f.select(f.base);
-  const selected = await f.store.pick(f.owner, "managed");
-  await expect(
-    f.store.preview(
-      {},
-      {
-        target: buildSettingsJson(f.target),
-        expected: f.native.read(),
-        choices: [{ sourceId: f.source.id, token: selected.token }],
-      },
-    ),
-  ).rejects.toThrow(/changed/);
-  const plan = await f.choose(),
-    local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
-  await expect(f.store.begin({}, plan.token, f.native.read(), local, plan.digest)).rejects.toThrow(
-    /changed/,
-  );
-  await expect(
-    f.store.begin(f.owner, plan.token, f.native.read(), local, "changed"),
-  ).rejects.toThrow(/changed/);
-  fs.renameSync(f.base, f.base + "-retained");
-  fs.mkdirSync(f.base);
-  await expect(
-    f.store.begin(f.owner, plan.token, f.native.read(), local, plan.digest),
-  ).rejects.toThrow(/changed/);
-  expect(fs.existsSync(f.journal)).toBe(false);
-  const g = await fixture(),
-    stale = await g.choose(),
-    oldNative = g.native.read();
-  await g.native.write(buildSettingsJson({ ...g.before, dueDay: 11 }), g.native.read());
-  await expect(
-    persistSettings(g.io, g.target, undefined, { native: oldNative }, stale),
-  ).rejects.toThrow(/changed elsewhere/);
-  expect(fs.existsSync(g.intake)).toBe(false);
-  await recoverSettings(g.io);
-  expect(g.native.read()).toBe(buildSettingsJson({ ...g.before, dueDay: 11 }));
-  expect(g.io.get(SETTINGS_JOURNAL)).toBeNull();
-});
-it("duplicate begin returns one transaction, wrong-window commit fails, and native barrier stays closed until finish", async () => {
-  const f = await fixture(),
-    p = await f.choose(),
-    pre = f.native.read(),
-    local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
-  const first = await f.store.begin(f.owner, p.token, pre, local, p.digest),
-    owned = tree(f.root);
-  expect(await f.store.begin(f.owner, p.token, pre, local, p.digest)).toEqual(first);
-  expect(tree(f.root)).toEqual(owned);
-  expect(() => f.store.assertAvailable()).toThrow(/paused/);
-  await expect(
-    f.store.commit({}, p.token, { settings: JSON.stringify(f.target), filings: local.filings }),
-  ).rejects.toThrow(/changed/);
-  const recovery = await f.store.recover(f.owner, local, p.token);
-  expect(recovery.decision).toBe("pending");
-  await f.store.finish(f.owner, p.token, recovery.local, true);
-  expect(f.native.read()).toBe(pre);
-  expect(fs.existsSync(f.intake)).toBe(false);
-  expect(() => f.store.assertAvailable()).not.toThrow();
-});
-it.each(["intent", "owned", "native"])(
+    const alias = path.join(f.root, "alias");
+    fs.symlinkSync(f.base, alias, "dir");
+    f.select(alias);
+    await expect(f.store.pick(f.owner, "managed")).rejects.toThrow(/Aliased/);
+    f.select(f.base);
+    const selected = await f.store.pick(f.owner, "managed");
+    await expect(
+      f.store.preview(
+        {},
+        {
+          target: buildSettingsJson(f.target),
+          expected: f.native.read(),
+          choices: [{ sourceId: f.source.id, token: selected.token }],
+        },
+      ),
+    ).rejects.toThrow(/changed/);
+    const plan = await f.choose(),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    await expect(
+      f.store.begin({}, plan.token, f.native.read(), local, plan.digest),
+    ).rejects.toThrow(/changed/);
+    await expect(
+      f.store.begin(f.owner, plan.token, f.native.read(), local, "changed"),
+    ).rejects.toThrow(/changed/);
+    fs.renameSync(f.base, f.base + "-retained");
+    fs.mkdirSync(f.base);
+    await expect(
+      f.store.begin(f.owner, plan.token, f.native.read(), local, plan.digest),
+    ).rejects.toThrow(/changed/);
+    expect(fs.existsSync(f.journal)).toBe(false);
+    const g = await fixture(),
+      stale = await g.choose(),
+      oldNative = g.native.read();
+    await g.native.write(buildSettingsJson({ ...g.before, dueDay: 11 }), g.native.read());
+    await expect(
+      persistSettings(g.io, g.target, undefined, { native: oldNative }, stale),
+    ).rejects.toThrow(/changed elsewhere/);
+    expect(fs.existsSync(g.intake)).toBe(false);
+    await recoverSettings(g.io);
+    expect(g.native.read()).toBe(buildSettingsJson({ ...g.before, dueDay: 11 }));
+    expect(g.io.get(SETTINGS_JOURNAL)).toBeNull();
+  },
+);
+posixSetup(
+  "duplicate begin returns one transaction, wrong-window commit fails, and native barrier stays closed until finish",
+  async () => {
+    const f = await fixture(),
+      p = await f.choose(),
+      pre = f.native.read(),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    const first = await f.store.begin(f.owner, p.token, pre, local, p.digest),
+      owned = tree(f.root);
+    expect(await f.store.begin(f.owner, p.token, pre, local, p.digest)).toEqual(first);
+    expect(tree(f.root)).toEqual(owned);
+    expect(() => f.store.assertAvailable()).toThrow(/paused/);
+    await expect(
+      f.store.commit({}, p.token, { settings: JSON.stringify(f.target), filings: local.filings }),
+    ).rejects.toThrow(/changed/);
+    const recovery = await f.store.recover(f.owner, local, p.token);
+    expect(recovery.decision).toBe("pending");
+    await f.store.finish(f.owner, p.token, recovery.local, true);
+    expect(f.native.read()).toBe(pre);
+    expect(fs.existsSync(f.intake)).toBe(false);
+    expect(() => f.store.assertAvailable()).not.toThrow();
+  },
+);
+posixSetup.each(["intent", "owned", "native"])(
   "fresh reconstruction rolls back precommit %s with exact present/absent preimages",
   async (phase) => {
     for (const present of [false, true]) {
@@ -311,7 +322,7 @@ it.each(["intent", "owned", "native"])(
     }
   },
 );
-it.each(["creating", "mkdir"])(
+posixSetup.each(["creating", "mkdir"])(
   "ownership gap at %s preserves artifacts and blocks recovery rather than adoption",
   async (phase) => {
     const f = await fixture({ fail: phase }),
@@ -329,7 +340,7 @@ it.each(["creating", "mkdir"])(
     expect(f.io.get(SETTINGS_KEY)).toBe(local);
   },
 );
-it.each(["committed", "cleanup", "finished"])(
+posixSetup.each(["committed", "cleanup", "finished"])(
   "postcommit %s failure completes target after reconstruction and never restores preimage",
   async (phase) => {
     const f = await fixture({ fail: phase }),
@@ -348,56 +359,64 @@ it.each(["committed", "cleanup", "finished"])(
     expect(fs.existsSync(f.journal)).toBe(false);
   },
 );
-it("local write and local-journal removal failures remain recoverable without a silent future effect", async () => {
-  for (const failure of ["local", "journal"] as const) {
-    const f = await fixture(),
-      plan = await f.choose(),
-      set = f.io.set,
-      remove = f.io.remove;
-    let fail = true;
-    f.io.set = (key, value) => {
-      if (fail && failure === "local" && key === SETTINGS_KEY) throw Error("Synthetic denied");
-      set(key, value);
-    };
-    f.io.remove = (key) => {
-      if (fail && failure === "journal" && key === SETTINGS_JOURNAL)
-        throw Error("Synthetic denied");
-      remove(key);
-    };
-    await expect(persistSettings(f.io, f.target, undefined, undefined, plan)).rejects.toThrow(
-      /interrupted/,
-    );
-    fail = false;
-    f.io.setup = f.adapter(f.fresh());
-    await recoverSettings(f.io);
-    expect(f.io.get(SETTINGS_KEY)).toBe(JSON.stringify(failure === "local" ? f.before : f.target));
-    expect(f.io.get("qa-filings")).toBe(f.filings);
-  }
-});
-it("unknown contents, replaced directory identities, corrupt journal and newer filings preserve raw artifacts paused", async () => {
-  for (const damage of ["contents", "replace", "journal", "filings"] as const) {
-    const f = await fixture({ fail: "native" }),
-      p = await f.choose();
-    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
-      /interrupted/,
-    );
-    if (damage === "contents")
-      fs.writeFileSync(path.join(f.intake, "unexpected"), "keep all bytes");
-    if (damage === "replace") {
-      fs.renameSync(f.intake, f.intake + "-original");
-      fs.mkdirSync(f.intake);
-      fs.writeFileSync(path.join(f.intake, "replacement"), "keep");
+posixSetup(
+  "local write and local-journal removal failures remain recoverable without a silent future effect",
+  async () => {
+    for (const failure of ["local", "journal"] as const) {
+      const f = await fixture(),
+        plan = await f.choose(),
+        set = f.io.set,
+        remove = f.io.remove;
+      let fail = true;
+      f.io.set = (key, value) => {
+        if (fail && failure === "local" && key === SETTINGS_KEY) throw Error("Synthetic denied");
+        set(key, value);
+      };
+      f.io.remove = (key) => {
+        if (fail && failure === "journal" && key === SETTINGS_JOURNAL)
+          throw Error("Synthetic denied");
+        remove(key);
+      };
+      await expect(persistSettings(f.io, f.target, undefined, undefined, plan)).rejects.toThrow(
+        /interrupted/,
+      );
+      fail = false;
+      f.io.setup = f.adapter(f.fresh());
+      await recoverSettings(f.io);
+      expect(f.io.get(SETTINGS_KEY)).toBe(
+        JSON.stringify(failure === "local" ? f.before : f.target),
+      );
+      expect(f.io.get("qa-filings")).toBe(f.filings);
     }
-    if (damage === "journal") fs.writeFileSync(f.journal, "{corrupt-but-preserved");
-    if (damage === "filings") f.state.set("qa-filings", '{"r42":"Other"}');
-    const preserved = tree(f.root),
-      local = [...f.state];
-    f.io.setup = f.adapter(f.fresh());
-    await expect(recoverSettings(f.io)).rejects.toThrow();
-    expect(tree(f.root)).toEqual(preserved);
-    expect([...f.state]).toEqual(local);
-  }
-});
+  },
+);
+posixSetup(
+  "unknown contents, replaced directory identities, corrupt journal and newer filings preserve raw artifacts paused",
+  async () => {
+    for (const damage of ["contents", "replace", "journal", "filings"] as const) {
+      const f = await fixture({ fail: "native" }),
+        p = await f.choose();
+      await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
+        /interrupted/,
+      );
+      if (damage === "contents")
+        fs.writeFileSync(path.join(f.intake, "unexpected"), "keep all bytes");
+      if (damage === "replace") {
+        fs.renameSync(f.intake, f.intake + "-original");
+        fs.mkdirSync(f.intake);
+        fs.writeFileSync(path.join(f.intake, "replacement"), "keep");
+      }
+      if (damage === "journal") fs.writeFileSync(f.journal, "{corrupt-but-preserved");
+      if (damage === "filings") f.state.set("qa-filings", '{"r42":"Other"}');
+      const preserved = tree(f.root),
+        local = [...f.state];
+      f.io.setup = f.adapter(f.fresh());
+      await expect(recoverSettings(f.io)).rejects.toThrow();
+      expect(tree(f.root)).toEqual(preserved);
+      expect([...f.state]).toEqual(local);
+    }
+  },
+);
 it("native preflight has zero writes, refuses malformed target, and write rechecks CAS after awaited validation", async () => {
   const f = await fixture(),
     before = tree(f.root),
@@ -426,43 +445,50 @@ it("native preflight has zero writes, refuses malformed target, and write rechec
   await expect(waiting).rejects.toThrow(/changed/);
   expect(fs.existsSync(f.intake)).toBe(false);
 });
-it("actual IPC registration blocks direct writers during unresolved setup but preserves main-frame checks and lease release", async () => {
-  const f = await fixture({ fail: "intent" }),
-    p = await f.choose();
-  await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
-  const main = fs.readFileSync(path.resolve("electron/main.cjs"), "utf8"),
-    handlers = new Map<string, (...args: unknown[]) => unknown>();
-  const chunk = main.slice(main.indexOf("let offsiteWrite;"), main.indexOf("const settingsPath ="));
-  const api = new Function(
-    "ipcMain",
-    "APP_URL",
-    "store",
-    "require",
-    chunk + "\nsetupStore = store; return handleAppMessage;",
-  )(
-    {
-      handle: (name: string, action: (...args: unknown[]) => unknown) => handlers.set(name, action),
-    },
-    "ctqa://app/",
-    f.store,
-    (name: string) => {
-      if (name !== "./write-barrier.cjs") throw new Error("Unexpected synthetic dependency");
-      return require("../../electron/write-barrier.cjs");
-    },
-  );
-  const write = vi.fn();
-  api("ctqa:saveCopy", write);
-  api("ctqa:endFolderScan", write);
-  const frame = { url: "ctqa://app/#/settings" },
-    event = { senderFrame: frame, sender: { mainFrame: frame } };
-  expect(() => handlers.get("ctqa:saveCopy")!(event)).toThrow(/paused/);
-  expect(write).not.toHaveBeenCalled();
-  handlers.get("ctqa:endFolderScan")!(event);
-  expect(write).toHaveBeenCalledTimes(1);
-  expect(() =>
-    handlers.get("ctqa:saveCopy")!({ ...event, senderFrame: { url: "ctqa://app/" } }),
-  ).toThrow(/app window/);
-});
+posixSetup(
+  "actual IPC registration blocks direct writers during unresolved setup but preserves main-frame checks and lease release",
+  async () => {
+    const f = await fixture({ fail: "intent" }),
+      p = await f.choose();
+    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
+    const main = fs.readFileSync(path.resolve("electron/main.cjs"), "utf8"),
+      handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const chunk = main.slice(
+      main.indexOf("let offsiteWrite;"),
+      main.indexOf("const settingsPath ="),
+    );
+    const api = new Function(
+      "ipcMain",
+      "APP_URL",
+      "store",
+      "require",
+      chunk + "\nsetupStore = store; return handleAppMessage;",
+    )(
+      {
+        handle: (name: string, action: (...args: unknown[]) => unknown) =>
+          handlers.set(name, action),
+      },
+      "ctqa://app/",
+      f.store,
+      (name: string) => {
+        if (name !== "./write-barrier.cjs") throw new Error("Unexpected synthetic dependency");
+        return require("../../electron/write-barrier.cjs");
+      },
+    );
+    const write = vi.fn();
+    api("ctqa:saveCopy", write);
+    api("ctqa:endFolderScan", write);
+    const frame = { url: "ctqa://app/#/settings" },
+      event = { senderFrame: frame, sender: { mainFrame: frame } };
+    expect(() => handlers.get("ctqa:saveCopy")!(event)).toThrow(/paused/);
+    expect(write).not.toHaveBeenCalled();
+    handlers.get("ctqa:endFolderScan")!(event);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(() =>
+      handlers.get("ctqa:saveCopy")!({ ...event, senderFrame: { url: "ctqa://app/" } }),
+    ).toThrow(/app window/);
+  },
+);
 
 // Provider controls use the real journal/native module; only Electron transport/picker is injected.
 import { createElement, type ReactNode } from "react";
@@ -495,258 +521,282 @@ function bridgeFor(f: Awaited<ReturnType<typeof fixture>>, native = f.fresh()) {
   Object.assign(window, { ctqaDesktop: bridge });
   return bridge;
 }
-it("actual provider startup recovers linked native intent before readiness and preserves all filing keys", async () => {
-  const f = await fixture({ fail: "native" }),
-    p = await f.choose();
-  await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
-  for (const [key, value] of f.state) localStorage.setItem(key, value);
-  const bridge = bridgeFor(f),
-    hook = renderHook(() => useQa(), { wrapper });
-  try {
-    await waitFor(() => expect(hook.result.current.catalogReadyForScan).toBe(true));
-    expect(hook.result.current.config).toEqual(f.before);
-    expect(localStorage.getItem("qa-filings")).toBe(f.filings);
-    expect(fs.existsSync(f.intake)).toBe(false);
-    expect(bridge.saveLogin).not.toHaveBeenCalled();
-    expect(bridge.approveLegacyLogin).not.toHaveBeenCalled();
-  } finally {
-    hook.unmount();
-  }
-});
-it("actual provider keeps uncertain owned contents paused and does not publish or mutate local decisions", async () => {
-  const f = await fixture({ fail: "native" }),
-    p = await f.choose();
-  await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
-  fs.writeFileSync(path.join(f.intake, "unknown"), "preserve");
-  for (const [key, value] of f.state) localStorage.setItem(key, value);
-  const pre = tree(f.root),
-    bridge = bridgeFor(f),
-    hook = renderHook(() => useQa(), { wrapper });
-  try {
-    await waitFor(() => expect(hook.result.current.startupError).toMatch(/unknown contents/));
-    expect(hook.result.current.catalogReadyForScan).toBe(false);
-    expect(localStorage.getItem("qa-filings")).toBe(f.filings);
-    expect(tree(f.root)).toEqual(pre);
-    expect(bridge.compareSettings).not.toHaveBeenCalled();
-  } finally {
-    hook.unmount();
-  }
-});
-it("actual provider setup save publishes one complete target only after durable commit, without credential calls", async () => {
-  const f = await fixture();
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(f.before));
-  localStorage.setItem("qa-filings", f.filings);
-  const bridge = bridgeFor(f, f.store),
-    hook = renderHook(() => useQa(), { wrapper });
-  try {
-    await waitFor(() => expect(hook.result.current.catalogReadyForScan).toBe(true));
-    const plan = await f.choose(),
-      begin = vi.spyOn(bridge, "beginSetup"),
-      commit = vi.spyOn(bridge, "commitSetup"),
-      finish = vi.spyOn(bridge, "finishSetup");
-    await act(async () => {
-      await hook.result.current.saveConfig(
-        f.target,
-        undefined,
-        settingsBaseToken(hook.result.current.config),
-        plan,
-      );
-    });
-    expect(hook.result.current.config).toEqual(f.target);
-    expect(hook.result.current.catalogReadyForScan).toBe(true);
-    expect(begin).toHaveBeenCalledTimes(1);
-    expect(commit).toHaveBeenCalledTimes(1);
-    expect(finish).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem("qa-filings")).toBe(f.filings);
-    expect(fs.existsSync(f.journal)).toBe(false);
-    expect(bridge.saveLogin).not.toHaveBeenCalled();
-    expect(bridge.approveLegacyLogin).not.toHaveBeenCalled();
-  } finally {
-    hook.unmount();
-  }
-});
-it("settings write refusal and pre-intent journal failure create no unsafe success and recover exact absence", async () => {
-  for (const fail of ["native-write", "before-journal", "before-decision"] as const) {
-    const f = await fixture({ present: false, ...(fail === "native-write" ? {} : { fail }) }),
+posixSetup(
+  "actual provider startup recovers linked native intent before readiness and preserves all filing keys",
+  async () => {
+    const f = await fixture({ fail: "native" }),
       p = await f.choose();
-    const write =
-      fail === "native-write"
-        ? vi.spyOn(f.native, "write").mockRejectedValueOnce(Error("Injected denied native write"))
-        : null;
-    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
-      /interrupted/,
-    );
-    f.io.setup = f.adapter(f.fresh());
-    await recoverSettings(f.io);
-    expect(f.native.read()).toBeNull();
-    expect(f.io.get(SETTINGS_KEY)).toBeNull();
-    expect(f.io.get("qa-filings")).toBeNull();
+    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
+    for (const [key, value] of f.state) localStorage.setItem(key, value);
+    const bridge = bridgeFor(f),
+      hook = renderHook(() => useQa(), { wrapper });
+    try {
+      await waitFor(() => expect(hook.result.current.catalogReadyForScan).toBe(true));
+      expect(hook.result.current.config).toEqual(f.before);
+      expect(localStorage.getItem("qa-filings")).toBe(f.filings);
+      expect(fs.existsSync(f.intake)).toBe(false);
+      expect(bridge.saveLogin).not.toHaveBeenCalled();
+      expect(bridge.approveLegacyLogin).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+    }
+  },
+);
+posixSetup(
+  "actual provider keeps uncertain owned contents paused and does not publish or mutate local decisions",
+  async () => {
+    const f = await fixture({ fail: "native" }),
+      p = await f.choose();
+    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow();
+    fs.writeFileSync(path.join(f.intake, "unknown"), "preserve");
+    for (const [key, value] of f.state) localStorage.setItem(key, value);
+    const pre = tree(f.root),
+      bridge = bridgeFor(f),
+      hook = renderHook(() => useQa(), { wrapper });
+    try {
+      await waitFor(() => expect(hook.result.current.startupError).toMatch(/unknown contents/));
+      expect(hook.result.current.catalogReadyForScan).toBe(false);
+      expect(localStorage.getItem("qa-filings")).toBe(f.filings);
+      expect(tree(f.root)).toEqual(pre);
+      expect(bridge.compareSettings).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+    }
+  },
+);
+posixSetup(
+  "actual provider setup save publishes one complete target only after durable commit, without credential calls",
+  async () => {
+    const f = await fixture();
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(f.before));
+    localStorage.setItem("qa-filings", f.filings);
+    const bridge = bridgeFor(f, f.store),
+      hook = renderHook(() => useQa(), { wrapper });
+    try {
+      await waitFor(() => expect(hook.result.current.catalogReadyForScan).toBe(true));
+      const plan = await f.choose(),
+        begin = vi.spyOn(bridge, "beginSetup"),
+        commit = vi.spyOn(bridge, "commitSetup"),
+        finish = vi.spyOn(bridge, "finishSetup");
+      await act(async () => {
+        await hook.result.current.saveConfig(
+          f.target,
+          undefined,
+          settingsBaseToken(hook.result.current.config),
+          plan,
+        );
+      });
+      expect(hook.result.current.config).toEqual(f.target);
+      expect(hook.result.current.catalogReadyForScan).toBe(true);
+      expect(begin).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(finish).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("qa-filings")).toBe(f.filings);
+      expect(fs.existsSync(f.journal)).toBe(false);
+      expect(bridge.saveLogin).not.toHaveBeenCalled();
+      expect(bridge.approveLegacyLogin).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+    }
+  },
+);
+posixSetup(
+  "settings write refusal and pre-intent journal failure create no unsafe success and recover exact absence",
+  async () => {
+    for (const fail of ["native-write", "before-journal", "before-decision"] as const) {
+      const f = await fixture({ present: false, ...(fail === "native-write" ? {} : { fail }) }),
+        p = await f.choose();
+      const write =
+        fail === "native-write"
+          ? vi.spyOn(f.native, "write").mockRejectedValueOnce(Error("Injected denied native write"))
+          : null;
+      await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
+        /interrupted/,
+      );
+      f.io.setup = f.adapter(f.fresh());
+      await recoverSettings(f.io);
+      expect(f.native.read()).toBeNull();
+      expect(f.io.get(SETTINGS_KEY)).toBeNull();
+      expect(f.io.get("qa-filings")).toBeNull();
+      expect(fs.existsSync(f.intake)).toBe(false);
+      write?.mockRestore();
+    }
+  },
+);
+posixSetup(
+  "explicit precommit cancellation restores recorded state only, and pre-begin cancel touches no filesystem",
+  async () => {
+    const f = await fixture(),
+      p = await f.choose(),
+      original = tree(f.root);
+    await f.store.cancel(f.owner, p.token);
+    expect(tree(f.root)).toEqual(original);
+    const next = await f.choose(),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") },
+      pre = f.native.read();
+    await f.store.begin(f.owner, next.token, pre, local, next.digest);
+    const action = await f.store.cancel(f.owner, next.token, local);
+    expect(action.local).toEqual(local);
+    expect(f.native.read()).toBe(pre);
+    await f.store.finish(f.owner, next.token, local, true);
     expect(fs.existsSync(f.intake)).toBe(false);
-    write?.mockRestore();
-  }
-});
-it("explicit precommit cancellation restores recorded state only, and pre-begin cancel touches no filesystem", async () => {
-  const f = await fixture(),
-    p = await f.choose(),
-    original = tree(f.root);
-  await f.store.cancel(f.owner, p.token);
-  expect(tree(f.root)).toEqual(original);
-  const next = await f.choose(),
-    local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") },
-    pre = f.native.read();
-  await f.store.begin(f.owner, next.token, pre, local, next.digest);
-  const action = await f.store.cancel(f.owner, next.token, local);
-  expect(action.local).toEqual(local);
-  expect(f.native.read()).toBe(pre);
-  await f.store.finish(f.owner, next.token, local, true);
-  expect(fs.existsSync(f.intake)).toBe(false);
-});
-it("active native work drains before intent and active scan leases refuse setup without directory creation", async () => {
-  const f = await fixture(),
-    p = await f.choose();
-  let release: (() => void) | undefined;
-  const gate = new Promise<void>((done) => {
-    release = done;
-  });
-  const blocked = createSetupStore({
-    journalPath: () => f.journal,
-    settings: f.native,
-    libraryRoot: () => f.library,
-    appBase: () => f.app,
-    protectedPaths: () => [f.profile],
-    schema: async () => schema,
-    picker: async () => f.base,
-    locality: async () => "local",
-    drain: () => gate,
-    hasLeases: () => true,
-  });
-  const choice = await blocked.pick(f.owner, "managed"),
-    plan = await blocked.preview(f.owner, {
+  },
+);
+posixSetup(
+  "active native work drains before intent and active scan leases refuse setup without directory creation",
+  async () => {
+    const f = await fixture(),
+      p = await f.choose();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    const blocked = createSetupStore({
+      journalPath: () => f.journal,
+      settings: f.native,
+      libraryRoot: () => f.library,
+      appBase: () => f.app,
+      protectedPaths: () => [f.profile],
+      schema: async () => schema,
+      picker: async () => f.base,
+      locality: async () => "local",
+      drain: () => gate,
+      hasLeases: () => true,
+    });
+    const choice = await blocked.pick(f.owner, "managed"),
+      plan = await blocked.preview(f.owner, {
+        target: buildSettingsJson(f.target),
+        expected: f.native.read(),
+        choices: [{ sourceId: f.source.id, token: choice.token }],
+      });
+    const waiting = blocked.begin(
+      f.owner,
+      plan.token,
+      f.native.read(),
+      { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") },
+      plan.digest,
+    );
+    try {
+      expect(() => blocked.assertAvailable()).toThrow(/paused/);
+      await expect(blocked.cancel(f.owner, plan.token)).rejects.toThrow(/pending/);
+      expect(fs.existsSync(f.journal)).toBe(false);
+    } finally {
+      release?.();
+    }
+    await expect(waiting).rejects.toThrow(/active folder scans/);
+    expect(fs.existsSync(f.intake)).toBe(false);
+    expect(p.token).not.toBe(plan.token);
+  },
+);
+posixSetup(
+  "changed draft digest refuses before intent, and protected intakes overlap while sibling prefixes remain distinct",
+  async () => {
+    const f = await fixture(),
+      plan = await f.choose(),
+      pre = tree(f.root);
+    await expect(
+      persistSettings(f.io, { ...f.target, dueDay: 11 }, undefined, undefined, plan),
+    ).rejects.toThrow(/changed elsewhere/);
+    expect(tree(f.root)).toEqual(pre);
+    expect(f.io.get(SETTINGS_JOURNAL)).toBeNull();
+    f.select(f.profile);
+    const selected = await f.store.pick(f.owner, "managed");
+    const unsafe = normalizeConfig({
+      ...f.target,
+      sources: [{ ...f.source, path: path.join(f.profile, f.unit.archiveRoot) }],
+    });
+    await expect(
+      f.store.preview(f.owner, {
+        target: buildSettingsJson(unsafe),
+        expected: f.native.read(),
+        choices: [{ sourceId: f.source.id, token: selected.token }],
+      }),
+    ).rejects.toThrow(/overlaps|changed/);
+    const oldUnit = newUnit("Old Xcite", "xcite"),
+      qa = path.join(f.root, "qa"),
+      qa2 = path.join(f.root, "qa2");
+    fs.mkdirSync(qa);
+    fs.mkdirSync(qa2);
+    const oldSource = newSource(oldUnit, qa),
+      before = normalizeConfig({ ...f.before, units: [oldUnit], sources: [oldSource] });
+    await f.native.write(buildSettingsJson(before), f.native.read());
+    const target = normalizeConfig({
+      ...before,
+      units: [oldUnit, f.unit],
+      sources: [oldSource, { ...f.source, path: qa2 }],
+    });
+    f.select(qa2);
+    const sibling = await f.store.pick(f.owner, "existing");
+    expect(
+      await f.store.preview(f.owner, {
+        target: buildSettingsJson(target),
+        expected: f.native.read(),
+        choices: [{ sourceId: f.source.id, token: sibling.token }],
+      }),
+    ).toMatchObject({ intakes: [{ path: qa2 }] });
+    f.select(qa);
+    const ancestor = await f.store.pick(f.owner, "existing");
+    const collision = JSON.parse(buildSettingsJson(target));
+    expect(collision.Sources).toHaveLength(2);
+    collision.Sources[1].Path = qa;
+    const preserved = tree(f.root);
+    await expect(
+      f.store.preview(f.owner, {
+        target: JSON.stringify(collision),
+        expected: f.native.read(),
+        choices: [{ sourceId: f.source.id, token: ancestor.token }],
+      }),
+    ).rejects.toThrow(/overlaps/);
+    expect(tree(f.root)).toEqual(preserved);
+  },
+);
+posixSetup(
+  "revokes derived plans when selection is cancelled, enforces selection expiry and never revives begin tokens after reconstruction",
+  async () => {
+    const f = await fixture(),
+      selected = await f.store.pick(f.owner, "managed");
+    const request = {
       target: buildSettingsJson(f.target),
       expected: f.native.read(),
-      choices: [{ sourceId: f.source.id, token: choice.token }],
-    });
-  const waiting = blocked.begin(
-    f.owner,
-    plan.token,
-    f.native.read(),
-    { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") },
-    plan.digest,
-  );
-  try {
-    expect(() => blocked.assertAvailable()).toThrow(/paused/);
-    await expect(blocked.cancel(f.owner, plan.token)).rejects.toThrow(/pending/);
-    expect(fs.existsSync(f.journal)).toBe(false);
-  } finally {
-    release?.();
-  }
-  await expect(waiting).rejects.toThrow(/active folder scans/);
-  expect(fs.existsSync(f.intake)).toBe(false);
-  expect(p.token).not.toBe(plan.token);
-});
-it("changed draft digest refuses before intent, and protected intakes overlap while sibling prefixes remain distinct", async () => {
-  const f = await fixture(),
-    plan = await f.choose(),
-    pre = tree(f.root);
-  await expect(
-    persistSettings(f.io, { ...f.target, dueDay: 11 }, undefined, undefined, plan),
-  ).rejects.toThrow(/changed elsewhere/);
-  expect(tree(f.root)).toEqual(pre);
-  expect(f.io.get(SETTINGS_JOURNAL)).toBeNull();
-  f.select(f.profile);
-  const selected = await f.store.pick(f.owner, "managed");
-  const unsafe = normalizeConfig({
-    ...f.target,
-    sources: [{ ...f.source, path: path.join(f.profile, f.unit.archiveRoot) }],
-  });
-  await expect(
-    f.store.preview(f.owner, {
-      target: buildSettingsJson(unsafe),
-      expected: f.native.read(),
       choices: [{ sourceId: f.source.id, token: selected.token }],
-    }),
-  ).rejects.toThrow(/overlaps|changed/);
-  const oldUnit = newUnit("Old Xcite", "xcite"),
-    qa = path.join(f.root, "qa"),
-    qa2 = path.join(f.root, "qa2");
-  fs.mkdirSync(qa);
-  fs.mkdirSync(qa2);
-  const oldSource = newSource(oldUnit, qa),
-    before = normalizeConfig({ ...f.before, units: [oldUnit], sources: [oldSource] });
-  await f.native.write(buildSettingsJson(before), f.native.read());
-  const target = normalizeConfig({
-    ...before,
-    units: [oldUnit, f.unit],
-    sources: [oldSource, { ...f.source, path: qa2 }],
-  });
-  f.select(qa2);
-  const sibling = await f.store.pick(f.owner, "existing");
-  expect(
-    await f.store.preview(f.owner, {
-      target: buildSettingsJson(target),
-      expected: f.native.read(),
-      choices: [{ sourceId: f.source.id, token: sibling.token }],
-    }),
-  ).toMatchObject({ intakes: [{ path: qa2 }] });
-  f.select(qa);
-  const ancestor = await f.store.pick(f.owner, "existing");
-  const collision = JSON.parse(buildSettingsJson(target));
-  expect(collision.Sources).toHaveLength(2);
-  collision.Sources[1].Path = qa;
-  const preserved = tree(f.root);
-  await expect(
-    f.store.preview(f.owner, {
-      target: JSON.stringify(collision),
-      expected: f.native.read(),
-      choices: [{ sourceId: f.source.id, token: ancestor.token }],
-    }),
-  ).rejects.toThrow(/overlaps/);
-  expect(tree(f.root)).toEqual(preserved);
-});
-it("revokes derived plans when selection is cancelled, enforces selection expiry and never revives begin tokens after reconstruction", async () => {
-  const f = await fixture(),
-    selected = await f.store.pick(f.owner, "managed");
-  const request = {
-    target: buildSettingsJson(f.target),
-    expected: f.native.read(),
-    choices: [{ sourceId: f.source.id, token: selected.token }],
-  };
-  const p = await f.store.preview(f.owner, request),
-    pre = tree(f.root),
-    local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
-  await f.store.cancel(f.owner, selected.token);
-  await expect(f.store.begin(f.owner, p.token, request.expected, local, p.digest)).rejects.toThrow(
-    /changed/,
-  );
-  expect(tree(f.root)).toEqual(pre);
-  let now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
-  try {
-    const picked = await f.store.pick(f.owner, "managed");
-    now += 9 * 60 * 1000;
-    const fresh = await f.store.preview(f.owner, {
-      ...request,
-      choices: [{ sourceId: f.source.id, token: picked.token }],
-    });
-    now += 2 * 60 * 1000;
+    };
+    const p = await f.store.preview(f.owner, request),
+      pre = tree(f.root),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    await f.store.cancel(f.owner, selected.token);
     await expect(
-      f.store.begin(f.owner, fresh.token, request.expected, local, fresh.digest),
+      f.store.begin(f.owner, p.token, request.expected, local, p.digest),
     ).rejects.toThrow(/changed/);
     expect(tree(f.root)).toEqual(pre);
-  } finally {
-    clock.mockRestore();
-  }
-  const active = await f.choose();
-  await f.store.begin(f.owner, active.token, request.expected, local, active.digest);
-  const recorded = tree(f.root),
-    recreated = f.fresh();
-  await expect(
-    recreated.begin({}, active.token, request.expected, local, active.digest),
-  ).rejects.toThrow(/pending/);
-  expect(tree(f.root)).toEqual(recorded);
-  const action = await recreated.recover({}, local, active.token);
-  expect(action.decision).toBe("pending");
-});
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const picked = await f.store.pick(f.owner, "managed");
+      now += 9 * 60 * 1000;
+      const fresh = await f.store.preview(f.owner, {
+        ...request,
+        choices: [{ sourceId: f.source.id, token: picked.token }],
+      });
+      now += 2 * 60 * 1000;
+      await expect(
+        f.store.begin(f.owner, fresh.token, request.expected, local, fresh.digest),
+      ).rejects.toThrow(/changed/);
+      expect(tree(f.root)).toEqual(pre);
+    } finally {
+      clock.mockRestore();
+    }
+    const active = await f.choose();
+    await f.store.begin(f.owner, active.token, request.expected, local, active.digest);
+    const recorded = tree(f.root),
+      recreated = f.fresh();
+    await expect(
+      recreated.begin({}, active.token, request.expected, local, active.digest),
+    ).rejects.toThrow(/pending/);
+    expect(tree(f.root)).toEqual(recorded);
+    const action = await recreated.recover({}, local, active.token);
+    expect(action.decision).toBe("pending");
+  },
+);
 it("actual window lifecycle releases retained scan lease on destruction without requiring another IPC call", () => {
   const main = fs.readFileSync(path.resolve("electron/main.cjs"), "utf8");
   const start = main.indexOf("  const clearFolderScan =");
@@ -773,4 +823,83 @@ it("actual window lifecycle releases retained scan lease on destruction without 
   expect(listeners.has("destroyed")).toBe(true);
   listeners.get("destroyed")!();
   expect(leases.size).toBe(0);
+});
+it("unsupported directory sync refuses existing-intake preview and begin before journal or tree effects and closes owned handles", async () => {
+  const f = await fixture({ mode: "existing" }),
+    nativeFs: typeof import("node:fs") = require("node:fs");
+  const sync = nativeFs.fsyncSync,
+    close = nativeFs.closeSync;
+  let refuse = false,
+    attempts = 0,
+    closed = 0;
+  const directories = new Set<number>();
+  const syncSpy = vi.spyOn(nativeFs, "fsyncSync").mockImplementation((fd) => {
+    if (nativeFs.fstatSync(fd).isDirectory()) {
+      if (refuse) {
+        attempts++;
+        directories.add(fd);
+        throw Object.assign(Error("SYNTHETIC_UNSUPPORTED_SYNC"), { code: "EPERM" });
+      }
+      return; // Injected capability for planning only, not Windows durability proof.
+    }
+    sync(fd);
+  });
+  const closeSpy = vi.spyOn(nativeFs, "closeSync").mockImplementation((fd) => {
+    if (directories.delete(fd)) closed++;
+    close(fd);
+  });
+  try {
+    const plan = await f.choose(),
+      before = tree(f.root),
+      settings = f.native.read(),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    refuse = true;
+    await expect(f.choose()).rejects.toThrow(/required directory synchronization/);
+    await expect(
+      f.store.begin(f.owner, plan.token, settings, local, plan.digest, JSON.stringify(f.target)),
+    ).rejects.toThrow(/required directory synchronization/);
+    expect(tree(f.root)).toEqual(before);
+    expect(f.native.read()).toBe(settings);
+    expect(f.io.get("qa-filings")).toBe(local.filings);
+    expect(fs.existsSync(f.journal)).toBe(false);
+    expect(attempts).toBe(2);
+    expect(closed).toBe(attempts);
+    expect(directories.size).toBe(0);
+    await expect(f.store.availability()).resolves.toBeUndefined();
+  } finally {
+    syncSpy.mockRestore();
+    closeSpy.mockRestore();
+  }
+});
+it("existing picker stays read-only when required directory sync is unavailable and preview retains all state", async () => {
+  const f = await fixture({ mode: "existing" }),
+    nativeFs: typeof import("node:fs") = require("node:fs");
+  const before = tree(f.root),
+    saved = f.native.read(),
+    local = [...f.state],
+    sync = nativeFs.fsyncSync;
+  const spy = vi.spyOn(nativeFs, "fsyncSync").mockImplementation((fd) => {
+    if (nativeFs.fstatSync(fd).isDirectory())
+      throw Object.assign(Error("SYNTHETIC_UNAVAILABLE_DIRECTORY_SYNC"), { code: "EPERM" });
+    sync(fd);
+  });
+  try {
+    const selected = await f.store.pick(f.owner, "existing");
+    expect(selected.path).toBe(f.existing);
+    expect(tree(f.root)).toEqual(before);
+    await expect(
+      f.store.preview(f.owner, {
+        target: buildSettingsJson(f.target),
+        expected: saved,
+        choices: [{ sourceId: f.source.id, token: selected.token }],
+      }),
+    ).rejects.toThrow(/required directory synchronization/);
+    expect(tree(f.root)).toEqual(before);
+    expect(f.native.read()).toBe(saved);
+    expect([...f.state]).toEqual(local);
+    expect(fs.existsSync(f.journal)).toBe(false);
+    await expect(f.store.availability()).resolves.toBeUndefined();
+  } finally {
+    spy.mockRestore();
+  }
 });

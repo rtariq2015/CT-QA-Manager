@@ -50,6 +50,98 @@ function deferred() {
   return { promise, release };
 }
 afterEach(() => vi.restoreAllMocks());
+/** Forward actual helper/Node operations; retain only fixed guard-read labels. */
+function observeIdentityConditions() {
+  const nativeFs: object = require("node:fs"),
+    helper: object = require("../../electron/fs-identity.cjs");
+  const fields = new Set([
+    "dev",
+    "ino",
+    "mode",
+    "size",
+    "nlink",
+    "mtimeNs",
+    "ctimeNs",
+    "mtimeMs",
+    "ctimeMs",
+  ]);
+  const labels: string[] = [],
+    restore: (() => void)[] = [];
+  type Callable = (...args: unknown[]) => unknown;
+  const proxy = (value: unknown, label: string) =>
+    !value || typeof value !== "object"
+      ? value
+      : new Proxy(value, {
+          get(target, key, receiver) {
+            if (typeof key === "string" && fields.has(key)) {
+              labels.push(label + ":" + key);
+              if (labels.length > 12) labels.shift();
+            }
+            return Reflect.get(target, key, receiver);
+          },
+        });
+  const read = (target: object, key: string, async: boolean, label: string) => {
+    const original: unknown = Reflect.get(target, key);
+    if (typeof original !== "function") throw Error("DIAGNOSTIC_METHOD_MISSING");
+    const invoke = (args: unknown[]) => {
+      const options = args.at(-1);
+      const exact =
+        options && typeof options === "object" && Reflect.get(options, "bigint") === true;
+      const result: unknown = Reflect.apply(original, target, args);
+      return async
+        ? Promise.resolve(result).then((v) => proxy(v, label + (exact ? ":exact" : ":ordinary")))
+        : proxy(result, label + (exact ? ":exact" : ":ordinary"));
+    };
+    const spy = vi
+      .spyOn(target as Record<string, Callable>, key)
+      .mockImplementation((...args) => invoke(args));
+    return () => spy.mockRestore();
+  };
+  for (const method of ["statSync", "lstatSync", "fstatSync"])
+    restore.push(read(nativeFs, method, false, method));
+  for (const method of ["stat", "lstat"]) restore.push(read(fsp, method, true, method));
+  for (const method of [
+    "statSync",
+    "lstatSync",
+    "fstatSync",
+    "stat",
+    "lstat",
+    "handleStat",
+    "identity",
+  ]) {
+    const original: unknown = Reflect.get(helper, method);
+    if (typeof original !== "function") throw Error("DIAGNOSTIC_METHOD_MISSING");
+    const failed = () => console.info("FS_IDENTITY_CONDITION", method, labels.join("|"));
+    const spy = vi
+      .spyOn(helper as Record<string, Callable>, method)
+      .mockImplementation((...args) => {
+        labels.length = 0;
+        const undo =
+          method === "handleStat" ? read(args[0] as object, "stat", true, "handle-stat") : () => {};
+        try {
+          const result: unknown = Reflect.apply(original, helper, args);
+          if (["stat", "lstat", "handleStat"].includes(method))
+            return Promise.resolve(result)
+              .catch((error: unknown) => {
+                failed();
+                throw error;
+              })
+              .finally(undo);
+          undo();
+          return result;
+        } catch (error) {
+          failed();
+          undo();
+          throw error;
+        }
+      });
+    restore.push(() => spy.mockRestore());
+  }
+  return () => {
+    for (const undo of restore.reverse()) undo();
+    labels.length = 0;
+  };
+}
 async function fixture(options: { empty?: boolean; coldCatalog?: boolean } = {}) {
   const h = nativeCaptureHarness(),
     unit = newUnit("Synthetic Drive", "drive"),
@@ -542,8 +634,8 @@ it.each(["truncate", "replace", "device", "EOF", "read-error", "parent"])(
           fs.writeFileSync(f.pdf, f.bytes);
         }
         if (kind === "device")
-          handle.stat = (async () => {
-            const value = await stat();
+          handle.stat = (async (...args: Parameters<typeof handle.stat>) => {
+            const value = await stat(...args);
             value.dev++;
             return value;
           }) as typeof handle.stat;
@@ -667,10 +759,12 @@ it("a file changed between enumeration stat and bounded read is refused before m
   const f = await fixture();
   try {
     const lstat = fsp.lstat;
-    let changed = false;
+    let changed = false,
+      observations = 0;
     vi.spyOn(fsp, "lstat").mockImplementation((async (...args: Parameters<typeof fsp.lstat>) => {
       const value = await lstat(...args);
-      if (String(args[0]) === f.pdf && !changed) {
+      // After the complete first exact/ordinary/exact observation, before bounded read.
+      if (String(args[0]) === f.pdf && ++observations === 3 && !changed) {
         changed = true;
         fs.appendFileSync(f.pdf, "growth");
       }
@@ -718,6 +812,7 @@ it("final seal actually rehashes returned file bytes even when path/stats are un
 });
 it("an internal native generation change during reservation cannot seal", async () => {
   const f = await fixture();
+  const stopObserving = observeIdentityConditions();
   let reserved!: Awaited<ReturnType<typeof f.h.barrier.reserve>>;
   try {
     const reserve = f.h.barrier.reserve.bind(f.h.barrier);
@@ -732,6 +827,7 @@ it("an internal native generation change during reservation cannot seal", async 
       f.engine.finishCapture(f.owner, b.token, b.epoch, b.inventoryDigest),
     ).rejects.toThrow("CAPTURE_GENERATION_CHANGED");
   } finally {
+    stopObserving();
     vi.restoreAllMocks();
     await f.close();
   }
@@ -776,6 +872,7 @@ it.each(["measurement", "unit-reference"])(
     const f = await fixture(),
       gate = deferred(),
       entered = deferred();
+    const stopObserving = mutation === "unit-reference" ? observeIdentityConditions() : () => {};
     let finishing: Promise<unknown> | undefined;
     try {
       const entry = f.h.native.inboxStore.save(
@@ -823,7 +920,23 @@ it.each(["measurement", "unit-reference"])(
         (result) => ({ result }),
         (error) => ({ error }),
       );
-      await entered.promise;
+      if (mutation === "unit-reference")
+        await Promise.race([
+          entered.promise,
+          finishing.then((outcome) => {
+            const code =
+              typeof outcome === "object" && outcome !== null && "error" in outcome
+                ? (outcome.error as { code?: unknown })?.code
+                : undefined;
+            throw new Error(
+              "DIAGNOSTIC_FINISH_BEFORE_GATE:" +
+                (typeof code === "string" && /^CAPTURE_[A-Z_]+$/.test(code)
+                  ? code
+                  : "UNEXPECTED_SETTLEMENT"),
+            );
+          }),
+        ]);
+      else await entered.promise;
       expect(comparisons).toBe(1);
       expect(closed).toBe(0);
       if (mutation === "measurement") cached[0]!.measurements[0]!.value++;
@@ -851,6 +964,7 @@ it.each(["measurement", "unit-reference"])(
     } finally {
       gate.release();
       await finishing;
+      stopObserving();
       vi.restoreAllMocks();
       await f.close();
     }

@@ -28,8 +28,11 @@ it.each([0, Number.MAX_SAFE_INTEGER + 1])(
       expect(await promises.readdir(dir)).toEqual([]);
       const native = nativeFolderHarness(config),
         stat = promises.stat;
-      const spy = vi.spyOn(promises, "stat").mockImplementation((async (file: string) => {
-        const value = await stat(file);
+      const spy = vi.spyOn(promises, "stat").mockImplementation((async (
+        ...args: Parameters<typeof promises.stat>
+      ) => {
+        const file = args[0];
+        const value = await stat(...args);
         if (file === fs.realpathSync(dir)) Object.assign(value, { ino });
         return value;
       }) as typeof promises.stat);

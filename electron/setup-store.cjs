@@ -1,3 +1,4 @@
+const ids = require("./fs-identity.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
@@ -9,12 +10,9 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const uuid = (value) => typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
 const bounded = (value) =>
   value === null || (typeof value === "string" && Buffer.byteLength(value) <= LIMIT);
-const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
-function identity(stat) {
-  if (!Number.isSafeInteger(stat.dev) || !Number.isSafeInteger(stat.ino) || stat.ino < 1)
-    throw new Error("Folder filesystem identity cannot be verified");
-  return { dev: stat.dev, ino: stat.ino };
-}
+const same = ids.same;
+const identity = ids.identity;
+
 function overlap(a, b) {
   const r = path.relative(a, b);
   const s = path.relative(b, a);
@@ -28,7 +26,7 @@ function directory(file) {
   let current = path.parse(full).root;
   for (const part of path.relative(current, full).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
-    const stat = fs.lstatSync(current);
+    const stat = ids.lstatSync(current);
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
@@ -36,7 +34,7 @@ function directory(file) {
     )
       throw new Error("Aliased or unverifiable setup folder refused");
   }
-  const stat = fs.lstatSync(full);
+  const stat = ids.lstatSync(full);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw expired();
   return { path: full, ...identity(stat) };
 }
@@ -60,14 +58,18 @@ function recheck(record) {
 function boundedRead(file, maximum = LIMIT) {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
-    const stat = fs.fstatSync(fd);
+    const stat = ids.fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > maximum) throw pending();
     const bytes = Buffer.alloc(maximum + 1);
     let size = 0,
       read;
     while (size <= maximum && (read = fs.readSync(fd, bytes, size, maximum + 1 - size, null)))
       size += read;
-    if (size > maximum || size !== stat.size || !same(identity(stat), identity(fs.lstatSync(file))))
+    if (
+      size > maximum ||
+      size !== stat.size ||
+      !same(identity(stat), identity(ids.lstatSync(file)))
+    )
       throw pending();
     return bytes.subarray(0, size).toString("utf8");
   } finally {
@@ -124,7 +126,7 @@ function createSetupStore({
     liveOwner;
   const exists = () => {
     try {
-      fs.lstatSync(journalPath());
+      ids.lstatSync(journalPath());
       return true;
     } catch (e) {
       if (e.code === "ENOENT") return false;
@@ -134,9 +136,25 @@ function createSetupStore({
   const assertAvailable = () => {
     if (busy || exists()) throw pending();
   };
+  function durableParent() {
+    const parent = directory(path.dirname(journalPath()));
+    let fd;
+    try {
+      fd = fs.openSync(parent.path, "r");
+      fs.fsyncSync(fd);
+      recheck(parent);
+      return parent;
+    } catch {
+      throw new Error(
+        "Folder setup unavailable: required directory synchronization could not be verified",
+      );
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
   function write(record, initial = false) {
     fault("before-journal", record);
-    const parent = directory(path.dirname(journalPath()));
+    const parent = durableParent();
     if (!initial && record._raw !== undefined && boundedRead(journalPath()) !== record._raw)
       throw pending();
     const text = JSON.stringify(record);
@@ -228,14 +246,7 @@ function createSetupStore({
         throw pending();
     }
     for (const base of [...record.bases, ...record.selected]) {
-      if (
-        !base ||
-        !path.isAbsolute(base.path) ||
-        !Number.isSafeInteger(base.dev) ||
-        !Number.isSafeInteger(base.ino) ||
-        base.ino < 1
-      )
-        throw pending();
+      if (!base || !path.isAbsolute(base.path) || !ids.valid(base)) throw pending();
     }
     for (const root of record.roots) {
       if (
@@ -269,8 +280,7 @@ function createSetupStore({
       if (root.kind === "archive" && root.parent.path !== libraryRoot()) throw pending();
       if (root.phase === "owned" || root.phase === "cleaned") {
         for (const id of [root.identity, root.markerIdentity, root.probeIdentity])
-          if (!id || !Number.isSafeInteger(id.dev) || !Number.isSafeInteger(id.ino) || id.ino < 1)
-            throw pending();
+          if (!ids.valid(id)) throw pending();
       }
     }
   }
@@ -307,7 +317,7 @@ function createSetupStore({
       [probe(record), root.probeIdentity, record.digest],
     ]) {
       const file = path.join(root.path, name),
-        st = fs.lstatSync(file);
+        st = ids.lstatSync(file);
       if (
         !st.isFile() ||
         st.isSymbolicLink() ||
@@ -420,6 +430,7 @@ function createSetupStore({
     async preview(owner, request) {
       checkOwner(owner);
       assertAvailable();
+      durableParent();
       for (const [key, value] of plans) if (value.expires < Date.now()) plans.delete(key);
       if (plans.size >= 64) throw expired();
       if (
@@ -673,13 +684,13 @@ function createSetupStore({
           fault("creating", record);
           fs.mkdirSync(root.path, { mode: 0o700 });
           fault("mkdir", record);
-          root.identity = identity(fs.lstatSync(root.path));
+          root.identity = identity(ids.lstatSync(root.path));
           const m = path.join(root.path, marker(record)),
             p = path.join(root.path, probe(record));
           fs.writeFileSync(m, record.id, { flag: "wx", mode: 0o600 });
           fs.writeFileSync(p, record.digest, { flag: "wx", mode: 0o600 });
-          root.markerIdentity = identity(fs.lstatSync(m));
-          root.probeIdentity = identity(fs.lstatSync(p));
+          root.markerIdentity = identity(ids.lstatSync(m));
+          root.probeIdentity = identity(ids.lstatSync(p));
           root.phase = "owned";
           if (root.kind === "bootstrap")
             for (const child of record.roots.filter((r) => r.kind === "archive"))

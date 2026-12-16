@@ -1,3 +1,4 @@
+const ids = require("./fs-identity.cjs");
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const { createHash } = require("node:crypto");
@@ -21,15 +22,8 @@ function isContainedPath(root, file, paths = path) {
   );
 }
 const samePath = (a, b) => path.relative(a, b) === "";
-function sameIdentity(a, b) {
-  return (
-    Number.isSafeInteger(a.dev) &&
-    Number.isSafeInteger(a.ino) &&
-    a.ino > 0 &&
-    a.dev === b.dev &&
-    a.ino === b.ino
-  );
-}
+const sameIdentity = ids.same;
+
 async function step(context, operation) {
   context.check?.();
   const value = await operation();
@@ -39,7 +33,7 @@ async function step(context, operation) {
 async function checkRoot(context) {
   if (
     !samePath(await step(context, () => fs.realpath(context.selected)), context.root) ||
-    !sameIdentity(context.stat, await step(context, () => fs.stat(context.root)))
+    !sameIdentity(context.stat, await step(context, () => ids.stat(context.root)))
   )
     throw unsafe();
 }
@@ -51,7 +45,7 @@ async function checkedPath(context, file, directory = false) {
     stat;
   for (let i = 0; i < parts.length; i++) {
     current = path.join(current, parts[i]);
-    stat = await step(context, () => fs.lstat(current));
+    stat = await step(context, () => ids.lstat(current));
     if (
       stat.isSymbolicLink() ||
       !samePath(current, await step(context, () => fs.realpath(current)))
@@ -109,7 +103,7 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     context.check?.();
-    const opened = await step(context, () => handle.stat());
+    const opened = await step(context, () => ids.handleStat(handle));
     if (
       !sameIdentity(before, opened) ||
       opened.nlink !== 1 ||
@@ -138,7 +132,7 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
     const after = await checkedPath(context, file);
     if (
       !sameIdentity(opened, after) ||
-      fingerprint !== sourceFingerprint(file, await step(context, () => handle.stat())) ||
+      fingerprint !== sourceFingerprint(file, await step(context, () => ids.handleStat(handle))) ||
       fingerprint !== sourceFingerprint(file, after)
     )
       throw unsafe();
@@ -149,7 +143,7 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
 }
 async function createFolderScan(dir, sourceStatus) {
   const root = await fs.realpath(dir);
-  const context = { selected: path.resolve(dir), root, stat: await fs.stat(root) };
+  const context = { selected: path.resolve(dir), root, stat: await ids.stat(root) };
   if (!context.stat.isDirectory() || !sameIdentity(context.stat, context.stat)) throw unsafe();
   const paths = [];
   await findPdfs(context, root, paths);
@@ -217,14 +211,14 @@ async function createBoundedFileContext(dir, { check = () => {} } = {}) {
   for (const part of selected.slice(cursor.length).split(path.sep).filter(Boolean)) {
     check();
     cursor = path.join(cursor, part);
-    const stat = await fs.lstat(cursor);
+    const stat = await ids.lstat(cursor);
     check();
     if (stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, stat)) throw unsafe();
   }
   const root = await fs.realpath(selected);
   check();
   if (!samePath(root, selected)) throw unsafe();
-  const stat = await fs.lstat(root);
+  const stat = await ids.lstat(root);
   check();
   if (!stat.isDirectory() || stat.isSymbolicLink() || !sameIdentity(stat, stat)) throw unsafe();
   return { selected, root, stat, check, parents: new Map() };

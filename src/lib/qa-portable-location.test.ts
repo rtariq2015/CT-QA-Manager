@@ -441,6 +441,7 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   fs.writeFileSync(path.join(appDir, "dist", "client", "index.html"), "synthetic");
   const callbacks = new Map<string, () => void>(),
     events: string[] = [];
+  const handlers = new Set<string>();
   const quit = vi.fn(),
     error = vi.fn();
   const live = new Set<SyntheticWindow>();
@@ -497,7 +498,7 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   const electron = {
     app,
     BrowserWindow: SyntheticWindow,
-    ipcMain: { handle: () => {}, on: () => {} },
+    ipcMain: { handle: (name: string) => handlers.add(name), on: () => {} },
     protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
     session: { defaultSession: {}, fromPath: () => ({ protocol: { handle: () => {} } }) },
     dialog: { showErrorBox: error, showOpenDialog: unavailable },
@@ -528,9 +529,57 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   expect(events.indexOf("main-created")).toBeLessThan(events.indexOf("migration-destroyed"));
   expect(events.filter((e) => e === "migration-destroyed")).toHaveLength(1);
   expect(live.size).toBe(1);
+  for (const name of ["beginCapture", "readCaptureMember", "finishCapture", "cancelCapture"])
+    expect(handlers.has("ctqa:" + name)).toBe(false);
+  for (const name of [
+    "readQaState",
+    "compareQaState",
+    "startFolderScan",
+    "nextFolderBatch",
+    "endFolderScan",
+    "listCatalog",
+    "saveCopy",
+  ])
+    expect(handlers.has("ctqa:" + name)).toBe(true);
+  expect(typeof callbacks.get("before-quit")).toBe("function");
   expect(fs.existsSync(path.join(program, "QA State", "qa-state.json"))).toBe(true);
   [...live][0]!.destroy();
   expect(quit).toHaveBeenCalledTimes(1);
+});
+
+it("actual packaged preload omits experimental capture while preserving fixed state, reader, catalog and clean-flush APIs", () => {
+  const base = root(),
+    program = path.join(base, "program");
+  fs.mkdirSync(program);
+  const store = createQaState({ programRoot: program, schema });
+  const first = store.bootstrap({
+    values: {},
+    journalPending: false,
+    cacheKey: null,
+  }) as QaPortableState;
+  const restore = installPreload(store);
+  try {
+    const api = (window as unknown as { ctqaDesktop: Record<string, unknown> }).ctqaDesktop;
+    for (const name of ["beginCapture", "readCaptureMember", "finishCapture", "cancelCapture"])
+      expect(Object.hasOwn(api, name)).toBe(false);
+    for (const name of [
+      "readQaState",
+      "compareQaState",
+      "startFolderScan",
+      "nextFolderBatch",
+      "endFolderScan",
+      "listCatalog",
+      "saveCopy",
+    ])
+      expect(typeof api[name]).toBe("function");
+    const read = api["readQaState"];
+    if (typeof read !== "function") throw Error("SYNTHETIC_STATE_API_MISSING");
+    expect((read() as QaPortableState).token).toEqual(first.token);
+    expect(window.ctqaFlushPortableState?.()).toBe(true);
+    expect((store.read() as QaPortableState).token).toEqual(first.token);
+  } finally {
+    restore();
+  }
 });
 
 it("stale interrupted cache at a reused path cannot borrow a copied document token or change any destination/cache byte", () => {

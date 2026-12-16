@@ -16,11 +16,30 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    if: ${{ !inputs.diagnostics_only }}
+    runs-on: ubuntu-latest
+    env:
+      CTQA_RELEASE_SCOPE: folder-copy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: npm test
+
   package:
+    needs: verify
+    if: ${{ always() && (inputs.diagnostics_only || needs.verify.result == 'success') }}
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.release }}
+      CTQA_RELEASE_SCOPE: folder-copy
+      # Positive fixtures use the runner's explicit temp root, not an 8.3 profile alias.
+      TEMP: ${{ runner.temp }}
+      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

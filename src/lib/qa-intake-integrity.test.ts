@@ -364,8 +364,11 @@ it("refuses uncertain native file identity rather than following a platform fall
   const f = fixture(),
     scan = await createFolderScan(f.intake, () => false),
     lstat = promises.lstat;
-  vi.spyOn(promises, "lstat").mockImplementation((async (file: string) => {
-    const stat = await lstat(file);
+  vi.spyOn(promises, "lstat").mockImplementation((async (
+    ...args: Parameters<typeof promises.lstat>
+  ) => {
+    const file = args[0];
+    const stat = await lstat(...args);
     if (file === f.source) Object.assign(stat, { ino: 0 });
     return stat;
   }) as typeof promises.lstat);

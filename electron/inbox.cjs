@@ -1,3 +1,4 @@
+const fsIdentity = require("./fs-identity.cjs");
 const fs = require("node:fs"),
   path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
@@ -13,9 +14,8 @@ const codes = new Set([
   "invalid-pdf",
   "pdf-read-failed",
 ]);
-const identity = (stat) =>
-  Number.isSafeInteger(stat.dev) && Number.isSafeInteger(stat.ino) && stat.ino > 0;
-const same = (a, b) => identity(a) && a.dev === b.dev && a.ino === b.ino;
+const identity = fsIdentity.valid;
+const same = fsIdentity.same;
 const object = (v) => v && typeof v === "object" && !Array.isArray(v);
 function validBinding(b) {
   if (b === undefined) return true;
@@ -78,7 +78,7 @@ function createInboxStore(rootPath, guard = () => {}) {
     const root = rootPath();
     let stat;
     try {
-      stat = fs.lstatSync(root);
+      stat = fsIdentity.lstatSync(root);
     } catch (error) {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -89,7 +89,7 @@ function createInboxStore(rootPath, guard = () => {}) {
     return { root, canonical: fs.realpathSync(root), stat };
   }
   function check(ctx) {
-    const stat = fs.lstatSync(ctx.root);
+    const stat = fsIdentity.lstatSync(ctx.root);
     if (
       stat.isSymbolicLink() ||
       !same(ctx.stat, stat) ||
@@ -115,23 +115,23 @@ function createInboxStore(rootPath, guard = () => {}) {
       const parts = relative.split(path.sep);
       for (let i = 0; i < parts.length; i++) {
         cursor = path.join(cursor, parts[i]);
-        const parent = fs.lstatSync(cursor);
+        const parent = fsIdentity.lstatSync(cursor);
         if (i === parts.length - 1) stat = parent;
         if (parent.isSymbolicLink() || path.relative(cursor, fs.realpathSync(cursor)))
           throw Error("Unsafe artifact");
         if (i < parts.length - 1 && !parent.isDirectory()) throw Error("Unsafe artifact");
       }
-      stat = fs.lstatSync(file);
+      stat = fsIdentity.lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1 || !identity(stat)) throw Error("Unsafe artifact");
       const limit = JSON_LIMITS[kind];
       if (kind !== "pdf" && (!limit || stat.size > limit))
         throw Error("Artifact exceeds bounded verification policy");
       const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
       try {
-        const opened = fs.fstatSync(fd);
+        const opened = fsIdentity.fstatSync(fd);
         if (!same(stat, opened) || opened.nlink !== 1) throw Error("Unsafe artifact");
         check(ctx);
-        const current = fs.lstatSync(file);
+        const current = fsIdentity.lstatSync(file);
         if (current.isSymbolicLink() || !same(opened, current)) throw Error("Unsafe artifact");
         let bytes;
         if (limit) {
@@ -146,8 +146,8 @@ function createInboxStore(rootPath, guard = () => {}) {
           if (length > limit) throw Error("Artifact grew beyond verification policy");
           bytes = buffer.subarray(0, length);
         } else bytes = fs.readFileSync(fd);
-        const after = fs.fstatSync(fd),
-          last = fs.lstatSync(file);
+        const after = fsIdentity.fstatSync(fd),
+          last = fsIdentity.lstatSync(file);
         check(ctx);
         if (
           !same(opened, last) ||
@@ -299,7 +299,7 @@ function createInboxStore(rootPath, guard = () => {}) {
     if (names.includes(".recovery-acks")) {
       const dir = path.join(ctx.root, ".recovery-acks");
       try {
-        const stat = fs.lstatSync(dir);
+        const stat = fsIdentity.lstatSync(dir);
         if (
           !stat.isDirectory() ||
           stat.isSymbolicLink() ||
@@ -351,8 +351,8 @@ function createInboxStore(rootPath, guard = () => {}) {
     let retained = false;
     try {
       check(ctx);
-      const stat = fs.lstatSync(file),
-        opened = fs.fstatSync(fd);
+      const stat = fsIdentity.lstatSync(file),
+        opened = fsIdentity.fstatSync(fd);
       if (
         stat.isSymbolicLink() ||
         !same(stat, opened) ||
@@ -430,7 +430,7 @@ function createInboxStore(rootPath, guard = () => {}) {
     if (item.reviewed || acknowledged(ctx, entry)) return;
     const directory = path.join(ctx.root, ".recovery-acks");
     if (!fs.existsSync(directory)) fs.mkdirSync(directory, { mode: 0o700 });
-    const stat = fs.lstatSync(directory);
+    const stat = fsIdentity.lstatSync(directory);
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
@@ -450,12 +450,12 @@ function createInboxStore(rootPath, guard = () => {}) {
       const latest = collect().items.find((i) => i.entry.id === id);
       if (!latest || latest.entry.inboxToken !== entry.inboxToken)
         throw Error("Inbox artifacts changed; acknowledgement not published");
-      const opened = fs.fstatSync(fd),
-        staged = fs.lstatSync(temporary);
+      const opened = fsIdentity.fstatSync(fd),
+        staged = fsIdentity.lstatSync(temporary);
       if (staged.isSymbolicLink() || !same(staged, opened) || staged.nlink !== 1)
         throw Error("Acknowledgement staging identity changed");
       fs.linkSync(temporary, target);
-      const published = fs.lstatSync(target);
+      const published = fsIdentity.lstatSync(target);
       if (published.isSymbolicLink() || !same(published, opened) || published.nlink !== 2)
         throw Error("Acknowledgement publication identity changed");
       check(ctx);

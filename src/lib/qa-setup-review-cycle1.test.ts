@@ -18,6 +18,9 @@ import {
 import { QaProvider, useQa } from "./qa-store";
 import { pauseImports } from "./qa-import-gate";
 import { parseSiemensPages } from "./qa-parser";
+// These named cases require positive directory-sync setup durability, unavailable on Windows.
+const posixSetup = it.skipIf(process.platform === "win32");
+
 const require = createRequire(import.meta.url);
 const { createSetupStore } = require("../../electron/setup-store.cjs");
 const { createSettingsStore } = require("../../electron/settings-store.cjs");
@@ -186,7 +189,7 @@ async function fixture(
     preview,
   };
 }
-it.each(["committed", "corrupt"] as const)(
+posixSetup.each(["committed", "corrupt"] as const)(
   "unrelated v2 journal cannot mutate filings or readiness around %s native setup",
   async (kind) => {
     const f = await fixture({ fail: "committed" }),
@@ -259,57 +262,60 @@ it("read-only availability grants no recovery authority and genuine v2 rollback 
   expect(f.io.get(SETTINGS_JOURNAL)).toBeNull();
   expect(tree(f.root)).toEqual(before);
 });
-it("changed existing nonempty intake without selection refuses preview before any effect; selected change is recoverable", async () => {
-  const f = await fixture(),
-    old = newUnit("Old Xcite", "xcite"),
-    oldPath = path.join(f.root, "old"),
-    newPath = path.join(f.root, "changed");
-  fs.mkdirSync(oldPath);
-  fs.mkdirSync(newPath);
-  const oldSource = newSource(old, oldPath),
-    baseline = normalizeConfig({ ...f.before, units: [old], sources: [oldSource] });
-  await f.native.write(buildSettingsJson(baseline), f.native.read());
-  const target = normalizeConfig({
-      ...baseline,
-      units: [old, f.unit],
-      sources: [{ ...oldSource, path: newPath, bindingRevision: 2 }],
-    }),
-    pre = tree(f.root),
-    local = [...f.state];
-  await expect(
-    f.store.preview(f.owner, {
-      target: buildSettingsJson(target),
+posixSetup(
+  "changed existing nonempty intake without selection refuses preview before any effect; selected change is recoverable",
+  async () => {
+    const f = await fixture(),
+      old = newUnit("Old Xcite", "xcite"),
+      oldPath = path.join(f.root, "old"),
+      newPath = path.join(f.root, "changed");
+    fs.mkdirSync(oldPath);
+    fs.mkdirSync(newPath);
+    const oldSource = newSource(old, oldPath),
+      baseline = normalizeConfig({ ...f.before, units: [old], sources: [oldSource] });
+    await f.native.write(buildSettingsJson(baseline), f.native.read());
+    const target = normalizeConfig({
+        ...baseline,
+        units: [old, f.unit],
+        sources: [{ ...oldSource, path: newPath, bindingRevision: 2 }],
+      }),
+      pre = tree(f.root),
+      local = [...f.state];
+    await expect(
+      f.store.preview(f.owner, {
+        target: buildSettingsJson(target),
+        expected: f.native.read(),
+        choices: [],
+      }),
+    ).rejects.toThrow(/changed intake|selection/);
+    expect(tree(f.root)).toEqual(pre);
+    expect([...f.state]).toEqual(local);
+    // Actual native choice points to base; use that exact changed path for the complete control.
+    const good = normalizeConfig({
+        ...target,
+        sources: [{ ...oldSource, path: f.base, bindingRevision: 2 }],
+      }),
+      selected = await f.store.pick(f.owner, "existing");
+    const plan = await f.store.preview(f.owner, {
+      target: buildSettingsJson(good),
       expected: f.native.read(),
-      choices: [],
-    }),
-  ).rejects.toThrow(/changed intake|selection/);
-  expect(tree(f.root)).toEqual(pre);
-  expect([...f.state]).toEqual(local);
-  // Actual native choice points to base; use that exact changed path for the complete control.
-  const good = normalizeConfig({
-      ...target,
-      sources: [{ ...oldSource, path: f.base, bindingRevision: 2 }],
-    }),
-    selected = await f.store.pick(f.owner, "existing");
-  const plan = await f.store.preview(f.owner, {
-    target: buildSettingsJson(good),
-    expected: f.native.read(),
-    choices: [{ sourceId: oldSource.id, token: selected.token }],
-  });
-  const beforeLocal = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
-  await f.store.begin(
-    f.owner,
-    plan.token,
-    f.native.read(),
-    beforeLocal,
-    plan.digest,
-    JSON.stringify(good),
-  );
-  const action = await f.make().recover({}, beforeLocal, plan.token);
-  expect(action.decision).toBe("pending");
-  expect(f.native.read()).toBe(buildSettingsJson(baseline));
-});
-it("two managed choices for one unit cannot plan or adopt the same child", async () => {
+      choices: [{ sourceId: oldSource.id, token: selected.token }],
+    });
+    const beforeLocal = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    await f.store.begin(
+      f.owner,
+      plan.token,
+      f.native.read(),
+      beforeLocal,
+      plan.digest,
+      JSON.stringify(good),
+    );
+    const action = await f.make().recover({}, beforeLocal, plan.token);
+    expect(action.decision).toBe("pending");
+    expect(f.native.read()).toBe(buildSettingsJson(baseline));
+  },
+);
+posixSetup("two managed choices for one unit cannot plan or adopt the same child", async () => {
   const f = await fixture(),
     second = newSource(f.unit, f.source.path),
     target = normalizeConfig({ ...f.target, sources: [f.source, second] });
@@ -409,72 +415,81 @@ it.each(["destroyed", "did-start-navigation"])(
     expect(f.folderScans.size).toBe(0);
   },
 );
-it("trusted requester epoch revocation during setup drain creates no intent and cannot revive old tokens", async () => {
-  const life = lifecycle(),
-    drain = deferred(),
-    f = await fixture({
-      drain: () => drain.promise,
-      requesterLive: (owner) => {
-        try {
-          (owner as { check(): void }).check();
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    });
-  const owner = life.captureRequester(life.event),
-    p = await f.preview(f.store, owner),
-    pre = tree(f.root),
-    local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
-  const waiting = f.store.begin(owner, p.token, f.native.read(), local, p.digest);
-  try {
-    life.invalidateRequester(life.sender, f.store);
-  } finally {
-    drain.release();
-    life.gate.release();
-  }
-  await expect(waiting).rejects.toThrow(/changed/);
-  expect(tree(f.root)).toEqual(pre);
-  const replacement = life.captureRequester({ ...life.event });
-  expect(replacement).not.toBe(owner);
-  await expect(
-    f.store.begin(replacement, p.token, f.native.read(), local, p.digest),
-  ).rejects.toThrow(/changed/);
-  expect(tree(f.root)).toEqual(pre);
-});
-it("artifact unlink interruption preserves committed target and uncertain remaining artifacts paused", async () => {
-  const f = await fixture({ fail: "artifact-unlinked" }),
-    p = await f.preview();
-  await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
-    /interrupted/,
-  );
-  const native = f.native.read(),
-    local = [...f.state],
-    preserved = tree(f.root);
-  expect(JSON.parse(fs.readFileSync(f.journal, "utf8")).decision).toBe("committed");
-  f.io.setup = f.adapter(f.make());
-  await expect(recoverSettings(f.io)).rejects.toThrow();
-  expect(f.native.read()).toBe(native);
-  expect([...f.state]).toEqual(local);
-  expect(tree(f.root)).toEqual(preserved);
-});
-it("lost response after final journal unlink reconstructs committed target without rollback or duplicate folders", async () => {
-  const f = await fixture({ fail: "journal-unlinked" }),
-    p = await f.preview();
-  await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
-    /interrupted/,
-  );
-  expect(fs.existsSync(f.journal)).toBe(false);
-  expect(f.io.get(SETTINGS_JOURNAL)).toBeNull();
-  const preserved = tree(f.root),
-    local = [...f.state];
-  f.io.setup = f.adapter(f.make());
-  await recoverSettings(f.io);
-  expect([...f.state]).toEqual(local);
-  expect(tree(f.root)).toEqual(preserved);
-  expect(f.native.read()).toBe(buildSettingsJson(f.target));
-});
+posixSetup(
+  "trusted requester epoch revocation during setup drain creates no intent and cannot revive old tokens",
+  async () => {
+    const life = lifecycle(),
+      drain = deferred(),
+      f = await fixture({
+        drain: () => drain.promise,
+        requesterLive: (owner) => {
+          try {
+            (owner as { check(): void }).check();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      });
+    const owner = life.captureRequester(life.event),
+      p = await f.preview(f.store, owner),
+      pre = tree(f.root),
+      local = { settings: f.io.get(SETTINGS_KEY), filings: f.io.get("qa-filings") };
+    const waiting = f.store.begin(owner, p.token, f.native.read(), local, p.digest);
+    try {
+      life.invalidateRequester(life.sender, f.store);
+    } finally {
+      drain.release();
+      life.gate.release();
+    }
+    await expect(waiting).rejects.toThrow(/changed/);
+    expect(tree(f.root)).toEqual(pre);
+    const replacement = life.captureRequester({ ...life.event });
+    expect(replacement).not.toBe(owner);
+    await expect(
+      f.store.begin(replacement, p.token, f.native.read(), local, p.digest),
+    ).rejects.toThrow(/changed/);
+    expect(tree(f.root)).toEqual(pre);
+  },
+);
+posixSetup(
+  "artifact unlink interruption preserves committed target and uncertain remaining artifacts paused",
+  async () => {
+    const f = await fixture({ fail: "artifact-unlinked" }),
+      p = await f.preview();
+    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
+      /interrupted/,
+    );
+    const native = f.native.read(),
+      local = [...f.state],
+      preserved = tree(f.root);
+    expect(JSON.parse(fs.readFileSync(f.journal, "utf8")).decision).toBe("committed");
+    f.io.setup = f.adapter(f.make());
+    await expect(recoverSettings(f.io)).rejects.toThrow();
+    expect(f.native.read()).toBe(native);
+    expect([...f.state]).toEqual(local);
+    expect(tree(f.root)).toEqual(preserved);
+  },
+);
+posixSetup(
+  "lost response after final journal unlink reconstructs committed target without rollback or duplicate folders",
+  async () => {
+    const f = await fixture({ fail: "journal-unlinked" }),
+      p = await f.preview();
+    await expect(persistSettings(f.io, f.target, undefined, undefined, p)).rejects.toThrow(
+      /interrupted/,
+    );
+    expect(fs.existsSync(f.journal)).toBe(false);
+    expect(f.io.get(SETTINGS_JOURNAL)).toBeNull();
+    const preserved = tree(f.root),
+      local = [...f.state];
+    f.io.setup = f.adapter(f.make());
+    await recoverSettings(f.io);
+    expect([...f.state]).toEqual(local);
+    expect(tree(f.root)).toEqual(preserved);
+    expect(f.native.read()).toBe(buildSettingsJson(f.target));
+  },
+);
 it("actual full-report assignment preflight refuses before setup directories or metadata change", async () => {
   const f = await fixture(),
     old = newUnit("Drive", "drive"),
@@ -512,11 +527,14 @@ it("actual full-report assignment preflight refuses before setup directories or 
     before = tree(f.root),
     local = [...f.state];
   await expect(
-    f.store.preview(f.owner, {
-      target: buildSettingsJson(target),
-      expected: f.native.read(),
-      choices: [],
-    }),
+    // Windows lacks the planner's directory sync; retain actual native printed-model preflight.
+    process.platform === "win32"
+      ? f.native.preflight(buildSettingsJson(target), f.native.read())
+      : f.store.preview(f.owner, {
+          target: buildSettingsJson(target),
+          expected: f.native.read(),
+          choices: [],
+        }),
   ).rejects.toThrow(/printed model/);
   expect(tree(f.root)).toEqual(before);
   expect([...f.state]).toEqual(local);

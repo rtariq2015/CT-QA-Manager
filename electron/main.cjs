@@ -793,6 +793,8 @@ async function captureAction(event, kind, action) {
     return { version: 1, ok: false, nativeDrained, code };
   }
 }
+// Experimental snapshot capture is not a packaged folder-copy release capability.
+if (!app.isPackaged) {
 handleAppMessage("ctqa:beginCapture", (event) => captureAction(event, "begin", (owner) => nativeCapture.beginCapture(owner)));
 handleAppMessage("ctqa:readCaptureMember", (event, token, epoch, memberId) =>
   captureAction(event, "read", (owner) => nativeCapture.readCaptureMember(owner, token, epoch, memberId)));
@@ -800,6 +802,7 @@ handleAppMessage("ctqa:finishCapture", (event, token, epoch, digest) =>
   captureAction(event, "finish", (owner) => nativeCapture.finishCapture(owner, token, epoch, digest)));
 handleAppMessage("ctqa:cancelCapture", (event, token, epoch) =>
   captureAction(event, "cancel", (owner) => nativeCapture.cancelCapture(owner, token, epoch)));
+}
 
 
 async function qaMessage(event, kind, args) {

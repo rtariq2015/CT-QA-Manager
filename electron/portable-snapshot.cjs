@@ -1,4 +1,5 @@
-"use strict";
+const ids = require("./fs-identity.cjs");
+("use strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
@@ -25,16 +26,11 @@ const failure = (code, blockers) =>
   });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const stamp = (stat) => {
-  if (
-    !Number.isSafeInteger(stat.dev) ||
-    !Number.isSafeInteger(stat.ino) ||
-    stat.ino <= 0 ||
-    !Number.isSafeInteger(stat.size) ||
-    stat.size < 0
-  )
-    throw failure("CAPTURE_IDENTITY");
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+  const id = ids.identity(stat);
+  if (!Number.isSafeInteger(stat.size) || stat.size < 0) throw failure("CAPTURE_IDENTITY");
+  return [id.dev, id.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
 };
+
 /** Native-only, deliberately unconnected to IPC. All dependencies are trusted main-owned objects. */
 function createPortableCapture({
   libraryRoot,
@@ -135,7 +131,7 @@ function createPortableCapture({
     }
     guard(s);
     try {
-      const before = await fs.lstat(file);
+      const before = await ids.lstat(file);
       guard(s);
       if (!before.isFile() || before.isSymbolicLink()) throw failure("CAPTURE_SETTINGS_UNSAFE");
     } catch (error) {
@@ -185,7 +181,7 @@ function createPortableCapture({
         if (depth > LIMITS.depth || directories.length >= LIMITS.directories)
           throw failure("CAPTURE_DIRECTORY_LIMIT");
         guard(s);
-        const before = await fs.lstat(dir);
+        const before = await ids.lstat(dir);
         guard(s);
         if (
           !before.isDirectory() ||
@@ -241,7 +237,7 @@ function createPortableCapture({
                   : isMetadata
                     ? LIMITS.metadata
                     : LIMITS.payload;
-            const stat = await fs.lstat(file);
+            const stat = await ids.lstat(file);
             guard(s);
             if (!Number.isSafeInteger(stat.size) || stat.size < 0 || stat.size > maxBytes)
               throw failure("CAPTURE_FILE_LIMIT");
@@ -274,7 +270,7 @@ function createPortableCapture({
           await handle.close();
         }
         guard(s);
-        const after = await fs.lstat(dir);
+        const after = await ids.lstat(dir);
         guard(s);
         if (!same(stamp(before), stamp(after))) throw failure("CAPTURE_DIRECTORY_CHANGED");
       }

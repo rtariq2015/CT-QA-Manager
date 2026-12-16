@@ -16,6 +16,9 @@ import { waitForImports, pauseImports } from "@/lib/qa-import-gate";
 import { usePdfIdentification, pendingIdentification } from "./usePdfIdentification";
 import { useFolderReader } from "./useFolderReader";
 import type { PdfImportResult } from "@/lib/qa-pdf";
+// These named cases require positive directory-sync setup durability, unavailable on Windows.
+const posixSetup = it.skipIf(process.platform === "win32");
+
 vi.mock("@/lib/qa-pdf-worker", () => ({
   default: pathToFileURL(
     createRequire(import.meta.url).resolve("pdfjs-dist/legacy/build/pdf.worker.mjs"),
@@ -231,41 +234,46 @@ it("explicit remember maps only chosen exact ID; next PDF imports automatically 
     f.qa.reports.every((r) => r.identity?.unitId === unit.id && r.printedStatus === "NOT OK"),
   ).toBe(true);
 });
-it("new native scanner uses accepted exact preview/setup transaction with no import deadlock; saved mapping survives archive failure", async () => {
-  const f = await start(true, true),
-    p = await pending(f, file("001-NATIVE").f);
-  fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
-  expect(screen.getByLabelText("Location (user metadata, optional)")).toHaveValue("");
-  fireEvent.change(screen.getByLabelText("Scanner name (user metadata)"), {
-    target: { value: "Bay Ridge" },
-  });
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
-  );
-  await act(async () =>
-    screen.getByRole<HTMLButtonElement>("button", { name: "Preview scanner folders" }).click(),
-  );
-  await screen.findByRole("region", { name: "Exact scanner folder preview" });
-  const request = vi.mocked(f.bridge.previewSetup!).mock.calls[0]![0];
-  expect(request.choices).toEqual([]);
-  expect(fs.existsSync(f.library)).toBe(false);
-  await act(async () => {
-    screen.getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" }).click();
-    await p.result;
-  });
-  const result = await p.result;
-  if (result === null || result === pendingIdentification)
-    throw Error("Synthetic native import did not finish");
-  expect(result.archiveError).toMatch(/does not run imports/);
-  expect(f.bridge.beginSetup).toHaveBeenCalledTimes(1);
-  expect(f.qa.config.units).toHaveLength(1);
-  expect(f.qa.config.identifierMappings).toHaveLength(1);
-  expect(f.qa.config.units[0]?.archiveRoot).toMatch(/^Bay-Ridge--/);
-  expect(fs.readdirSync(path.join(f.library, f.qa.config.units[0]!.archiveRoot))).toEqual([]);
-  expect(f.native.read()).toBe(request.target);
-  expect(f.qa.reports[0]?.needsReview).toBe(true);
-  expect(localStorage.getItem("qa-filings")).toBeNull();
-});
+posixSetup(
+  "new native scanner uses accepted exact preview/setup transaction with no import deadlock; saved mapping survives archive failure",
+  async () => {
+    const f = await start(true, true),
+      p = await pending(f, file("001-NATIVE").f);
+    fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
+    expect(screen.getByLabelText("Location (user metadata, optional)")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Scanner name (user metadata)"), {
+      target: { value: "Bay Ridge" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
+    );
+    await act(async () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Preview scanner folders" }).click(),
+    );
+    await screen.findByRole("region", { name: "Exact scanner folder preview" });
+    const request = vi.mocked(f.bridge.previewSetup!).mock.calls[0]![0];
+    expect(request.choices).toEqual([]);
+    expect(fs.existsSync(f.library)).toBe(false);
+    await act(async () => {
+      screen
+        .getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" })
+        .click();
+      await p.result;
+    });
+    const result = await p.result;
+    if (result === null || result === pendingIdentification)
+      throw Error("Synthetic native import did not finish");
+    expect(result.archiveError).toMatch(/does not run imports/);
+    expect(f.bridge.beginSetup).toHaveBeenCalledTimes(1);
+    expect(f.qa.config.units).toHaveLength(1);
+    expect(f.qa.config.identifierMappings).toHaveLength(1);
+    expect(f.qa.config.units[0]?.archiveRoot).toMatch(/^Bay-Ridge--/);
+    expect(fs.readdirSync(path.join(f.library, f.qa.config.units[0]!.archiveRoot))).toEqual([]);
+    expect(f.native.read()).toBe(request.target);
+    expect(f.qa.reports[0]?.needsReview).toBe(true);
+    expect(localStorage.getItem("qa-filings")).toBeNull();
+  },
+);
 it("native scan stops and closes lease before pending identity; no old batch continuation or hidden dialog", async () => {
   const f = await start(true),
     input = file("UNKNOWN-FOLDER");
@@ -401,120 +409,130 @@ async function nativeDraftPreview(f: Awaited<ReturnType<typeof start>>) {
   const target = parseSettingsJson(vi.mocked(f.bridge.previewSetup!).mock.calls.at(-1)![0].target);
   return { selection: selection!, plan, target };
 }
-it.each([false, true])(
-  "create then existing in native=%s discards only abandoned additions/grants and saves exact intended report decision",
-  async (native) => {
-    const f = await start(native, false, false, true),
-      input = file("001-SWITCH"),
-      p = await pending(f, input.f);
-    const oldUnits = structuredClone(f.qa.config.units),
-      oldSources = structuredClone(f.qa.config.sources),
-      oldMappings = structuredClone(f.qa.config.identifierMappings),
-      oldAssignment = structuredClone(f.qa.config.assignments["r42"]),
-      oldReport = structuredClone(f.qa.reports.find((report) => report.id === "r42"));
-    const sentinel = fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"));
-    fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
-    const abandoned = physicalChoice().value;
-    expect(oldUnits.some((u) => u.id === abandoned)).toBe(false);
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
-    );
-    const prior = native ? await nativeDraftPreview(f) : undefined;
-    if (prior) {
-      expect(prior.target.units.some((u) => u.id === abandoned)).toBe(true);
-      expect(prior.target.sources.some((source) => source.unitId === abandoned)).toBe(true);
-      expect(prior.target.identifierMappings.some((m) => m.unitId === abandoned)).toBe(true);
-    }
-    choosePhysical(oldUnits[0]!.id);
-    expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
-    expect(screen.queryByRole("region", { name: "Exact scanner folder preview" })).toBeNull();
-    if (prior) {
-      expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.selection.token);
-      expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.plan.token);
-    }
-    // This confirmation is report-only. The earlier opt-in for the abandoned unit
-    // must not leave a mapping behind, and committed history remains immutable.
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
-    );
-    await act(async () => {
-      screen
-        .getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" })
-        .click();
-      await p.result;
-    });
-    expect(f.qa.config.units).toEqual(oldUnits);
-    expect(f.qa.config.sources).toEqual(oldSources);
-    expect(f.qa.config.identifierMappings).toEqual(oldMappings);
-    expect(f.qa.config.assignments["r42"]).toEqual(oldAssignment);
-    expect(Object.values(f.qa.config.assignments).some((a) => a.unitId === abandoned)).toBe(false);
-    const report = f.qa.reports.find((report) => report.id !== "r42");
-    if (!report) throw Error("Synthetic confirmed report missing");
-    expect(f.qa.reports).toHaveLength(2);
-    expect(f.qa.reports.find((report) => report.id === "r42")).toEqual(oldReport);
-    expect(f.qa.config.assignments[report.id]?.unitId).toBe(oldUnits[0]!.id);
-    expect(report.printedStatus).toBe("NOT OK");
-    expect(report.needsReview).toBe(true);
-    expect(report.measurements).toHaveLength(1);
-    expect(report.measurements[0]).toMatchObject({
-      value: 10.21,
-      lower: 6.83,
-      upper: 9.25,
-      kv: 100,
-      mode: "Body",
-      kernel: "Br40d",
-    });
-    expect(localStorage.getItem("qa-filings")).toBe('{"r42":"Monthly","__proto__":"Other"}');
-    expect(Buffer.from(await input.f.arrayBuffer()).equals(Buffer.from(input.bytes))).toBe(true);
-    expect(fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"))).toEqual(sentinel);
-    expect(fs.existsSync(f.library)).toBe(false);
-    expect(fs.existsSync(f.journal)).toBe(false);
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-    expect(f.bridge.commitSetup).not.toHaveBeenCalled();
-    expect(f.bridge.saveLogin).not.toHaveBeenCalled();
-    expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
-  },
-);
-it.each([false, true])(
-  "repeated create/existing switches and cancellation in native=%s never duplicate or lose committed records",
-  async (native) => {
-    const f = await start(native, false, false, true),
-      before = localStorage.getItem(SETTINGS_KEY),
-      nativeBefore = f.native.read(),
-      p = await pending(f, file("001-CANCEL-SWITCH").f);
-    fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
-    const abandoned = physicalChoice().value;
-    choosePhysical(f.initial.units[0]!.id);
-    choosePhysical(f.initial.units[1]!.id);
-    choosePhysical(f.initial.units[0]!.id);
-    expect(physicalChoice()).toHaveValue(f.initial.units[0]!.id);
-    expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
-    fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
-    const newDraft = physicalChoice().value;
-    expect(newDraft).not.toBe(abandoned); // an explicit new Create, not a cached abandoned grant
-    expect(
-      [...physicalChoice().options].filter(
-        (option) => option.value && !f.initial.units.some((u) => u.id === option.value),
-      ),
-    ).toHaveLength(1);
-    const prior = native ? await nativeDraftPreview(f) : undefined;
-    fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
-    expect(await p.result).toBeNull();
-    expect(f.qa.config).toEqual(f.initial);
-    expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
-    expect(f.native.read()).toBe(nativeBefore);
-    expect(f.qa.reports).toHaveLength(1);
-    expect(f.qa.reports[0]?.id).toBe("r42");
-    expect(URL.createObjectURL).not.toHaveBeenCalled();
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-    if (prior) {
-      expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.plan.token);
-      expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.selection.token);
-    }
-    expect(fs.existsSync(f.library)).toBe(false);
-    expect(fs.existsSync(f.journal)).toBe(false);
-  },
-);
+for (const native of [false, true]) {
+  it.skipIf(process.platform === "win32" && native)(
+    `create then existing in native=${native} discards only abandoned additions/grants and saves exact intended report decision`,
+    async () => {
+      const f = await start(native, false, false, true),
+        input = file("001-SWITCH"),
+        p = await pending(f, input.f);
+      const oldUnits = structuredClone(f.qa.config.units),
+        oldSources = structuredClone(f.qa.config.sources),
+        oldMappings = structuredClone(f.qa.config.identifierMappings),
+        oldAssignment = structuredClone(f.qa.config.assignments["r42"]),
+        oldReport = structuredClone(f.qa.reports.find((report) => report.id === "r42"));
+      const sentinel = fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"));
+      fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
+      const abandoned = physicalChoice().value;
+      expect(oldUnits.some((u) => u.id === abandoned)).toBe(false);
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "Remember this printed identifier for future reports",
+        }),
+      );
+      const prior = native ? await nativeDraftPreview(f) : undefined;
+      if (prior) {
+        expect(prior.target.units.some((u) => u.id === abandoned)).toBe(true);
+        expect(prior.target.sources.some((source) => source.unitId === abandoned)).toBe(true);
+        expect(prior.target.identifierMappings.some((m) => m.unitId === abandoned)).toBe(true);
+      }
+      choosePhysical(oldUnits[0]!.id);
+      expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
+      expect(screen.queryByRole("region", { name: "Exact scanner folder preview" })).toBeNull();
+      if (prior) {
+        expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.selection.token);
+        expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.plan.token);
+      }
+      // This confirmation is report-only. The earlier opt-in for the abandoned unit
+      // must not leave a mapping behind, and committed history remains immutable.
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "Remember this printed identifier for future reports",
+        }),
+      );
+      await act(async () => {
+        screen
+          .getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" })
+          .click();
+        await p.result;
+      });
+      expect(f.qa.config.units).toEqual(oldUnits);
+      expect(f.qa.config.sources).toEqual(oldSources);
+      expect(f.qa.config.identifierMappings).toEqual(oldMappings);
+      expect(f.qa.config.assignments["r42"]).toEqual(oldAssignment);
+      expect(Object.values(f.qa.config.assignments).some((a) => a.unitId === abandoned)).toBe(
+        false,
+      );
+      const report = f.qa.reports.find((report) => report.id !== "r42");
+      if (!report) throw Error("Synthetic confirmed report missing");
+      expect(f.qa.reports).toHaveLength(2);
+      expect(f.qa.reports.find((report) => report.id === "r42")).toEqual(oldReport);
+      expect(f.qa.config.assignments[report.id]?.unitId).toBe(oldUnits[0]!.id);
+      expect(report.printedStatus).toBe("NOT OK");
+      expect(report.needsReview).toBe(true);
+      expect(report.measurements).toHaveLength(1);
+      expect(report.measurements[0]).toMatchObject({
+        value: 10.21,
+        lower: 6.83,
+        upper: 9.25,
+        kv: 100,
+        mode: "Body",
+        kernel: "Br40d",
+      });
+      expect(localStorage.getItem("qa-filings")).toBe('{"r42":"Monthly","__proto__":"Other"}');
+      expect(Buffer.from(await input.f.arrayBuffer()).equals(Buffer.from(input.bytes))).toBe(true);
+      expect(fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"))).toEqual(sentinel);
+      expect(fs.existsSync(f.library)).toBe(false);
+      expect(fs.existsSync(f.journal)).toBe(false);
+      expect(f.bridge.beginSetup).not.toHaveBeenCalled();
+      expect(f.bridge.commitSetup).not.toHaveBeenCalled();
+      expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+      expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
+    },
+  );
+}
+for (const native of [false, true]) {
+  it.skipIf(process.platform === "win32" && native)(
+    `repeated create/existing switches and cancellation in native=${native} never duplicate or lose committed records`,
+    async () => {
+      const f = await start(native, false, false, true),
+        before = localStorage.getItem(SETTINGS_KEY),
+        nativeBefore = f.native.read(),
+        p = await pending(f, file("001-CANCEL-SWITCH").f);
+      fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
+      const abandoned = physicalChoice().value;
+      choosePhysical(f.initial.units[0]!.id);
+      choosePhysical(f.initial.units[1]!.id);
+      choosePhysical(f.initial.units[0]!.id);
+      expect(physicalChoice()).toHaveValue(f.initial.units[0]!.id);
+      expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
+      fireEvent.click(screen.getByRole("button", { name: "Create scanner in draft" }));
+      const newDraft = physicalChoice().value;
+      expect(newDraft).not.toBe(abandoned); // an explicit new Create, not a cached abandoned grant
+      expect(
+        [...physicalChoice().options].filter(
+          (option) => option.value && !f.initial.units.some((u) => u.id === option.value),
+        ),
+      ).toHaveLength(1);
+      const prior = native ? await nativeDraftPreview(f) : undefined;
+      fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
+      expect(await p.result).toBeNull();
+      expect(f.qa.config).toEqual(f.initial);
+      expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
+      expect(f.native.read()).toBe(nativeBefore);
+      expect(f.qa.reports).toHaveLength(1);
+      expect(f.qa.reports[0]?.id).toBe("r42");
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(f.bridge.beginSetup).not.toHaveBeenCalled();
+      if (prior) {
+        expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.plan.token);
+        expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.selection.token);
+      }
+      expect(fs.existsSync(f.library)).toBe(false);
+      expect(fs.existsSync(f.journal)).toBe(false);
+    },
+  );
+}
 it("external settings refresh conflicts before abandoned-draft cleanup and never overwrites committed changes", async () => {
   const f = await start(),
     p = await pending(f, file("001-CONFLICT").f);

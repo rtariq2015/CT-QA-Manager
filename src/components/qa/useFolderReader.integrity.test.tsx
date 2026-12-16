@@ -64,8 +64,11 @@ it("caller reports an accessible but unverifiable root with the native refusal t
       promises: typeof import("node:fs/promises") = require("node:fs/promises"),
       stat = promises.stat;
     expect(await promises.readdir(dir)).toEqual([]);
-    vi.spyOn(promises, "stat").mockImplementation((async (file: string) => {
-      const value = await stat(file);
+    vi.spyOn(promises, "stat").mockImplementation((async (
+      ...args: Parameters<typeof promises.stat>
+    ) => {
+      const file = args[0];
+      const value = await stat(...args);
       if (file === fs.realpathSync(dir)) Object.assign(value, { ino: 0 });
       return value;
     }) as typeof promises.stat);
