@@ -175,6 +175,14 @@ export function configuredScanners(
   return [...groups, ...fallback.values()];
 }
 
+/** Active views exclude retired units; historical filters keep the full registry. */
+export function activeConfiguredScanners(
+  sources: Source[],
+  units: ScannerUnit[] = [],
+): ConfiguredScanner[] {
+  return configuredScanners(sources, units).filter((scanner) => !scanner.retired);
+}
+
 /** True when an opened folder is the one this scanner is configured to use. */
 export function folderMatches(s: Source, o: OpenedFolder): boolean {
   return Boolean(s.id && o.sourceId === s.id && o.bindingRevision === s.bindingRevision);

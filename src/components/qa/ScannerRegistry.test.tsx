@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentType, ReactNode } from "react";
 import { QaProvider, useQa } from "@/lib/qa-store";
-import { SETTINGS_KEY, normalizeConfig } from "@/lib/qa-settings";
+import { SETTINGS_KEY, normalizeConfig, configuredScanners } from "@/lib/qa-settings";
 import { newSource, newUnit } from "@/lib/qa-identity";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { _reset, recordFolderCheck } from "@/lib/qa-logger";
@@ -115,13 +115,62 @@ it("uses location then exact unique key disambiguation and keeps provisional/ret
     sync: "launch",
   });
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(initial));
+  let current!: ReturnType<typeof useQa>;
+  function Probe() {
+    current = useQa();
+    return null;
+  }
   render(
     <QaProvider>
       <ScannerLights />
       <Today />
+      <Probe />
     </QaProvider>,
   );
-  await screen.findByRole("img", { name: "Retired scanner" });
+  await waitFor(() => expect(current.catalogReadyForScan).toBe(true));
+  expect(screen.queryByRole("img", { name: "Retired scanner" })).toBeNull();
+  expect(screen.queryByText("Retired")).toBeNull();
+  expect(
+    configuredScanners(current.config.sources, current.config.units).find(
+      (unit) => unit.unitId === retired.id,
+    ),
+  ).toMatchObject({ retired: true });
   expect(screen.getByRole("img", { name: "Scanner model not confirmed" })).not.toHaveClass("bg-ok");
   expect(screen.queryByText("Daily missing")).toBeNull();
+  // Already saved exact-unit evidence is distinct from unidentified legacy data.
+  // A blanket provisional suppression would hide this printed exception.
+  act(() => {
+    current.addReport({
+      id: "synthetic-saved-exact-drive",
+      scanner: "drive",
+      date: current.today,
+      time: "07:05:14",
+      fileName: "saved.pdf",
+      sizeKb: 1,
+      type: "Daily",
+      suggested: "Daily",
+      confidence: "certain",
+      needsReview: true,
+      printedStatus: "NOT OK",
+      pages: 1,
+      measurements: [],
+      parserRevision: 2,
+      identity: {
+        state: "assigned",
+        unitId: provisional.id,
+        archiveRoot: provisional.archiveRoot,
+        basis: "source",
+        printed: [],
+      },
+    });
+  });
+  expect(screen.getByText("Printed NOT OK")).toBeInTheDocument();
+  expect(
+    screen.getByText(/Only reports already assigned to this scanner are shown/),
+  ).toBeInTheDocument();
+  expect(current.reports[0]).toMatchObject({
+    printedStatus: "NOT OK",
+    identity: { unitId: provisional.id },
+  });
+  expect(current.config.units.find((unit) => unit.id === provisional.id)?.provisional).toBe(true);
 });

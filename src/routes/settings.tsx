@@ -1,5 +1,4 @@
 import { useScannerSetup } from "@/components/qa/useScannerSetup";
-import { SCANNER_FOLDER } from "@/lib/qa-library";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import {
   addSetupScanner,
@@ -110,6 +109,7 @@ function Settings() {
   );
   const cfg = draft.value;
   const setup = useScannerSetup({
+    existingFoldersOnly: true,
     draft,
     committed: qa.config,
     reports: qa.reports,
@@ -131,44 +131,14 @@ function Settings() {
       toast.error(message);
     },
   });
-  const [adding, setAdding] = useState(false);
-  const [draftName, setDraftName] = useState("");
-  const [draftLocation, setDraftLocation] = useState("");
-  const [draftModel, setDraftModel] = useState<ScannerId>("xcite");
-  const [draftPath, setDraftPath] = useState("");
-  const [draftKind, setDraftKind] = useState<FolderKind>("local");
-  const [draftSerial, setDraftSerial] = useState("");
-  const [linkUnit, setLinkUnit] = useState("");
   const addScanner = () => {
     if (savingRef.current) return;
-    try {
-      installDraft(
-        addSetupScanner(
-          draftRef.current,
-          draftName,
-          draftModel,
-          draftPath,
-          draftKind,
-          draftSerial,
-          draftLocation,
-        ),
-      );
-      setAdding(false);
-      setDraftName("");
-      setDraftLocation("");
-      setDraftPath("");
-      setDraftSerial("");
-      setDraftError(null);
-    } catch (error) {
-      toast.error(String(error));
-    }
+    installDraft(addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local"));
   };
-  const linkFolder = () => {
+  const addFolder = (unitId: string) => {
     if (savingRef.current) return;
     try {
-      installDraft(linkSetupFolder(draftRef.current, linkUnit, draftPath, draftKind));
-      setDraftPath("");
-      setDraftError(null);
+      installDraft(linkSetupFolder(draftRef.current, unitId, "", "local"));
     } catch (error) {
       toast.error(String(error));
     }
@@ -319,12 +289,6 @@ function Settings() {
     setup.reset();
     installDraft(createSetupDraft(latestConfig.current));
     setDraftError(null);
-    setAdding(false);
-    setDraftName("");
-    setDraftLocation("");
-    setDraftPath("");
-    setDraftSerial("");
-    setLinkUnit("");
     setPw({});
   };
   const sourceCommitted = (source: Source) =>
@@ -436,18 +400,190 @@ function Settings() {
       }),
     );
 
+  const renderFolder = (
+    { source: s, opened }: ReturnType<typeof folderRows>[number],
+    unitName: string,
+  ) => {
+    const i = cfg.sources.indexOf(s);
+    const kind = kindOf(s);
+    const check = folderCheck(conn, s);
+    const configured = hasFolderPath(s);
+    const key = loginKey(s);
+    const login = saved[key];
+    return (
+      <div
+        key={s.id ?? i}
+        data-source-id={s.id}
+        className="grid items-end gap-2 rounded-lg border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+      >
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-11"
+          aria-label={`Disconnect folder for ${unitName}`}
+          onClick={() => set({ sources: cfg.sources.filter((_, j) => j !== i) })}
+        >
+          <Trash2 />
+          <span className="sr-only">Disconnect folder</span>
+        </Button>
+        <label className="text-sm sm:col-span-3">
+          Folder path
+          <input
+            className={`${inp} mt-1 font-mono`}
+            value={s.path}
+            onChange={(e) => setSrc(i, { path: e.target.value })}
+            placeholder={
+              kind === "local"
+                ? String.raw`C:\Users\you\Desktop\QA or E:\EXCITE-ED`
+                : String.raw`\\server\share`
+            }
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
+          {isDesktop ? (
+            <>
+              <Button variant="outline" onClick={() => void setup.choose(s.id!, "existing")}>
+                Choose existing folder for {unitName}
+              </Button>
+              {setup.chosen.includes(s.id!) && (
+                <span className="text-xs">Explicit folder selection pending Save</span>
+              )}
+            </>
+          ) : (
+            <span className="text-xs">
+              Folder label only; use Folders to request browser access.
+            </span>
+          )}
+          <span className="text-sm text-muted-foreground">Folder type</span>
+          <div
+            role="group"
+            aria-label={`Folder type for ${s.name}`}
+            className="inline-flex rounded-md border p-0.5"
+          >
+            {(["local", "network"] as FolderKind[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={kind === k}
+                onClick={() => setKind(i, k)}
+                className={`rounded px-3 py-1.5 text-sm font-medium ${kind === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              >
+                {KIND_LABEL[k]}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-muted-foreground">{KIND_HINT[kind]}</span>
+          {isDesktop && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={
+                !qa.settingsReady ||
+                !sourceCommitted(s) ||
+                !configured ||
+                testing !== undefined ||
+                (kind === "network" && Boolean(pw[key]))
+              }
+              onClick={() => void testConnection(s, i)}
+            >
+              {testing === i ? "Testing…" : "Test connection"}
+            </Button>
+          )}
+          {check?.ok === false ? (
+            <Pill tone="bad">Last check failed</Pill>
+          ) : check?.ok ? (
+            <Pill tone="ok">Folder reachable</Pill>
+          ) : opened ? (
+            <Pill tone="ok">Folder opened</Pill>
+          ) : (
+            <Pill tone="muted">{configured ? "Awaiting check" : "Folder not set"}</Pill>
+          )}
+          {check?.successfulAt && (
+            <time className="text-xs text-muted-foreground" dateTime={check.successfulAt}>
+              Last successful check{" "}
+              {new Date(check.successfulAt).toLocaleString(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}
+            </time>
+          )}
+        </div>
+        {kind === "network" && (
+          <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
+            <label className="text-sm">
+              Username
+              <input
+                className={`${inp} mt-1`}
+                placeholder="HOSPITAL\\username"
+                autoComplete="off"
+                value={s.user ?? ""}
+                onChange={(e) => setSrc(i, { user: e.target.value })}
+              />
+            </label>
+            <label className="text-sm">
+              Password
+              <input
+                type="password"
+                className={`${inp} mt-1`}
+                autoComplete="new-password"
+                disabled={!isDesktop}
+                placeholder={
+                  !isDesktop
+                    ? "Only in the desktop program"
+                    : login === "saved"
+                      ? "Saved for this share"
+                      : "Network password"
+                }
+                value={pw[key] ?? ""}
+                onChange={(e) => setPw((o) => ({ ...o, [key]: e.target.value }))}
+              />
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!isDesktop || !sourceCommitted(s) || !pw[key]}
+              onClick={() => void saveNetworkLogin(s)}
+            >
+              Save network login
+            </Button>
+            {!sourceCommitted(s) && (
+              <p className="text-sm">
+                Save scanner settings before testing or changing this folder's login.
+              </p>
+            )}
+            {login === "legacy" && (
+              <div className="space-y-2 text-sm sm:col-span-2">
+                <p>
+                  Approve {s.user ? <strong>{s.user}</strong> : "your Windows account"} for{" "}
+                  <span className="break-all font-mono">{s.path.trim()}</span>.
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!sourceCommitted(s)}
+                  onClick={() => void approveLogin(s)}
+                >
+                  Use saved login for this share
+                </Button>
+              </div>
+            )}
+            {login === "required" && (
+              <p className="text-sm text-warn-foreground dark:text-warn sm:col-span-2">
+                Save scanner settings first, then use the separate Save network login button.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader eyebrow="Settings" title="Settings">
         <Button
-          disabled={
-            !qa.settingsReady ||
-            qa.reloadRequired ||
-            saving ||
-            adding ||
-            Boolean(draftPath.trim()) ||
-            draft.conflict
-          }
+          disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
           onClick={() => void save()}
         >
           {saving ? "Saving…" : "Save"}
@@ -461,10 +597,12 @@ function Settings() {
         </Button>
       </PageHeader>
       <p className="mb-3 text-sm">
-        Scanner, folder, username and schedule edits stay pending until Save. Add and Link do not
-        create folders or check connections.
+        Scanner, folder, username and schedule edits stay pending until Save. Choose an existing
+        folder; saving never creates folders or checks connections.
       </p>
-      <p className="mb-3 text-sm">{setup.capability.reason}</p>
+      <p className="mb-3 text-sm">
+        Network passwords stay on this computer and are saved separately after scanner settings.
+      </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">
           Choose report folders for this browser session
@@ -491,289 +629,177 @@ function Settings() {
       )}
       {draftError && <p role="alert">{draftError}</p>}
       <fieldset disabled={saving || !qa.settingsReady} className="min-w-0">
-        <section aria-label="Physical scanners" className="mb-5 space-y-3 rounded border p-4">
-          <h2 className="font-semibold">Physical scanners</h2>
-          <Button disabled={!qa.settingsReady} onClick={() => setAdding(true)}>
-            <Plus />
-            Add scanner
-          </Button>
-          {adding && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label>
-                Scanner name
-                <input
-                  className={inp}
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                />
-              </label>
-              <label>
-                Scanner location (optional)
-                <input
-                  className={inp}
-                  value={draftLocation}
-                  onChange={(e) => setDraftLocation(e.target.value)}
-                />
-              </label>
-              <label>
-                Scanner model
-                <select
-                  className={inp}
-                  value={draftModel}
-                  onChange={(e) => setDraftModel(e.target.value as ScannerId)}
-                >
-                  {SCANNERS.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Scanner folder
-                <input
-                  className={inp}
-                  value={draftPath}
-                  readOnly={isDesktop}
-                  placeholder={
-                    isDesktop
-                      ? "Select the folder after adding this scanner"
-                      : "Optional folder label; no permission is saved"
-                  }
-                  onChange={(e) => setDraftPath(e.target.value)}
-                />
-              </label>
-              <label>
-                Folder kind
-                <select
-                  className={inp}
-                  value={draftKind}
-                  onChange={(e) => setDraftKind(e.target.value as FolderKind)}
-                >
-                  <option value="local">Local</option>
-                  <option value="network">Network</option>
-                </select>
-              </label>
-              <label>
-                Configured serial (optional)
-                <input
-                  className={inp}
-                  value={draftSerial}
-                  onChange={(e) => setDraftSerial(e.target.value)}
-                />
-              </label>
-              <Button disabled={!qa.settingsReady} onClick={addScanner}>
-                Add scanner to draft
-              </Button>
-            </div>
-          )}
-          {(cfg.units ?? []).map((unit) => (
-            <div key={unit.id} data-unit-id={unit.id} className="flex flex-wrap items-center gap-2">
-              <label>
-                Scanner display name
-                <input
-                  className={inp}
-                  value={unit.name}
-                  onChange={(e) =>
-                    !savingRef.current &&
-                    installDraft(editSetupUnit(draftRef.current, unit.id, { name: e.target.value }))
-                  }
-                />
-              </label>
-              <label>
-                Scanner location
-                <input
-                  className={inp}
-                  value={unit.location ?? ""}
-                  onChange={(e) => {
-                    if (!savingRef.current)
+        <section aria-label="Scanners" className="mb-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Scanners</h2>
+            <Button onClick={addScanner}>
+              <Plus />
+              Add scanner
+            </Button>
+          </div>
+          {cfg.units
+            .filter((unit) => !unit.retired)
+            .map((unit) => (
+              <section
+                aria-label={`Scanner ${unit.name}`}
+                key={unit.id}
+                data-unit-id={unit.id}
+                className="space-y-3 rounded-lg border bg-card p-4"
+              >
+                <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
+                <label className="block">
+                  Scanner name
+                  <input
+                    className={inp}
+                    value={unit.name}
+                    onChange={(e) =>
+                      !savingRef.current &&
                       installDraft(
-                        editSetupUnit(draftRef.current, unit.id, { location: e.target.value }),
-                      );
-                  }}
-                />
-              </label>
-              <p className="w-full text-sm font-medium">{unitDisplayName(unit, cfg.units)}</p>
-              <p className="w-full break-all text-xs">
-                Future saved-copy root: QA Library / {unit.archiveRoot}
-              </p>
-              <p className="w-full text-xs text-muted-foreground">
-                {unit.archiveNaming
-                  ? "Renaming does not move existing saved reports."
-                  : `Legacy layout: ${unit.model ? SCANNER_FOLDER[unit.model] : "unassigned"}. Historical stored folders may differ${unit.model === "drive" ? " (MDP Building / CT Drive)" : ""}; their paths are retained and are not renamed or adopted.`}
-              </p>
-              {unit.provisional && (
-                <label>
-                  Confirm model
+                        editSetupUnit(draftRef.current, unit.id, { name: e.target.value }),
+                      )
+                    }
+                  />
+                </label>
+                <label className="block">
+                  Scanner model
                   <select
+                    className={inp}
                     value={unit.model ?? ""}
+                    disabled={qa.config.units.some((old) => old.id === unit.id && !old.provisional)}
                     onChange={(e) =>
                       set({
-                        units: cfg.units!.map((u) =>
-                          u.id === unit.id ? { ...u, model: e.target.value as ScannerId } : u,
+                        units: cfg.units.map((item) =>
+                          item.id === unit.id
+                            ? { ...item, model: e.target.value as ScannerId, provisional: false }
+                            : item,
                         ),
-                        sources: cfg.sources.map((s) =>
-                          s.unitId === unit.id ? { ...s, scanner: e.target.value as ScannerId } : s,
+                        sources: cfg.sources.map((source) =>
+                          source.unitId === unit.id
+                            ? { ...source, scanner: e.target.value as ScannerId }
+                            : source,
                         ),
                       })
                     }
                   >
-                    <option value="">Choose model</option>
-                    {SCANNERS.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
+                    <option value="" disabled>
+                      Choose model
+                    </option>
+                    {SCANNERS.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.name}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-              <label>
-                Configured serial
-                <input
-                  className={inp}
-                  value={unit.serial ?? ""}
-                  onChange={(e) => setIdentifier(unit.id, "serial", e.target.value)}
-                />
-              </label>
-              <label>
-                Configured system ID
-                <input
-                  className={inp}
-                  value={unit.systemId ?? ""}
-                  onChange={(e) => setIdentifier(unit.id, "systemId", e.target.value)}
-                />
-              </label>
-              {unit.serial &&
-                cfg.units!.filter((u) => u.model === unit.model && u.serial === unit.serial)
-                  .length > 1 && (
-                  <span className="text-warn">
-                    Duplicate serial — automatic association is blocked
-                  </span>
+                {unit.provisional && (
+                  <div className="space-y-2 text-sm">
+                    <p>
+                      Confirm the physical scanner's model before intake. Unassigned historical
+                      reports remain in Review; choosing a model does not assign them.
+                    </p>
+                    <Button
+                      variant="outline"
+                      disabled={!unit.model}
+                      onClick={() =>
+                        set({
+                          units: cfg.units.map((item) =>
+                            item.id === unit.id ? { ...item, provisional: false } : item,
+                          ),
+                        })
+                      }
+                    >
+                      Confirm selected model on Save
+                    </Button>
+                  </div>
                 )}
-              <span>
-                {unit.model ?? "Model not chosen"}
-                {unit.provisional ? " · provisional (history remains unassigned)" : ""}
-                {unit.retired ? " · retired" : ""}
-              </span>
-              {unit.provisional && (
-                <Button
-                  disabled={
-                    !unit.model ||
-                    qa.config.units.find((old) => old.id === unit.id)?.model !== unit.model
-                  }
-                  onClick={() =>
-                    set({
-                      units: cfg.units!.map((u) =>
-                        u.id === unit.id ? { ...u, provisional: false } : u,
-                      ),
-                    })
-                  }
-                >
-                  Confirm this scanner
-                </Button>
-              )}
-              {!unit.retired && (
+                {folderRows(cfg.sources, conn.opened)
+                  .filter(({ source }) => source.unitId === unit.id)
+                  .slice(0, 1)
+                  .map((row) => renderFolder(row, unit.name))}
+                <details className="space-y-2 text-sm">
+                  <summary>Advanced scanner details & additional folders</summary>
+                  {folderRows(cfg.sources, conn.opened)
+                    .filter(({ source }) => source.unitId === unit.id)
+                    .slice(1)
+                    .map((row) => renderFolder(row, unit.name))}
+                  <label className="block">
+                    Scanner location (optional)
+                    <input
+                      className={inp}
+                      value={unit.location ?? ""}
+                      onChange={(e) =>
+                        !savingRef.current &&
+                        installDraft(
+                          editSetupUnit(draftRef.current, unit.id, { location: e.target.value }),
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="block">
+                    Configured serial
+                    <input
+                      className={inp}
+                      value={unit.serial ?? ""}
+                      onChange={(e) => setIdentifier(unit.id, "serial", e.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    Configured system ID
+                    <input
+                      className={inp}
+                      value={unit.systemId ?? ""}
+                      onChange={(e) => setIdentifier(unit.id, "systemId", e.target.value)}
+                    />
+                  </label>
+                  <p className="break-all">Saved-copy root: QA Library / {unit.archiveRoot}</p>
+                  <p>
+                    Renaming does not move saved reports. Serial and system IDs distinguish
+                    same-model machines; names never establish physical identity.
+                  </p>
+                  <Button
+                    variant="outline"
+                    disabled={unit.provisional}
+                    onClick={() => addFolder(unit.id)}
+                  >
+                    Add another existing folder
+                  </Button>
+                </details>
                 <Button
                   variant="outline"
                   onClick={() =>
                     set({
-                      units: cfg.units!.map((u) =>
-                        u.id === unit.id ? { ...u, retired: true } : u,
+                      units: cfg.units.map((item) =>
+                        item.id === unit.id ? { ...item, retired: true } : item,
                       ),
+                      sources: cfg.sources.filter((source) => source.unitId !== unit.id),
                     })
                   }
                 >
-                  Retire scanner
+                  <Trash2 />
+                  Remove scanner
                 </Button>
-              )}
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            <label>
-              Link folder to scanner
-              <select
-                className={inp}
-                value={linkUnit}
-                onChange={(e) => setLinkUnit(e.target.value)}
-              >
-                <option value="">Choose physical scanner</option>
-                {cfg.units
-                  .filter((u) => !u.retired && !u.provisional)
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {unitDisplayName(u, cfg.units)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              Additional folder kind
-              <select
-                className={inp}
-                value={draftKind}
-                onChange={(e) => setDraftKind(e.target.value as FolderKind)}
-              >
-                <option value="local">Local</option>
-                <option value="network">Network</option>
-              </select>
-            </label>
-            <label>
-              Additional folder path
-              <input
-                className={inp}
-                value={draftPath}
-                readOnly={isDesktop}
-                placeholder={
-                  isDesktop ? "Choose the folder after linking" : "Optional folder label only"
-                }
-                onChange={(e) => setDraftPath(e.target.value)}
-              />
-            </label>
-            <Button disabled={!qa.settingsReady} onClick={linkFolder}>
-              Link folder
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Saving a scanner does not verify folder reachability or QA health. Retired and legacy
-            report histories remain available.
-          </p>
+                <p className="text-xs text-muted-foreground">
+                  Remove takes effect on Save. Saved reports and history are retained.
+                </p>
+              </section>
+            ))}
+          {cfg.units.some((unit) => unit.retired) && (
+            <details>
+              <summary>Retired scanner history</summary>
+              {cfg.units
+                .filter((unit) => unit.retired)
+                .map((unit) => (
+                  <p key={unit.id}>{unitDisplayName(unit, cfg.units)} — saved reports retained</p>
+                ))}
+              <Link to="/reports" className="underline">
+                View historical reports
+              </Link>
+            </details>
+          )}
         </section>
-
-        {isDesktop && (
-          <section className="mb-4 space-y-2 rounded border p-4" aria-label="Folder setup preview">
-            <h2 className="font-semibold">Review folders before Save</h2>
-            <p className="text-sm">
-              Choose each new or changed intake explicitly. Saved copies use the separate library
-              root. Preview creates nothing.
-            </p>
-            <Button variant="outline" onClick={() => void setup.prepare()}>
-              Preview folder changes
-            </Button>
-            {setup.preview && (
-              <div role="status" className="space-y-2 text-sm">
-                <p>These exact paths are ready for the pending Save:</p>
-                {setup.preview.intakes.map((row) => (
-                  <p key={row.sourceId} className="break-all">
-                    Reports arrive here: {row.path}
-                  </p>
-                ))}
-                {setup.preview.archives.map((path) => (
-                  <p key={path} className="break-all">
-                    New saved copies go here: {path}
-                  </p>
-                ))}
-                {!setup.preview.archives.length && (
-                  <p>
-                    Existing saved-copy roots stay unchanged. No new library folders are created.
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-        )}
         <Tabs defaultValue="network">
           <TabsList className="mb-4 flex h-auto flex-wrap">
-            <TabsTrigger value="network">Scanner folders</TabsTrigger>
+            <TabsTrigger value="network">Settings files</TabsTrigger>
             <TabsTrigger value="schedule">Schedule</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="backup">Backup & help</TabsTrigger>
@@ -781,249 +807,6 @@ function Settings() {
             <TabsTrigger value="usb">Portable / USB</TabsTrigger>
           </TabsList>
           <TabsContent value="network">
-            <section className="mb-6 rounded-lg border bg-card p-4">
-              <h2 className="mb-1 font-medium">Scanner connections</h2>
-              <p className="mb-4 text-sm text-muted-foreground">
-                Folders are linked explicitly to physical scanners. Their current scanner names
-                appear on Today and in the top bar; folder names stay independent.{" "}
-                {isDesktop ? (
-                  "Save the network login before testing a share."
-                ) : (
-                  <Link to="/folders" className="underline">
-                    Import reports from a folder.
-                  </Link>
-                )}
-              </p>
-              <div className="space-y-5">
-                {folderRows(cfg.sources, conn.opened).map(({ source: s, opened }, i) => {
-                  const kind = kindOf(s);
-                  const check = folderCheck(conn, s);
-                  const configured = hasFolderPath(s);
-                  const key = loginKey(s);
-                  const login = saved[key];
-                  return (
-                    <div
-                      key={s.id ?? i}
-                      data-source-id={s.id}
-                      className="grid items-end gap-2 rounded-lg border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
-                    >
-                      <label className="text-sm">
-                        Folder label (independent of scanner name)
-                        <input
-                          className={`${inp} mt-1`}
-                          value={s.name}
-                          onChange={(e) => setSrc(i, { name: e.target.value })}
-                        />
-                      </label>
-                      <label className="text-sm">
-                        Folder scanner
-                        <select
-                          className={`${inp} mt-1`}
-                          value={s.unitId ?? ""}
-                          onChange={(e) => {
-                            const unit = cfg.units?.find((u) => u.id === e.target.value);
-                            if (unit)
-                              setSrc(i, {
-                                unitId: unit.id,
-                                ...(unit.model ? { scanner: unit.model } : {}),
-                              });
-                          }}
-                        >
-                          {(cfg.units ?? []).map((u) => (
-                            <option key={u.id} disabled={u.retired} value={u.id}>
-                              {unitDisplayName(u, cfg.units ?? [])} · {u.model ?? "unconfirmed"}
-                              {u.retired ? " · retired" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-11"
-                        aria-label={`Remove folder for ${s.name}`}
-                        onClick={() => set({ sources: cfg.sources.filter((_, j) => j !== i) })}
-                      >
-                        <Trash2 />
-                      </Button>
-                      <label className="text-sm sm:col-span-3">
-                        Folder path
-                        <input
-                          className={`${inp} mt-1 font-mono`}
-                          value={s.path}
-                          readOnly={isDesktop}
-                          onChange={(e) => setSrc(i, { path: e.target.value })}
-                          placeholder={
-                            kind === "local"
-                              ? String.raw`C:\Users\you\Desktop\QA or E:\EXCITE-ED`
-                              : String.raw`\\server\share`
-                          }
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
-                        {isDesktop ? (
-                          <>
-                            <Button
-                              variant="outline"
-                              onClick={() => void setup.choose(s.id!, "existing")}
-                            >
-                              Choose existing folder for {s.name}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              disabled={!setup.capability.managed}
-                              onClick={() => void setup.choose(s.id!, "managed")}
-                            >
-                              Create local child for {s.name}
-                            </Button>
-                            {setup.chosen.includes(s.id!) && (
-                              <span className="text-xs">
-                                Explicit folder selection pending Save
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-xs">
-                            Folder label only; use Folders to request browser access.
-                          </span>
-                        )}
-                        <span className="text-sm text-muted-foreground">Folder type</span>
-                        <div
-                          role="group"
-                          aria-label={`Folder type for ${s.name}`}
-                          className="inline-flex rounded-md border p-0.5"
-                        >
-                          {(["local", "network"] as FolderKind[]).map((k) => (
-                            <button
-                              key={k}
-                              type="button"
-                              aria-pressed={kind === k}
-                              onClick={() => setKind(i, k)}
-                              className={`rounded px-3 py-1.5 text-sm font-medium ${kind === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                            >
-                              {KIND_LABEL[k]}
-                            </button>
-                          ))}
-                        </div>
-                        <span className="text-xs text-muted-foreground">{KIND_HINT[kind]}</span>
-                        {isDesktop && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={
-                              !qa.settingsReady ||
-                              !sourceCommitted(s) ||
-                              !configured ||
-                              testing !== undefined ||
-                              (kind === "network" && Boolean(pw[key]))
-                            }
-                            onClick={() => void testConnection(s, i)}
-                          >
-                            {testing === i ? "Testing…" : "Test connection"}
-                          </Button>
-                        )}
-                        {check?.ok === false ? (
-                          <Pill tone="bad">Last check failed</Pill>
-                        ) : check?.ok ? (
-                          <Pill tone="ok">Folder reachable</Pill>
-                        ) : opened ? (
-                          <Pill tone="ok">Folder opened</Pill>
-                        ) : (
-                          <Pill tone="muted">
-                            {configured ? "Awaiting check" : "Folder not set"}
-                          </Pill>
-                        )}
-                        {check?.successfulAt && (
-                          <time
-                            className="text-xs text-muted-foreground"
-                            dateTime={check.successfulAt}
-                          >
-                            Last successful check{" "}
-                            {new Date(check.successfulAt).toLocaleString(undefined, {
-                              dateStyle: "medium",
-                              timeStyle: "short",
-                            })}
-                          </time>
-                        )}
-                      </div>
-                      {kind === "network" && (
-                        <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
-                          <label className="text-sm">
-                            Username
-                            <input
-                              className={`${inp} mt-1`}
-                              placeholder="HOSPITAL\\username"
-                              autoComplete="off"
-                              value={s.user ?? ""}
-                              onChange={(e) => setSrc(i, { user: e.target.value })}
-                            />
-                          </label>
-                          <label className="text-sm">
-                            Password
-                            <input
-                              type="password"
-                              className={`${inp} mt-1`}
-                              autoComplete="new-password"
-                              disabled={!isDesktop}
-                              placeholder={
-                                !isDesktop
-                                  ? "Only in the desktop program"
-                                  : login === "saved"
-                                    ? "Saved for this share"
-                                    : "Network password"
-                              }
-                              value={pw[key] ?? ""}
-                              onChange={(e) => setPw((o) => ({ ...o, [key]: e.target.value }))}
-                            />
-                          </label>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={!isDesktop || !sourceCommitted(s) || !pw[key]}
-                            onClick={() => void saveNetworkLogin(s)}
-                          >
-                            Save network login
-                          </Button>
-                          {!sourceCommitted(s) && (
-                            <p className="text-sm">
-                              Save scanner settings before testing or changing this folder's login.
-                            </p>
-                          )}
-                          {login === "legacy" && (
-                            <div className="space-y-2 text-sm sm:col-span-2">
-                              <p>
-                                Approve{" "}
-                                {s.user ? <strong>{s.user}</strong> : "your Windows account"} for{" "}
-                                <span className="break-all font-mono">{s.path.trim()}</span>.
-                              </p>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={!sourceCommitted(s)}
-                                onClick={() => void approveLogin(s)}
-                              >
-                                Use saved login for this share
-                              </Button>
-                            </div>
-                          )}
-                          {login === "required" && (
-                            <p className="text-sm text-warn-foreground dark:text-warn sm:col-span-2">
-                              Save scanner settings first, then use the separate Save network login
-                              button.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="mt-3 text-sm">
-                Use “Link folder” above to explicitly attach an additional folder to a physical
-                scanner.
-              </p>
-            </section>
             <p className="mt-3 text-sm text-muted-foreground">
               Windows saves Settings.json next to the program. Copy that file beside the executable
               before launching, or import it here. Passwords stay encrypted on this PC.

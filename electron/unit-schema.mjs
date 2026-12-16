@@ -194,10 +194,6 @@ export function identifierAliases(unit, mappings) {
 export function validateUnitTransition(previous, next) {
   for (const old of previous.units) {
     const unit = next.units.find((u) => u.id === old.id);
-    if (unit && old.provisional && old.model !== unit.model && !unit.provisional)
-      fail(
-        "Save the model while the scanner is still provisional, then confirm it in a separate save. If confirmation is already pending, cancel pending changes and repeat these two saves.",
-      );
     if (
       unit &&
       ((!old.provisional && unit.model !== old.model) ||

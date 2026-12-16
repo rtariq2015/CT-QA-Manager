@@ -1,6 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useScannerSetup } from "./useScannerSetup";
+import {
+  addSetupScanner,
+  createSetupDraft,
+  editSetupDraft,
+  editSetupUnit,
+  linkSetupFolder,
+  refreshSetupDraft,
+} from "@/lib/qa-setup";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { setupDesktop } from "@/test/setup-desktop";
@@ -30,6 +39,177 @@ import { Route } from "@/routes/settings";
 const posixSetup = it.skipIf(process.platform === "win32");
 
 const Settings = (Route as unknown as { component: ComponentType }).component;
+// Managed setup is still used outside Settings. Exercise the actual shared hook
+// and provider via action controls, retaining the native durability/expiry tests
+// after Settings intentionally stops offering managed creation and preview.
+function ManagedSetupControls() {
+  const qa = useQa();
+  const [draft, update] = useState(() => createSetupDraft(qa.config));
+  const current = useRef(draft);
+  current.current = draft;
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [location, setLocation] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [link, setLink] = useState("");
+  function install(next: typeof draft) {
+    current.current = next;
+    update(next);
+  }
+  useEffect(() => {
+    install(refreshSetupDraft(current.current, qa.config));
+  }, [qa.config]);
+  const setup = useScannerSetup({
+    draft,
+    committed: qa.config,
+    reports: qa.reports,
+    current: () => current.current,
+    install,
+    reserve: () => {
+      if (busy.current || !qa.settingsReady) return false;
+      busy.current = true;
+      setSaving(true);
+      return true;
+    },
+    release: () => {
+      busy.current = false;
+      setSaving(false);
+    },
+    error: setError,
+  });
+  async function save() {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    try {
+      const next = setup.target();
+      const plan = await setup.forSave(next);
+      const result = await qa.saveConfig(next, undefined, current.current.baseToken, plan);
+      setup.reset(true);
+      install(createSetupDraft(result ?? next));
+      notices.success("saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+  return (
+    <>
+      <button disabled={saving} onClick={() => void save()}>
+        {saving ? "Saving…" : "Save"}
+      </button>
+      <fieldset disabled={saving || !qa.settingsReady}>
+        <button onClick={() => setAdding(true)}>Add scanner</button>
+        {adding && (
+          <>
+            <label>
+              Scanner name
+              <input value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label>
+              Scanner location (optional)
+              <input value={location} onChange={(e) => setLocation(e.target.value)} />
+            </label>
+            <button
+              onClick={() => {
+                install(addSetupScanner(current.current, name, "xcite", "", "local", "", location));
+                setAdding(false);
+              }}
+            >
+              Add scanner to draft
+            </button>
+          </>
+        )}
+        {draft.value.units.map((unit) => (
+          <div key={unit.id} data-unit-id={unit.id}>
+            <label>
+              Scanner display name
+              <input
+                value={unit.name}
+                onChange={(e) => {
+                  if (!busy.current)
+                    install(editSetupUnit(current.current, unit.id, { name: e.target.value }));
+                }}
+              />
+            </label>
+          </div>
+        ))}
+        <button role="tab">Schedule</button>
+        <button role="tab">Scanner folders</button>
+        <label>
+          Monthly due day
+          <input
+            value={draft.value.dueDay}
+            onChange={(e) =>
+              install(editSetupDraft(current.current, { dueDay: Number(e.target.value) }))
+            }
+          />
+        </label>
+        <label>
+          Link folder to scanner
+          <select value={link} onChange={(e) => setLink(e.target.value)}>
+            <option value="" />
+            {draft.value.units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button onClick={() => install(linkSetupFolder(current.current, link, "", "local"))}>
+          Link folder
+        </button>
+        {draft.value.sources.map((source) => (
+          <div data-source-id={source.id} key={source.id}>
+            <label>
+              Folder path
+              <input readOnly value={source.path} />
+            </label>
+            <button onClick={() => void setup.choose(source.id!, "existing")}>
+              Choose existing folder
+            </button>
+            <button
+              disabled={!setup.capability.managed}
+              onClick={() => void setup.choose(source.id!, "managed")}
+            >
+              Create local child
+            </button>
+            <p>Awaiting check</p>
+          </div>
+        ))}
+        <button onClick={() => void setup.prepare()}>Preview folder changes</button>
+        <button
+          onClick={() => {
+            setup.reset();
+            install(createSetupDraft(qa.config));
+            setError("");
+          }}
+        >
+          Cancel pending changes
+        </button>
+      </fieldset>
+      <p>{setup.capability.reason}</p>
+      {setup.preview && (
+        <div>
+          <p>These exact paths are ready for the pending Save:</p>
+          {setup.preview.intakes.map((row) => (
+            <p key={row.sourceId}>Reports arrive here: {row.path}</p>
+          ))}
+          {setup.preview.archives.map((path) => (
+            <p key={path}>New saved copies go here: {path}</p>
+          ))}
+          {!setup.preview.archives.length && <p>No new library folders are created.</p>}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {!qa.settingsReady && <p role="alert">Folder/settings recovery is paused.</p>}
+    </>
+  );
+}
 const fixtures: Awaited<ReturnType<typeof setupDesktop>>[] = [];
 afterEach(() => {
   cleanup();
@@ -72,7 +252,7 @@ async function start(existing = true, managedUnavailable = false) {
   }
   render(
     <QaProvider>
-      <Settings />
+      <ManagedSetupControls />
       <Probe />
     </QaProvider>,
   );
@@ -361,10 +541,9 @@ it("browser registers a folderless scanner as metadata only and incomplete deskt
     </QaProvider>,
   );
   await waitFor(() => expect(qa.settingsReady).toBe(true));
-  expect(screen.getByText(/Browser Save registers settings only/)).toBeInTheDocument();
+  expect(screen.getByText(/saving never creates folders/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Browser Xcite");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
   await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
   await waitFor(() => expect(qa.config.units).toHaveLength(1));
   expect(qa.config.sources[0]?.path).toBe("");
@@ -524,17 +703,15 @@ it("legacy display rename exposes the naming distinction and does not move or cr
     </QaProvider>,
   );
   await waitFor(() => expect(qa.settingsReady).toBe(true));
-  expect(
-    screen.getByText(/Legacy layout: MDP Building.*MDP Building \/ CT Drive/),
-  ).toBeInTheDocument();
+  expect(screen.getByText(/Renaming does not move saved reports/)).toBeInTheDocument();
   const root = f.initial.units[0]!.archiveRoot;
-  change("Scanner display name", "CT Drive");
+  change("Scanner name", "CT Drive");
   await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
   await waitFor(() => expect(qa.config.units[0]?.name).toBe("CT Drive"));
   expect(qa.config.units[0]?.archiveRoot).toBe(root);
   expect(f.bridge.beginSetup).not.toHaveBeenCalled();
   expect(fs.existsSync(f.library)).toBe(false);
-  expect(screen.getByText(`Future saved-copy root: QA Library / ${root}`)).toBeInTheDocument();
+  expect(screen.getByText(`Saved-copy root: QA Library / ${root}`)).toBeInTheDocument();
 });
 posixSetup(
   "zero-root native plans refuse true no-op, revoked selection and stale CAS without creating library folders",

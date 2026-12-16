@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentType, ReactNode } from "react";
 import { StrictMode } from "react";
@@ -56,22 +56,21 @@ afterEach(() => {
   localStorage.clear();
 });
 const change = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(screen.getAllByLabelText(label).at(-1)!, { target: { value } });
 const tab = (name: string) => {
   fireEvent.mouseDown(screen.getByRole("tab", { name }));
   fireEvent.click(screen.getByRole("tab", { name }));
 };
 it("retains rename and schedule when adding and linking until a single global Save", async () => {
   render(<Component />);
-  change("Scanner display name", "Pending rename");
+  change("Scanner name", "Pending rename");
   tab("Schedule");
   change("Monthly due day", "19");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Synthetic second");
-  change("Scanner folder", "/synthetic/second");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
+  change("Folder path", "/synthetic/second");
   expect(state.save).not.toHaveBeenCalled();
-  const names = screen.getAllByLabelText("Scanner display name");
+  const names = screen.getAllByLabelText("Scanner name");
   expect(names.map((input) => (input as HTMLInputElement).value)).toEqual([
     "Pending rename",
     "Synthetic second",
@@ -79,9 +78,10 @@ it("retains rename and schedule when adding and linking until a single global Sa
   const pendingUnit = (document.querySelectorAll("[data-unit-id]")[1] as HTMLElement).dataset[
     "unitId"
   ]!;
-  change("Link folder to scanner", pendingUnit);
-  change("Additional folder path", "/synthetic/extra");
-  fireEvent.click(screen.getByRole("button", { name: "Link folder" }));
+  const card = document.querySelector<HTMLElement>(`section[data-unit-id="${pendingUnit}"]`)!;
+  fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
+  fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
+  change("Folder path", "/synthetic/extra");
   expect(state.save).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
   expect(state.save).toHaveBeenCalledTimes(1);
@@ -97,14 +97,14 @@ it("retains rename and schedule when adding and linking until a single global Sa
 });
 it("does not clobber dirty settings on external config refresh", () => {
   const h = render(<Component />);
-  change("Scanner display name", "Keep pending name");
+  change("Scanner name", "Keep pending name");
   state.config = normalizeConfig({
     ...state.config!,
     dueDay: 21,
     units: state.config!.units.map((u) => ({ ...u, name: "External name" })),
   });
   h.rerender(<Component />);
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Keep pending name");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Keep pending name");
   expect(screen.getByRole("alert")).toHaveTextContent("Settings changed elsewhere");
 });
 it("Setup Save does not save a password, approve a login or request reconnection", async () => {
@@ -120,7 +120,7 @@ it("Setup Save does not save a password, approve a login or request reconnection
     render(<Component />);
     await act(async () => {});
     change("Password", "SYNTHETIC PASSWORD ONLY");
-    change("Scanner display name", "Pending name");
+    change("Scanner name", "Pending name");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
     expect(saveLogin).not.toHaveBeenCalled();
     expect(approveLegacyLogin).not.toHaveBeenCalled();
@@ -131,15 +131,14 @@ it("Setup Save does not save a password, approve a login or request reconnection
 });
 it("cancels the entire pending draft without a settings or credential write", async () => {
   render(<Component />);
-  change("Scanner display name", "Discard this rename");
+  change("Scanner name", "Discard this rename");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Discard unit");
-  change("Scanner folder", "/synthetic/discard");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
-  expect(screen.getAllByLabelText("Scanner display name")).toHaveLength(2);
+  change("Folder path", "/synthetic/discard");
+  expect(screen.getAllByLabelText("Scanner name")).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
-  expect(screen.getAllByLabelText("Scanner display name")).toHaveLength(1);
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Synthetic original");
+  expect(screen.getAllByLabelText("Scanner name")).toHaveLength(1);
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Synthetic original");
   expect(screen.queryByText("Unsaved settings changes")).toBeNull();
   expect(state.save).not.toHaveBeenCalled();
 });
@@ -152,25 +151,24 @@ it("keeps pending edits and allocated IDs across invalid input, failed save and 
   const allocate = vi.spyOn(crypto, "randomUUID");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Pending unit");
-  change("Scanner folder", "/synthetic/pending");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
+  change("Folder path", "/synthetic/pending");
   const ids = () =>
     Array.from(document.querySelectorAll("[data-unit-id]")).map(
       (node) => (node as HTMLElement).dataset["unitId"],
     );
   const before = ids();
   expect(allocate).toHaveBeenCalledTimes(2);
-  fireEvent.change(screen.getAllByLabelText("Scanner display name")[0]!, { target: { value: "" } });
+  fireEvent.change(screen.getAllByLabelText("Scanner name")[0]!, { target: { value: "" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
   expect(state.save).not.toHaveBeenCalled();
-  expect(screen.getAllByLabelText("Scanner display name")[0]).toHaveValue("");
+  expect(screen.getAllByLabelText("Scanner name")[0]).toHaveValue("");
   expect(ids()).toEqual(before);
-  fireEvent.change(screen.getAllByLabelText("Scanner display name")[0]!, {
+  fireEvent.change(screen.getAllByLabelText("Scanner name")[0]!, {
     target: { value: "Still pending" },
   });
   state.save.mockRejectedValueOnce(Error("SYNTHETIC persistence denied"));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
-  expect(screen.getAllByLabelText("Scanner display name")[0]).toHaveValue("Still pending");
+  expect(screen.getAllByLabelText("Scanner name")[0]).toHaveValue("Still pending");
   expect(ids()).toEqual(before);
   expect(state.success).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("SYNTHETIC persistence denied");
@@ -182,15 +180,23 @@ it("keeps pending edits and allocated IDs across invalid input, failed save and 
   expect(state.save.mock.calls[1]?.[2]).toBe(settingsBaseToken(state.config!));
   allocate.mockRestore();
 });
-it("rejects invalid Add without allocating IDs and retains the form", () => {
+it("allocates one draft card and refuses an empty name before persistence", async () => {
   render(<Component />);
   const allocate = vi.spyOn(crypto, "randomUUID");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", " ");
-  fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
-  expect(screen.getByLabelText("Scanner name")).toHaveValue(" ");
-  expect(allocate).not.toHaveBeenCalled();
+  const ids = [...document.querySelectorAll("section[data-unit-id]")].map((node) =>
+    node.getAttribute("data-unit-id"),
+  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
+  expect(screen.getAllByLabelText("Scanner name").at(-1)).toHaveValue(" ");
+  expect(allocate).toHaveBeenCalledTimes(2);
   expect(state.save).not.toHaveBeenCalled();
+  expect(
+    [...document.querySelectorAll("section[data-unit-id]")].map((node) =>
+      node.getAttribute("data-unit-id"),
+    ),
+  ).toEqual(ids);
   allocate.mockRestore();
 });
 it("prevents a duplicate Save while the first persistence is pending", async () => {
@@ -203,7 +209,7 @@ it("prevents a duplicate Save while the first persistence is pending", async () 
     return next;
   });
   render(<Component />);
-  change("Scanner display name", "One save only");
+  change("Scanner name", "One save only");
   const save = screen.getByRole("button", { name: /^Save$/ });
   try {
     act(() => {
@@ -226,18 +232,18 @@ it("refreshes a clean draft but keeps a dirty draft until Cancel loads the lates
     units: state.config!.units.map((unit) => ({ ...unit, name: "Clean external" })),
   });
   h.rerender(<Component />);
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Clean external");
-  change("Scanner display name", "Dirty local");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Clean external");
+  change("Scanner name", "Dirty local");
   state.config = normalizeConfig({
     ...state.config!,
     dueDay: 23,
     units: state.config!.units.map((unit) => ({ ...unit, name: "Newer external" })),
   });
   h.rerender(<Component />);
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Dirty local");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Dirty local");
   expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Newer external");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Newer external");
   tab("Schedule");
   expect(screen.getByLabelText("Monthly due day")).toHaveValue(23);
   expect(state.save).not.toHaveBeenCalled();

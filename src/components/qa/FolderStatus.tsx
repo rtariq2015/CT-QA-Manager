@@ -1,13 +1,13 @@
 import { useQa } from "@/lib/qa-store";
 import { useConnection, useConfiguredFolders } from "@/components/qa/LiveLog";
-import { configuredScanners } from "@/lib/qa-settings";
+import { activeConfiguredScanners } from "@/lib/qa-settings";
 import { scannerConnection } from "./ScannerConnection";
 import { cn } from "@/lib/utils";
 export function ScannerLights() {
   const qa = useQa(),
     connection = useConnection(),
     sources = useConfiguredFolders();
-  const scanners = configuredScanners(sources, qa.config.units);
+  const scanners = activeConfiguredScanners(sources, qa.config.units);
   const paused = !qa.settingsReady || Boolean(qa.startupError) || qa.reloadRequired;
   return (
     <ul

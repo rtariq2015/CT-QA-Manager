@@ -17,6 +17,7 @@ import { reconcileConfig } from "@/lib/qa-identity";
 import type { Report } from "@/lib/qa-data";
 import { sha256 } from "../../../electron/unit-schema.mjs";
 interface Context {
+  existingFoldersOnly?: boolean;
   draft: SetupDraft;
   committed: UnitConfig;
   reports: Report[];
@@ -348,7 +349,10 @@ export function useScannerSetup(context: Context) {
     }
   }
   async function forSave(next: UnitConfig) {
-    if (!desktop()) return undefined;
+    // Settings binds existing intake paths as metadata through saveConfig's normal
+    // admission/CAS/recovery. It neither creates nor adopts native directories.
+    // Other callers retain the managed setup transaction and its capability checks.
+    if (!desktop() || ctx.current.existingFoldersOnly) return undefined;
     const required = setupRequirements(ctx.current.committed, next);
     if (!required.archiveUnits.length && !required.sources.length) return undefined;
     const native = nativeSetup();

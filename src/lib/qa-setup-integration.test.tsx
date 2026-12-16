@@ -192,16 +192,28 @@ it("reserves Restore before file reading and throughout persistence, preventing 
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel pending changes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add scanner" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Link folder" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Scanner display name"), {
+    expect(
+      screen.getByRole("button", { name: "Add another existing folder", hidden: true }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Scanner name"), {
       target: { value: "Blocked edit" },
     });
     // DOM activation honors disabled ancestor fieldsets; direct event dispatch does not.
     act(() => {
-      for (const name of ["Add scanner", "Link folder", "Saving…", "Cancel pending changes"])
-        screen.getByRole<HTMLButtonElement>("button", { name }).click();
+      for (const name of [
+        "Add scanner",
+        "Add another existing folder",
+        "Saving…",
+        "Cancel pending changes",
+      ])
+        screen
+          .getByRole<HTMLButtonElement>("button", {
+            name,
+            hidden: name === "Add another existing folder",
+          })
+          .click();
     });
-    expect(screen.getByLabelText("Scanner display name")).toHaveValue("Restore synthetic");
+    expect(screen.getByLabelText("Scanner name")).toHaveValue("Restore synthetic");
     expect(f.current.config).toEqual(f.initial);
     expect(f.save).not.toHaveBeenCalled();
     expect(notice.success).not.toHaveBeenCalled();
@@ -257,16 +269,16 @@ it.each(["read", "parse", "save"])(
       expect(localStorage.getItem("qa-filings")).toBe(f.originalFilings);
       expect(f.native).toBe(native);
       expect(f.current.config).toEqual(f.initial);
-      expect(screen.getByLabelText("Scanner display name")).toHaveValue("Restore synthetic");
-      fireEvent.change(screen.getByLabelText("Scanner display name"), {
+      expect(screen.getByLabelText("Scanner name")).toHaveValue("Restore synthetic");
+      fireEvent.change(screen.getByLabelText("Scanner name"), {
         target: { value: "Retry draft retained" },
       });
-      expect(screen.getByLabelText("Scanner display name")).toHaveValue("Retry draft retained");
+      expect(screen.getByLabelText("Scanner name")).toHaveValue("Retry draft retained");
       f.start(async () => f.text);
       expect(notice.error).toHaveBeenLastCalledWith(
         "Save or cancel pending settings before restoring a backup.",
       );
-      expect(screen.getByLabelText("Scanner display name")).toHaveValue("Retry draft retained");
+      expect(screen.getByLabelText("Scanner name")).toHaveValue("Retry draft retained");
       expect(f.login).not.toHaveBeenCalled();
       expect(f.reconnect).not.toHaveBeenCalled();
     } finally {
@@ -303,7 +315,7 @@ it("rejects Restore after external configuration changes while file reading is p
     expect(localStorage.getItem("qa-filings")).toBe(f.originalFilings);
     expect(f.compare).not.toHaveBeenCalled();
     expect(f.reconnect).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Scanner display name")).toHaveValue("External retained");
+    expect(screen.getByLabelText("Scanner name")).toHaveValue("External retained");
   } finally {
     await act(async () => read.resolve(f.text));
     await f.close();
@@ -371,21 +383,19 @@ posixSetup(
       );
       await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
       const change = (label: string, value: string) =>
-        fireEvent.change(screen.getByLabelText(label), { target: { value } });
-      change("Scanner display name", "Renamed pending");
+        fireEvent.change(screen.getAllByLabelText(label).at(-1)!, { target: { value } });
+      change("Scanner name", "Renamed pending");
       fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
       fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
       change("Monthly due day", "19");
       fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
       change("Scanner name", "Second synthetic");
-      fireEvent.click(screen.getByRole("button", { name: "Add scanner to draft" }));
       const second = (document.querySelectorAll("[data-unit-id]")[1] as HTMLElement).dataset[
         "unitId"
       ]!;
-      change("Link folder to scanner", second);
-      fireEvent.click(screen.getByRole("button", { name: "Link folder" }));
-      fireEvent.mouseDown(screen.getByRole("tab", { name: "Scanner folders" }));
-      fireEvent.click(screen.getByRole("tab", { name: "Scanner folders" }));
+      const card = document.querySelector<HTMLElement>(`section[data-unit-id="${second}"]`)!;
+      fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
+      fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
       const rows = document.querySelectorAll<HTMLElement>("[data-source-id]");
       for (const [index, folder] of [
         [1, nativeFixture.folders.second],
@@ -401,10 +411,8 @@ posixSetup(
           expect(within(rows[index]!).getByLabelText("Folder path")).toHaveValue(folder),
         );
       }
-      await act(async () =>
-        screen.getByRole<HTMLButtonElement>("button", { name: "Preview folder changes" }).click(),
-      );
-      await screen.findByText("These exact paths are ready for the pending Save:");
+      expect(nativeFixture.bridge.previewSetup).not.toHaveBeenCalled();
+      expect(nativeFixture.bridge.beginSetup).not.toHaveBeenCalled();
       expect(compare).not.toHaveBeenCalled();
       expect(committed).toEqual(aligned);
       expect(localStorage.getItem(SETTINGS_KEY)).toBe(JSON.stringify(aligned));
@@ -486,7 +494,7 @@ it("retains dirty edits on an external settings update and makes reload required
     </QaProvider>,
   );
   await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
-  fireEvent.change(screen.getByLabelText("Scanner display name"), {
+  fireEvent.change(screen.getByLabelText("Scanner name"), {
     target: { value: "Pending retained" },
   });
   const external = normalizeConfig({
@@ -504,14 +512,14 @@ it("retains dirty edits on an external settings update and makes reload required
       new StorageEvent("storage", { key: SETTINGS_KEY, newValue: externalText }),
     );
   });
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("Pending retained");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("Pending retained");
   expect(screen.getByText(/Cancel cannot restore saving or scanning/)).toBeInTheDocument();
   expect(current!.reloadRequired).toBe(true);
   expect(current!.settingsReady).toBe(false);
   expect(importsReady()).toBe(false);
   expect(current!.config).toEqual(initial);
   fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
-  expect(screen.getByLabelText("Scanner display name")).toHaveValue("External committed");
+  expect(screen.getByLabelText("Scanner name")).toHaveValue("External committed");
   expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
   expect(current!.reloadRequired).toBe(true);
   expect(importsReady()).toBe(false);

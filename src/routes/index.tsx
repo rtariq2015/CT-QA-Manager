@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { MONTHLY_CHECKLIST, isScheduledQaDay, trendWarnings } from "@/lib/qa-data";
 import { monthlyCoverage } from "@/lib/qa-monthly-status";
 import { QA_ALERTS, reportAlert, strongestReportAlert } from "@/lib/qa-report-status";
-import { configuredScanners } from "@/lib/qa-settings";
+import { activeConfiguredScanners } from "@/lib/qa-settings";
 import { reportReviewLane } from "@/lib/qa-triage";
 import { useQa } from "@/lib/qa-store";
 import { useConfiguredFolders, useConnection } from "@/components/qa/LiveLog";
@@ -48,7 +48,10 @@ function Today() {
   } = useQa();
   const connection = useConnection();
   const sources = useConfiguredFolders();
-  const groups = useMemo(() => configuredScanners(sources, config.units), [sources, config.units]);
+  const groups = useMemo(
+    () => activeConfiguredScanners(sources, config.units),
+    [sources, config.units],
+  );
   const month = today.slice(0, 7);
   const dailyExpected = isScheduledQaDay(today, schedule.days);
   const scanners = useMemo(
@@ -61,7 +64,7 @@ function Today() {
           connection,
           !settingsReady || Boolean(startupError) || reloadRequired,
         );
-        if (!scanner || !unit || unit.provisional || unit.retired)
+        if (!scanner || !unit || unit.retired)
           return { name, unitId, access, archiveRoot: unit?.archiveRoot, results: undefined };
         const mine = reports.filter(
           (report) =>
@@ -69,6 +72,8 @@ function Today() {
             report.identity?.state === "assigned" &&
             report.identity.unitId === unitId,
         );
+        if (unit.provisional && mine.length === 0)
+          return { name, unitId, access, archiveRoot: unit.archiveRoot, results: undefined };
         const daily = mine.filter((report) => report.type === "Daily" && report.date === today);
         const monthly = monthlyCoverage(mine, scanner, month);
         const monthlyFlags = monthly.filed.filter((report) => reportAlert(report)).length;
@@ -114,6 +119,7 @@ function Today() {
   const exceptions = pending.length - filing;
   const importIssues = failedImports.length;
   const reviewCount = pending.length + importIssues;
+  const unassigned = reports.filter((report) => report.identity?.state !== "assigned").length;
   const dueIn = schedule.dueDay - Number(today.slice(8));
   const monthlyIncomplete = scanners.some(
     ({ results }) => results && results.monthly.done < MONTHLY_CHECKLIST.length,
@@ -185,7 +191,7 @@ function Today() {
           </div>
         )}
         <ul className="divide-y">
-          {scanners.map(({ name, unitId, results, access, archiveRoot }, index) => {
+          {scanners.map(({ name, unitId, results, access }, index) => {
             if (!results)
               return (
                 <li
@@ -225,9 +231,12 @@ function Today() {
                     >
                       {access.label}
                     </Link>
-                    <p className="break-all text-xs text-muted-foreground">
-                      Saved-copy root: QA Library / {archiveRoot}
-                    </p>
+                    {config.units.find((unit) => unit.id === unitId)?.provisional && (
+                      <p className="text-xs text-muted-foreground">
+                        Confirm this scanner's model in Settings. Only reports already assigned to
+                        this scanner are shown.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="text-sm">
@@ -321,6 +330,15 @@ function Today() {
         </ul>
       </section>
 
+      {unassigned > 0 && (
+        <p className="mt-4 text-sm text-muted-foreground">
+          {unassigned} saved reports have unresolved scanner identity.{" "}
+          <Link to="/review" className="underline">
+            Review their identity
+          </Link>
+          ; they are not assigned by name or model.
+        </p>
+      )}
       {reviewCount > 0 && (
         <section className="mt-5 rounded-xl border bg-card" aria-labelledby="review-queue-heading">
           <h2 id="review-queue-heading" className="px-4 pt-4 text-lg font-semibold sm:px-5">
