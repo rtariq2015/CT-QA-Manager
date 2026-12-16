@@ -68,6 +68,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           function Open-And-Close($folder, $profile) {
             $exe = Join-Path $folder 'CT QA Manager.exe'
+            $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
+            $expectedTitle = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
+            if (!$expectedTitle) { throw 'Packaged document title is missing.' }
             $process = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`"" -PassThru
             try {
               $ready = $false
@@ -75,7 +78,7 @@ jobs:
                 Start-Sleep -Seconds 1
                 $process.Refresh()
                 if ($process.HasExited) { throw 'Packaged app exited during startup.' }
-                if ($process.MainWindowHandle -ne 0 -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
+                if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
                   $ready = $true
                   break
                 }
@@ -144,5 +147,5 @@ jobs:
           foreach ($asset in @($zip, $patch)) {
             "$((Get-FileHash -Algorithm SHA256 $asset).Hash.ToLowerInvariant())  $asset" | Add-Content -Encoding ascii SHA256SUMS.txt
           }
-          gh release upload $env:RELEASE_TAG $zip $patch SHA256SUMS.txt
+          gh release upload $env:RELEASE_TAG $zip $patch SHA256SUMS.txt --clobber
           if ($LASTEXITCODE -ne 0) { throw "Upload failed." }
