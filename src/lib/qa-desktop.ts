@@ -135,7 +135,7 @@ export interface DesktopBridge extends Partial<SetupBridge>, Partial<CaptureBrid
   chooseBackupDestination(): Promise<string | null>;
   disconnectBackupDestination(): Promise<void>;
   writeOffsiteBackup(settings?: string): Promise<string>;
-  testFolder(s: Source): Promise<{ ok: boolean; error?: string }>;
+  testFolder(s: Source): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
   startFolderScan(s: Source): Promise<FolderStart>;
   nextFolderBatch(id: string): Promise<FolderBatch>;
   endFolderScan(id: string): Promise<void>;

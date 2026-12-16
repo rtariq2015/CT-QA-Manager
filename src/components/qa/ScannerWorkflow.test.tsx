@@ -15,6 +15,8 @@ import {
 import { newUnit, newSource, identityReport } from "@/lib/qa-identity";
 import { parseSiemensPages } from "@/lib/qa-parser";
 import { importsReady, pauseImports } from "@/lib/qa-import-gate";
+import { getLog, exportDiagnostic } from "@/lib/qa-logger";
+import { qaWritesHeld } from "@/lib/qa-write-barrier";
 import { REPORT_PARSER_REVISION } from "@/lib/qa-parser-upgrade";
 import { ScannerLights } from "./FolderStatus";
 vi.mock("@tanstack/react-router", () => ({
@@ -169,6 +171,7 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
   expect(f.bridge.beginSetup).not.toHaveBeenCalled();
   expect(existsSync(f.library)).toBe(false);
   expect(readFileSync(join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
+  fireEvent.click(card(old.id).getByRole("button", { name: "Edit Old Xcite" }));
   change(card(old.id).getByLabelText("Scanner name"), "Renamed old Xcite");
   expect(within(screen.getByTestId("today")).queryByText("Renamed old Xcite")).toBeNull();
   await save();
@@ -335,6 +338,7 @@ it("only primary folder is outside Advanced; extra network folder retains its bi
   expect(within(row()).getByLabelText("Folder path")).toBeVisible();
   expect(card(unit.id).getAllByRole("textbox", { name: "Folder path" })).toHaveLength(2);
   expect(within(row()).getByLabelText("Username")).toHaveValue("synthetic-user");
+  fireEvent.click(within(row()).getByText("Saved login options"));
   change(within(row()).getByLabelText("Password"), "synthetic-unsaved-password");
   expect(within(row()).getByRole("button", { name: "Save network login" })).toBeEnabled();
   change(within(row()).getByLabelText("Folder path"), f.folders.extra);
@@ -366,4 +370,224 @@ it("only primary folder is outside Advanced; extra network folder retains its bi
   expect(readFileSync(join(f.folders.extra, "sentinel.txt"), "utf8")).toBe(
     "synthetic source bytes remain unchanged",
   );
+});
+
+const secretSentinel = "SYNTHETIC-ONLY-CONNECT-SECRET";
+function networkEntry(f: Awaited<ReturnType<typeof start>>, password = secretSentinel) {
+  const id = f.initial.units[0]!.id;
+  fireEvent.click(card(id).getByRole("button", { name: "Network" }));
+  if (password) change(card(id).getByLabelText("Password"), password);
+  // Deliberately enter account/path after password: ephemeral secret must survive.
+  change(card(id).getByLabelText("Username"), "synthetic-account");
+  change(card(id).getByLabelText("Folder path"), f.folders.second);
+  return {
+    id,
+    sourceId: f.initial.sources[0]!.id!,
+    row: () =>
+      within(
+        document.querySelector<HTMLElement>(`[data-source-id="${f.initial.sources[0]!.id}"]`)!,
+      ),
+  };
+}
+async function connect(id: string) {
+  await act(async () =>
+    card(id).getByRole<HTMLButtonElement>("button", { name: "Save & connect" }).click(),
+  );
+}
+function secretNotPersisted() {
+  for (let i = 0; i < localStorage.length; i++)
+    expect(localStorage.getItem(localStorage.key(i)!)).not.toContain(secretSentinel);
+  expect(JSON.stringify(getLog())).not.toContain(secretSentinel);
+  expect(exportDiagnostic({ app: "desktop", reports: 0, waitingInReview: 0 })).not.toContain(
+    secretSentinel,
+  );
+}
+it("Save & connect orders actual native CAS, login and exact committed revision test, retaining field-order password only in memory", async () => {
+  const f = await start(),
+    selected = networkEntry(f),
+    events: string[] = [];
+  const compare = f.bridge.compareSettings!;
+  f.bridge.compareSettings = vi.fn(async (expected, next) => {
+    events.push("settings");
+    await compare(expected, next);
+  });
+  f.bridge.saveLogin = vi.fn(async (source, password) => {
+    events.push("login");
+    expect(events).toEqual(["settings", "login"]);
+    expect(source).toEqual(parseSettingsJson(f.native.read()).sources[0]);
+    expect(source).toMatchObject({
+      id: selected.sourceId,
+      bindingRevision: 2,
+      path: f.folders.second,
+      user: "synthetic-account",
+      kind: "network",
+    });
+    expect(password).toBe(secretSentinel);
+    expect(qaWritesHeld()).toBe(true);
+    expect(parseSettingsJson(f.native.read()).sources[0]?.id).toBe(source.id);
+  });
+  f.bridge.testFolder = vi.fn(async (source) => {
+    events.push("test");
+    expect(source).toEqual(parseSettingsJson(f.native.read()).sources[0]);
+    expect(qaWritesHeld()).toBe(true);
+    return { ok: true };
+  });
+  await connect(selected.id);
+  expect(events).toEqual(["settings", "login", "test"]);
+  expect(vi.mocked(f.bridge.saveLogin).mock.calls[0]?.[0]).toEqual(f.qa.config.sources[0]);
+  expect(vi.mocked(f.bridge.testFolder).mock.calls[0]?.[0]).toEqual(f.qa.config.sources[0]);
+  expect(selected.row().getByRole("status")).toHaveTextContent("Settings saved. Connected.");
+  expect(card(selected.id).getByLabelText("Password")).toHaveValue("");
+  expect(qaWritesHeld()).toBe(false);
+  secretNotPersisted();
+});
+it("native settings refusal saves no login and makes no connection test", async () => {
+  const f = await start(),
+    selected = networkEntry(f),
+    before = f.native.read();
+  f.bridge.compareSettings = vi.fn(async () => {
+    throw Error("Synthetic refusal");
+  });
+  await connect(selected.id);
+  expect(f.native.read()).toBe(before);
+  expect(f.qa.config).toEqual(f.initial);
+  expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+  expect(f.bridge.testFolder).not.toHaveBeenCalled();
+  expect(selected.row().getByRole("alert")).toHaveTextContent("Connection was not attempted");
+  expect(card(selected.id).getByLabelText("Password")).toHaveValue(secretSentinel);
+  expect(qaWritesHeld()).toBe(false);
+  secretNotPersisted();
+});
+it("login failure reports settings-only partial success, keeps password and never tests a stale login", async () => {
+  const f = await start(),
+    selected = networkEntry(f);
+  f.bridge.saveLogin = vi.fn(async () => {
+    throw Error(secretSentinel);
+  });
+  await connect(selected.id);
+  expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
+  expect(f.bridge.testFolder).not.toHaveBeenCalled();
+  expect(selected.row().getByRole("alert")).toHaveTextContent(
+    "Settings saved, but the network login could not be saved",
+  );
+  expect(selected.row().getByRole("alert")).not.toHaveTextContent(secretSentinel);
+  expect(card(selected.id).getByLabelText("Password")).toHaveValue(secretSentinel);
+  expect(qaWritesHeld()).toBe(false);
+  secretNotPersisted();
+});
+it.each(["native-code", "thrown"] as const)(
+  "connection %s failure stays inline with a safe reason and no raw secret",
+  async (mode) => {
+    const f = await start(),
+      selected = networkEntry(f);
+    f.bridge.testFolder = vi.fn(async () => {
+      if (mode === "thrown") throw Error(secretSentinel);
+      return {
+        ok: false,
+        error: secretSentinel,
+        diagnostic: { code: "credential-conflict", nativeCode: 1219 },
+      };
+    });
+    await connect(selected.id);
+    const alert = selected.row().getByRole("alert");
+    expect(alert).toHaveTextContent(
+      mode === "native-code" ? "Windows error 1219" : "connection check could not be completed",
+    );
+    if (mode === "native-code") expect(alert).toHaveTextContent("different account");
+    expect(alert).not.toHaveTextContent(secretSentinel);
+    expect(card(selected.id).getByLabelText("Password")).toHaveValue("");
+    expect(qaWritesHeld()).toBe(false);
+    secretNotPersisted();
+  },
+);
+it("blank password uses existing Windows/session login without resaving it", async () => {
+  const f = await start(),
+    selected = networkEntry(f, "");
+  f.bridge.testFolder = vi.fn(async () => ({ ok: true }));
+  await connect(selected.id);
+  expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+  expect(f.bridge.testFolder).toHaveBeenCalledWith(f.qa.config.sources[0]);
+  expect(selected.row().getByRole("status")).toHaveTextContent("Connected");
+});
+it.each([true, false])(
+  "deferred login/test excludes writers and UI for entire sequence; settled result %s releases hold",
+  async (ok) => {
+    const f = await start(),
+      selected = networkEntry(f),
+      phases: string[] = [];
+    let releaseLogin!: () => void, releaseTest!: () => void;
+    const loginGate = new Promise<void>((resolve) => {
+        releaseLogin = resolve;
+      }),
+      testGate = new Promise<void>((resolve) => {
+        releaseTest = resolve;
+      });
+    f.bridge.saveLogin = vi.fn(async () => {
+      phases.push("login");
+      await loginGate;
+    });
+    f.bridge.testFolder = vi.fn(async () => {
+      phases.push("test");
+      await testGate;
+      return { ok, diagnostic: { code: "folder-access-denied", nativeCode: 5 } };
+    });
+    const reconnect = vi.fn();
+    window.addEventListener("ctqa:reconnect", reconnect);
+    try {
+      act(() =>
+        card(selected.id)
+          .getByRole<HTMLButtonElement>("button", { name: "Save & connect" })
+          .click(),
+      );
+      await waitFor(() => expect(phases).toEqual(["login"]));
+      expect(qaWritesHeld()).toBe(true);
+      expect(importsReady()).toBe(false);
+      await act(async () => {
+        await expect(f.qa.saveConfig(f.qa.config)).rejects.toThrow("WRITE_BUSY");
+      });
+      expect(page().getByRole("button", { name: "Add scanner" })).toBeDisabled();
+      expect(card(selected.id).getByRole("button", { name: /^Edit/ })).toBeDisabled();
+      expect(card(selected.id).getByLabelText("Folder path")).toBeDisabled();
+      expect(page().getByRole("button", { name: "Cancel pending changes" })).toBeDisabled();
+      expect(reconnect).not.toHaveBeenCalled();
+      card(selected.id).getByRole<HTMLButtonElement>("button", { name: "Save & connect" }).click();
+      await act(async () => releaseLogin());
+      await waitFor(() => expect(phases).toEqual(["login", "test"]));
+      expect(qaWritesHeld()).toBe(true);
+      expect(reconnect).not.toHaveBeenCalled();
+      await act(async () => {
+        await expect(f.qa.saveConfig(f.qa.config)).rejects.toThrow("WRITE_BUSY");
+      });
+      await act(async () => releaseTest());
+      await waitFor(() => expect(qaWritesHeld()).toBe(false));
+      expect(f.bridge.saveLogin).toHaveBeenCalledTimes(1);
+      expect(f.bridge.testFolder).toHaveBeenCalledTimes(1);
+      expect(reconnect).toHaveBeenCalledTimes(ok ? 1 : 0);
+    } finally {
+      releaseLogin();
+      releaseTest();
+      window.removeEventListener("ctqa:reconnect", reconnect);
+    }
+  },
+);
+it("compact rows show one editor; switching and adding preserve other pending edits until explicit all-settings Save", async () => {
+  const f = await start(),
+    oldId = f.initial.units[0]!.id;
+  change(card(oldId).getByLabelText("Scanner name"), "Pending old name");
+  fireEvent.click(page().getByRole("button", { name: "Add scanner" }));
+  const newCard = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!,
+    newId = newCard.dataset["unitId"]!;
+  change(card(newId).getByLabelText("Scanner name"), "Pending new name");
+  expect(card(oldId).getByLabelText("Scanner name")).not.toBeVisible();
+  expect(page().getAllByRole("textbox", { name: "Scanner name" })).toHaveLength(1);
+  expect(f.qa.config).toEqual(f.initial);
+  fireEvent.click(card(oldId).getByRole("button", { name: "Edit Pending old name" }));
+  expect(card(oldId).getByLabelText("Scanner name")).toHaveValue("Pending old name");
+  expect(card(newId).getByLabelText("Scanner name")).not.toBeVisible();
+  expect(f.qa.config.units).toHaveLength(1);
+  await save();
+  expect(f.qa.config.units.map((unit) => unit.name)).toEqual([
+    "Pending old name",
+    "Pending new name",
+  ]);
 });

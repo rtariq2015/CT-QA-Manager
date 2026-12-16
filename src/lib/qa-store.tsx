@@ -81,6 +81,7 @@ interface Store {
     filings?: Filings,
     expectedBase?: string,
     setupPlan?: SettingsSetupPlan,
+    admission?: QaWriteAdmission,
   ) => Promise<UnitConfig>;
   assignReport: (reportId: string, unitId: string) => Promise<void>;
   today: string;

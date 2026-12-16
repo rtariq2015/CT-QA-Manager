@@ -14,6 +14,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQa } from "@/lib/qa-store";
+import { holdQaWrites, type QaWriteAdmission } from "@/lib/qa-write-barrier";
 import { makeBackup, parseBackup } from "@/lib/qa-backup";
 import {
   buildSettingsJson,
@@ -44,7 +45,7 @@ import {
 } from "@/lib/qa-logger";
 import { buildUsbPackage } from "@/lib/qa-portable";
 import { download as requestDownload } from "@/lib/qa-library";
-import { desktop, type LoginStatus } from "@/lib/qa-desktop";
+import { desktop, type LoginStatus, type FolderDiagnostic } from "@/lib/qa-desktop";
 import { DriveBackup } from "@/components/qa/DriveBackup";
 
 export const Route = createFileRoute("/settings")({
@@ -78,6 +79,51 @@ const inp = "h-11 w-full rounded-md border bg-card px-3";
 const loginKey = (source: Source) =>
   JSON.stringify([source.name, source.path, source.user ?? "", kindOf(source)]);
 
+const passwordKey = (source: Source) => source.id ?? loginKey(source);
+const connectionKey = (source: Source) =>
+  JSON.stringify([
+    source.id,
+    source.unitId,
+    source.bindingRevision,
+    source.path.trim(),
+    kindOf(source),
+    source.user ?? "",
+  ]);
+function connectionReason(diagnostic?: FolderDiagnostic) {
+  const reasons: Record<string, string> = {
+    "network-login-failed": "Windows could not sign in with the saved network login.",
+    "network-login-approval": "Approve the existing login or enter a login for this share.",
+    "credential-conflict":
+      "Windows already has a connection using a different account. No connections were removed.",
+    "folder-access-denied": "Access to the folder was denied.",
+    "folder-not-found": "The folder or drive could not be found.",
+    "folder-unavailable": "The folder could not be opened.",
+    "source-unsafe": "The folder identity or containment could not be verified.",
+    "folder-limit": "The folder exceeds the supported reading limits.",
+  };
+  const reason =
+    diagnostic && Object.hasOwn(reasons, diagnostic.code)
+      ? reasons[diagnostic.code]!
+      : "The connection could not be verified.";
+  const code = diagnostic?.nativeCode;
+  return (
+    reason +
+    (typeof code === "number" && Number.isSafeInteger(code) && Math.abs(code) <= 2147483647
+      ? ` (${code >= 0 ? "Windows error" : "System error"} ${code})`
+      : "")
+  );
+}
+function thrownConnectionReason(error: unknown) {
+  if (
+    error instanceof Error &&
+    /^(Source (binding|folder) changed; operation discarded|Settings changed during binding validation|Physical scanner is unavailable)$/.test(
+      error.message,
+    )
+  )
+    return "Scanner settings changed; save the current folder binding before connecting again.";
+  return "The connection check could not be completed. Settings and Windows access may need checking.";
+}
+
 function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const a = document.createElement("a");
@@ -108,6 +154,22 @@ function Settings() {
     [installDraft],
   );
   const cfg = draft.value;
+  const [editing, setEditing] = useState<string | null>(null);
+  const editorId = cfg.units.some((unit) => unit.id === editing && !unit.retired)
+    ? editing
+    : cfg.units.find((unit) => !unit.retired)?.id;
+  const [outcomes, setOutcomes] = useState<
+    Record<string, { binding: string; message: string; failed: boolean }>
+  >({});
+  const outcome = (source: Source) => {
+    const found = outcomes[passwordKey(source)];
+    return found?.binding === connectionKey(source) ? found : undefined;
+  };
+  const showOutcome = (source: Source, message: string, failed = false) =>
+    setOutcomes((current) => ({
+      ...current,
+      [passwordKey(source)]: { binding: connectionKey(source), message, failed },
+    }));
   const setup = useScannerSetup({
     existingFoldersOnly: true,
     draft,
@@ -133,7 +195,9 @@ function Settings() {
   });
   const addScanner = () => {
     if (savingRef.current) return;
-    installDraft(addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local"));
+    const next = addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local");
+    installDraft(next);
+    setEditing(next.value.units.at(-1)!.id);
   };
   const addFolder = (unitId: string) => {
     if (savingRef.current) return;
@@ -223,66 +287,134 @@ function Settings() {
     }
   };
   const setKind = (i: number, kind: FolderKind) => setSrc(i, { kind });
-  const testConnection = async (source: Source, index: number) => {
-    const bridge = desktop();
-    if (!bridge || testing !== undefined) return;
-    setTesting(index);
+  const checkConnection = async (source: Source, prefix = "") => {
     try {
-      const result = await bridge.testFolder({
-        ...source,
-        path: source.path.trim(),
-        kind: kindOf(source),
-      });
+      const bridge = desktop();
+      if (!bridge) throw Error("NO_DESKTOP");
+      const result = await bridge.testFolder(source);
       recordFolderCheck(source, result.ok);
-      if (result.ok) toast.success(`${source.name}: folder is reachable`);
-      else {
-        const message = result.error ?? `${source.name}: folder could not be reached`;
-        log("warning", "folder", message);
-        toast.error(message);
-      }
-    } catch {
+      showOutcome(
+        source,
+        result.ok
+          ? `${prefix}Connected. Folder access verified; QA results were not checked.`
+          : `${prefix}Connection failed. ${connectionReason(result.diagnostic)}`,
+        !result.ok,
+      );
+      return result.ok;
+    } catch (error) {
       recordFolderCheck(source, false);
-      toast.error(`${source.name}: test could not be completed`);
-    } finally {
-      setTesting(undefined);
+      showOutcome(source, `${prefix}${thrownConnectionReason(error)}`, true);
+      return false;
     }
   };
-  const save = async () => {
-    if (savingRef.current) return;
+  const testConnection = async (source: Source, index: number) => {
+    if (savingRef.current || !desktop()) return;
     savingRef.current = true;
     setSaving(true);
-    setDraftError(null);
+    setTesting(index);
     try {
-      const current = draftRef.current;
-      if (qa.reloadRequired)
-        throw new Error(
-          "Reload required before saving. Cancel only discards pending edits; it does not reload the settings registry.",
-        );
-      if (current.conflict)
-        throw new Error(
-          "Settings changed elsewhere; pending edits were retained. Cancel discards edits only; reloading the app may be required before saving.",
-        );
-      const next = setup.target();
-      const plan = await setup.forSave(next);
-      const committed = plan
-        ? await qa.saveConfig(next, undefined, current.baseToken, plan)
-        : await qa.saveConfig(next, undefined, current.baseToken);
-      setup.reset(true);
-      latestConfig.current = committed ?? next;
-      installDraft(createSetupDraft(committed ?? next));
-      toast.success(
-        desktop()
-          ? "Settings saved. Folder reachability and QA health were not checked."
-          : "Scanner settings registered in this browser. No computer folders were created or granted access.",
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not save settings";
-      setDraftError(message);
-      toast.error(message);
+      await checkConnection(source);
     } finally {
+      setTesting(undefined);
       savingRef.current = false;
       setSaving(false);
     }
+  };
+  const save = async (connectSourceId?: string) => {
+    if (savingRef.current) return;
+    const captured = connectSourceId
+      ? draftRef.current.value.sources.find((source) => source.id === connectSourceId)
+      : undefined;
+    if (connectSourceId && (!captured || !hasFolderPath(captured) || !desktop())) return;
+    const selected = captured ? { ...captured } : undefined;
+    const password = selected ? (pw[passwordKey(selected)] ?? "") : "";
+    savingRef.current = true;
+    setSaving(true);
+    setDraftError(null);
+    let held: Awaited<ReturnType<typeof holdQaWrites>> | undefined;
+    let connected = false;
+    let published: Source | undefined;
+    let phase: "settings" | "credentials" | "connection" = "settings";
+    const commit = async (admission?: QaWriteAdmission) => {
+      const current = draftRef.current;
+      if (qa.reloadRequired || current.conflict)
+        throw Error("Settings changed or require reload; pending edits were retained.");
+      const next = setup.target();
+      const target = selected
+        ? next.sources.find((source) => source.id === selected.id)
+        : undefined;
+      if (
+        selected &&
+        (!target ||
+          target.unitId !== selected.unitId ||
+          target.path.trim() !== selected.path.trim() ||
+          kindOf(target) !== kindOf(selected) ||
+          (target.user ?? "") !== (selected.user ?? ""))
+      )
+        throw Error("SOURCE_CHANGED");
+      const plan = await setup.forSave(next);
+      const committed = admission
+        ? await qa.saveConfig(next, undefined, current.baseToken, plan, admission)
+        : plan
+          ? await qa.saveConfig(next, undefined, current.baseToken, plan)
+          : await qa.saveConfig(next, undefined, current.baseToken);
+      if (selected && !committed) throw Error("SOURCE_CHANGED");
+      setup.reset(true);
+      const actual = committed ?? next;
+      latestConfig.current = actual;
+      installDraft(createSetupDraft(actual));
+      if (!selected) {
+        toast.success(
+          desktop()
+            ? "Settings saved. Folder reachability and QA health were not checked."
+            : "Scanner settings registered in this browser. No computer folders were created or granted access.",
+        );
+        return;
+      }
+      // A connect action requires the actual provider-returned committed binding,
+      // not a draft or a fallback token. Never attach a password to another row.
+      published = committed?.sources.find((source) => source.id === selected.id);
+      if (!published || !target || connectionKey(published) !== connectionKey(target))
+        throw Error("SOURCE_CHANGED");
+      phase = "credentials";
+      showOutcome(published, "Settings saved, connecting…");
+      const bridge = desktop();
+      if (!bridge) throw Error("NO_DESKTOP");
+      if (kindOf(published) === "network" && password) {
+        await bridge.saveLogin(published, password);
+        setPw((current) => ({ ...current, [passwordKey(selected)]: "" }));
+        setLoginRevision((value) => value + 1);
+      }
+      phase = "connection";
+      connected = await checkConnection(published, "Settings saved. ");
+    };
+    try {
+      if (selected) {
+        showOutcome(selected, "Saving settings…");
+        held = await holdQaWrites();
+        await held.run(commit);
+      } else await commit();
+    } catch (error) {
+      if (selected) {
+        const message =
+          phase === "settings"
+            ? "Settings were not saved or the committed binding could not be verified. Connection was not attempted."
+            : phase === "credentials"
+              ? "Settings saved, but the network login could not be saved. Connection was not attempted."
+              : "Settings saved. Connection could not be verified.";
+        showOutcome(published ?? selected, message, true);
+        setDraftError(message);
+      } else {
+        const message = error instanceof Error ? error.message : "Could not save settings";
+        setDraftError(message);
+        toast.error(message);
+      }
+    } finally {
+      held?.release();
+      savingRef.current = false;
+      setSaving(false);
+    }
+    if (connected) window.dispatchEvent(new Event("ctqa:reconnect"));
   };
   const cancel = () => {
     if (savingRef.current) return;
@@ -299,10 +431,10 @@ function Settings() {
       if (!sourceCommitted(source))
         throw Error("Save scanner settings before saving this network login.");
       const bridge = desktop(),
-        password = pw[loginKey(source)];
+        password = pw[passwordKey(source)];
       if (!bridge || !password) return;
       await bridge.saveLogin(source, password);
-      setPw((current) => ({ ...current, [loginKey(source)]: "" }));
+      setPw((current) => ({ ...current, [passwordKey(source)]: "" }));
       setLoginRevision((value) => value + 1);
       window.dispatchEvent(new Event("ctqa:reconnect"));
       toast.success("Network login saved");
@@ -410,6 +542,7 @@ function Settings() {
     const configured = hasFolderPath(s);
     const key = loginKey(s);
     const login = saved[key];
+    const secretKey = passwordKey(s);
     return (
       <div
         key={s.id ?? i}
@@ -483,7 +616,7 @@ function Settings() {
                 !sourceCommitted(s) ||
                 !configured ||
                 testing !== undefined ||
-                (kind === "network" && Boolean(pw[key]))
+                (kind === "network" && Boolean(pw[secretKey]))
               }
               onClick={() => void testConnection(s, i)}
             >
@@ -509,6 +642,19 @@ function Settings() {
             </time>
           )}
         </div>
+        {outcome(s) && (
+          <p role={outcome(s)!.failed ? "alert" : "status"} className="text-sm sm:col-span-3">
+            {outcome(s)!.message}
+          </p>
+        )}
+        {isDesktop && (
+          <Button
+            disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict || !configured}
+            onClick={() => void save(s.id)}
+          >
+            Save &amp; connect
+          </Button>
+        )}
         {kind === "network" && (
           <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
             <label className="text-sm">
@@ -535,44 +681,47 @@ function Settings() {
                       ? "Saved for this share"
                       : "Network password"
                 }
-                value={pw[key] ?? ""}
-                onChange={(e) => setPw((o) => ({ ...o, [key]: e.target.value }))}
+                value={pw[secretKey] ?? ""}
+                onChange={(e) => setPw((o) => ({ ...o, [secretKey]: e.target.value }))}
               />
             </label>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!isDesktop || !sourceCommitted(s) || !pw[key]}
-              onClick={() => void saveNetworkLogin(s)}
-            >
-              Save network login
-            </Button>
-            {!sourceCommitted(s) && (
-              <p className="text-sm">
-                Save scanner settings before testing or changing this folder's login.
-              </p>
-            )}
-            {login === "legacy" && (
-              <div className="space-y-2 text-sm sm:col-span-2">
-                <p>
-                  Approve {s.user ? <strong>{s.user}</strong> : "your Windows account"} for{" "}
-                  <span className="break-all font-mono">{s.path.trim()}</span>.
+            <details className="sm:col-span-2">
+              <summary>Saved login options</summary>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!isDesktop || !sourceCommitted(s) || !pw[secretKey]}
+                onClick={() => void saveNetworkLogin(s)}
+              >
+                Save network login
+              </Button>
+              {!sourceCommitted(s) && (
+                <p className="text-sm">
+                  Save scanner settings before testing or changing this folder's login.
                 </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!sourceCommitted(s)}
-                  onClick={() => void approveLogin(s)}
-                >
-                  Use saved login for this share
-                </Button>
-              </div>
-            )}
-            {login === "required" && (
-              <p className="text-sm text-warn-foreground dark:text-warn sm:col-span-2">
-                Save scanner settings first, then use the separate Save network login button.
-              </p>
-            )}
+              )}
+              {login === "legacy" && (
+                <div className="space-y-2 text-sm sm:col-span-2">
+                  <p>
+                    Approve {s.user ? <strong>{s.user}</strong> : "your Windows account"} for{" "}
+                    <span className="break-all font-mono">{s.path.trim()}</span>.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!sourceCommitted(s)}
+                    onClick={() => void approveLogin(s)}
+                  >
+                    Use saved login for this share
+                  </Button>
+                </div>
+              )}
+              {login === "required" && (
+                <p className="text-sm">
+                  Enter a login and use Save &amp; connect, or approve an existing login here.
+                </p>
+              )}
+            </details>
           </div>
         )}
       </div>
@@ -581,27 +730,30 @@ function Settings() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow="Settings" title="Settings">
-        <Button
-          disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
-          onClick={() => void save()}
-        >
-          {saving ? "Saving…" : "Save"}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={saving || (setup.begun && !qa.settingsReady)}
-          onClick={cancel}
-        >
-          Cancel pending changes
-        </Button>
-      </PageHeader>
+      <div className="sticky top-0 z-10 bg-background py-2">
+        <PageHeader eyebrow="Settings" title="Settings">
+          <Button
+            disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={saving || (setup.begun && !qa.settingsReady)}
+            onClick={cancel}
+          >
+            Cancel pending changes
+          </Button>
+        </PageHeader>
+      </div>
       <p className="mb-3 text-sm">
         Scanner, folder, username and schedule edits stay pending until Save. Choose an existing
         folder; saving never creates folders or checks connections.
       </p>
       <p className="mb-3 text-sm">
-        Network passwords stay on this computer and are saved separately after scanner settings.
+        Save applies all pending settings. Save &amp; connect then saves the entered login and
+        checks only the chosen folder. Passwords stay on this computer.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">
@@ -646,141 +798,191 @@ function Settings() {
                 data-unit-id={unit.id}
                 className="space-y-3 rounded-lg border bg-card p-4"
               >
-                <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
-                <label className="block">
-                  Scanner name
-                  <input
-                    className={inp}
-                    value={unit.name}
-                    onChange={(e) =>
-                      !savingRef.current &&
-                      installDraft(
-                        editSetupUnit(draftRef.current, unit.id, { name: e.target.value }),
-                      )
-                    }
-                  />
-                </label>
-                <label className="block">
-                  Scanner model
-                  <select
-                    className={inp}
-                    value={unit.model ?? ""}
-                    disabled={qa.config.units.some((old) => old.id === unit.id && !old.provisional)}
-                    onChange={(e) =>
-                      set({
-                        units: cfg.units.map((item) =>
-                          item.id === unit.id
-                            ? { ...item, model: e.target.value as ScannerId, provisional: false }
-                            : item,
-                        ),
-                        sources: cfg.sources.map((source) =>
-                          source.unitId === unit.id
-                            ? { ...source, scanner: e.target.value as ScannerId }
-                            : source,
-                        ),
-                      })
-                    }
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {SCANNERS.find((model) => model.id === unit.model)?.name ??
+                        "Model not selected"}{" "}
+                      ·{" "}
+                      {(() => {
+                        const primary = cfg.sources.find((source) => source.unitId === unit.id);
+                        return primary
+                          ? (outcome(primary)?.message ??
+                              (folderCheck(conn, primary)?.ok ? "Folder reachable" : "Not checked"))
+                          : "No folder";
+                      })()}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    aria-expanded={editorId === unit.id}
+                    onClick={() => {
+                      if (!savingRef.current) setEditing(unit.id);
+                    }}
                   >
-                    <option value="" disabled>
-                      Choose model
-                    </option>
-                    {SCANNERS.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {unit.provisional && (
-                  <div className="space-y-2 text-sm">
+                    Edit {unit.name}
+                  </Button>
+                </div>
+                <div
+                  hidden={editorId !== unit.id}
+                  className="space-y-3"
+                  data-scanner-editor={unit.id}
+                >
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="block">
+                      Scanner name
+                      <input
+                        className={inp}
+                        value={unit.name}
+                        onChange={(e) =>
+                          !savingRef.current &&
+                          installDraft(
+                            editSetupUnit(draftRef.current, unit.id, { name: e.target.value }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="block">
+                      Scanner model
+                      <select
+                        className={inp}
+                        value={unit.model ?? ""}
+                        disabled={qa.config.units.some(
+                          (old) => old.id === unit.id && !old.provisional,
+                        )}
+                        onChange={(e) =>
+                          set({
+                            units: cfg.units.map((item) =>
+                              item.id === unit.id
+                                ? {
+                                    ...item,
+                                    model: e.target.value as ScannerId,
+                                    provisional: false,
+                                  }
+                                : item,
+                            ),
+                            sources: cfg.sources.map((source) =>
+                              source.unitId === unit.id
+                                ? { ...source, scanner: e.target.value as ScannerId }
+                                : source,
+                            ),
+                          })
+                        }
+                      >
+                        <option value="" disabled>
+                          Choose model
+                        </option>
+                        {SCANNERS.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {unit.provisional && (
+                    <div className="space-y-2 text-sm">
+                      <p>
+                        Confirm the physical scanner's model before intake. Unassigned historical
+                        reports remain in Review; choosing a model does not assign them.
+                      </p>
+                      <Button
+                        variant="outline"
+                        disabled={!unit.model}
+                        onClick={() =>
+                          set({
+                            units: cfg.units.map((item) =>
+                              item.id === unit.id ? { ...item, provisional: false } : item,
+                            ),
+                          })
+                        }
+                      >
+                        Confirm selected model on Save
+                      </Button>
+                    </div>
+                  )}
+                  {folderRows(cfg.sources, conn.opened)
+                    .filter(({ source }) => source.unitId === unit.id)
+                    .slice(0, 1)
+                    .map((row) => renderFolder(row, unit.name))}
+                  <details className="space-y-2 text-sm">
+                    <summary>Advanced scanner details & additional folders</summary>
+                    {folderRows(cfg.sources, conn.opened)
+                      .filter(({ source }) => source.unitId === unit.id)
+                      .slice(1)
+                      .map((row) => renderFolder(row, unit.name))}
+                    <label className="block">
+                      Scanner location (optional)
+                      <input
+                        className={inp}
+                        value={unit.location ?? ""}
+                        onChange={(e) =>
+                          !savingRef.current &&
+                          installDraft(
+                            editSetupUnit(draftRef.current, unit.id, { location: e.target.value }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="block">
+                      Configured serial
+                      <input
+                        className={inp}
+                        value={unit.serial ?? ""}
+                        onChange={(e) => setIdentifier(unit.id, "serial", e.target.value)}
+                      />
+                    </label>
+                    <label className="block">
+                      Configured system ID
+                      <input
+                        className={inp}
+                        value={unit.systemId ?? ""}
+                        onChange={(e) => setIdentifier(unit.id, "systemId", e.target.value)}
+                      />
+                    </label>
+                    <p className="break-all">Saved-copy root: QA Library / {unit.archiveRoot}</p>
                     <p>
-                      Confirm the physical scanner's model before intake. Unassigned historical
-                      reports remain in Review; choosing a model does not assign them.
+                      Renaming does not move saved reports. Serial and system IDs distinguish
+                      same-model machines; names never establish physical identity.
                     </p>
                     <Button
                       variant="outline"
-                      disabled={!unit.model}
-                      onClick={() =>
-                        set({
-                          units: cfg.units.map((item) =>
-                            item.id === unit.id ? { ...item, provisional: false } : item,
-                          ),
-                        })
-                      }
+                      disabled={unit.provisional}
+                      onClick={() => addFolder(unit.id)}
                     >
-                      Confirm selected model on Save
+                      Add another existing folder
                     </Button>
-                  </div>
-                )}
-                {folderRows(cfg.sources, conn.opened)
-                  .filter(({ source }) => source.unitId === unit.id)
-                  .slice(0, 1)
-                  .map((row) => renderFolder(row, unit.name))}
-                <details className="space-y-2 text-sm">
-                  <summary>Advanced scanner details & additional folders</summary>
-                  {folderRows(cfg.sources, conn.opened)
-                    .filter(({ source }) => source.unitId === unit.id)
-                    .slice(1)
-                    .map((row) => renderFolder(row, unit.name))}
-                  <label className="block">
-                    Scanner location (optional)
-                    <input
-                      className={inp}
-                      value={unit.location ?? ""}
-                      onChange={(e) =>
-                        !savingRef.current &&
-                        installDraft(
-                          editSetupUnit(draftRef.current, unit.id, { location: e.target.value }),
-                        )
-                      }
-                    />
-                  </label>
-                  <label className="block">
-                    Configured serial
-                    <input
-                      className={inp}
-                      value={unit.serial ?? ""}
-                      onChange={(e) => setIdentifier(unit.id, "serial", e.target.value)}
-                    />
-                  </label>
-                  <label className="block">
-                    Configured system ID
-                    <input
-                      className={inp}
-                      value={unit.systemId ?? ""}
-                      onChange={(e) => setIdentifier(unit.id, "systemId", e.target.value)}
-                    />
-                  </label>
-                  <p className="break-all">Saved-copy root: QA Library / {unit.archiveRoot}</p>
-                  <p>
-                    Renaming does not move saved reports. Serial and system IDs distinguish
-                    same-model machines; names never establish physical identity.
-                  </p>
+                  </details>
                   <Button
                     variant="outline"
-                    disabled={unit.provisional}
-                    onClick={() => addFolder(unit.id)}
+                    onClick={() =>
+                      set({
+                        units: cfg.units.map((item) =>
+                          item.id === unit.id ? { ...item, retired: true } : item,
+                        ),
+                        sources: cfg.sources.filter((source) => source.unitId !== unit.id),
+                      })
+                    }
                   >
-                    Add another existing folder
+                    <Trash2 />
+                    Remove scanner
                   </Button>
-                </details>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    set({
-                      units: cfg.units.map((item) =>
-                        item.id === unit.id ? { ...item, retired: true } : item,
-                      ),
-                      sources: cfg.sources.filter((source) => source.unitId !== unit.id),
-                    })
-                  }
-                >
-                  <Trash2 />
-                  Remove scanner
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  Remove takes effect on Save. Saved reports and history are retained.
-                </p>
+                  <p className="text-xs text-muted-foreground">
+                    Remove takes effect on Save. Saved reports and history are retained.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => void save()}
+                      disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict}
+                    >
+                      Save all settings
+                    </Button>
+                    <Button variant="outline" onClick={cancel}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
               </section>
             ))}
           {cfg.units.some((unit) => unit.retired) && (
