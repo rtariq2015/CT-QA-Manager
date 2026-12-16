@@ -55,6 +55,18 @@ try {
     if (parent === current) break;
     current = parent;
   }
+  // A long test run reuses directory entries; observe that bounded case too.
+  const reusedPath = path.join(root, "reused");
+  let reusedDirectory = null;
+  for (let attempt = 0; attempt < 128; attempt++) {
+    fs.mkdirSync(reusedPath);
+    const observed = observeDirectory(reusedPath);
+    fs.rmdirSync(reusedPath);
+    if (!observed.numericLstat.devSafe || !observed.numericLstat.inoSafe) {
+      reusedDirectory = { attempt, ...observed };
+      break;
+    }
+  }
   console.log(JSON.stringify({
     platform: process.platform,
     node: process.version,
@@ -66,6 +78,7 @@ try {
     selected: observeDirectory(selected),
     appBase: observeDirectory(appBase),
     ancestors,
+    reusedDirectory,
   }));
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
