@@ -9,8 +9,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const out = path.join(root, "electron-release");
 const { productName } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 const previousBuild = path.join(out, `${productName}-win32-x64`);
-if (existsSync(path.join(previousBuild, "QA Library"))) {
-  throw new Error(`Move the QA Library from ${previousBuild} before rebuilding this package.`);
+if (
+  ["QA Library", "QA State", "Settings.json"].some((name) =>
+    existsSync(path.join(previousBuild, name)),
+  )
+) {
+  throw new Error(
+    `Preserve the QA Library, QA State and Settings.json in ${previousBuild} before rebuilding this package.`,
+  );
 }
 
 process.env.VITE_DESKTOP = "1";

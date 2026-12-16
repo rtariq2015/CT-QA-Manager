@@ -26,8 +26,8 @@ describe("activity log", () => {
     markFolderOpened("CT Edge", "network", 3);
     markFolderOpened("EXCITE-ED", "local", 12);
     const opened = getConnection().opened;
-    expect(opened.map((o) => o.name)).toEqual(["CT Edge", "EXCITE-ED"]);
-    expect(opened.find((o) => o.name === "EXCITE-ED")?.count).toBe(12);
+    expect(opened.map((o) => o.name)).toEqual(["EXCITE-ED", "CT Edge", "EXCITE-ED"]);
+    expect(opened.at(-1)?.count).toBe(12); // Equal names do not prove equal folder identity.
     expect(getConnection().state).toBe("ready");
   });
 });

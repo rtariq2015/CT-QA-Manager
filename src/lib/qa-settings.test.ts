@@ -1,11 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { buildSettingsJson, parseSettingsJson, kindOf, normalizeConfig, configuredScanners, folderMatches, folderRows, unmatchedFolders, DEFAULT, type Config, type OpenedFolder, type Source } from "./qa-settings";
+import {
+  buildSettingsJson,
+  parseSettingsJson,
+  kindOf,
+  normalizeConfig,
+  configuredScanners,
+  folderMatches,
+  folderRows,
+  unmatchedFolders,
+  DEFAULT,
+  type Config,
+  type OpenedFolder,
+  type Source,
+} from "./qa-settings";
 
-const cfg = (sources: Source[]): Config => ({ ...DEFAULT, sources });
-const parse = (text: string) => JSON.parse(text) as {
-  Sources: { Name: string; Path: string; Type: string; Username: string; CredentialTarget: string }[];
-};
-const opened = (name: string, count = 5): OpenedFolder => ({ name, kind: "local", count, at: "2026-11-23T15:00:00.000Z" });
+const cfg = (sources: Source[]): Config => normalizeConfig({ ...DEFAULT, sources });
+const parse = (text: string) =>
+  JSON.parse(text) as {
+    Sources: {
+      Name: string;
+      Path: string;
+      Type: string;
+      Username: string;
+      CredentialTarget: string;
+    }[];
+  };
+const opened = (name: string, count = 5): OpenedFolder => ({
+  name,
+  kind: "local",
+  count,
+  at: "2026-11-23T15:00:00.000Z",
+});
 
 describe("kindOf", () => {
   it("reads a drive letter as local and a share as network when nothing was picked", () => {
@@ -15,24 +40,54 @@ describe("kindOf", () => {
 
   it("lets the hand-picked type win over the path", () => {
     expect(kindOf({ name: "CT Xcite", path: "E:\\EXCITE-ED", kind: "network" })).toBe("network");
-    expect(kindOf({ name: "CT Edge", path: "\\\\server\\CTQA\\CT Edge", kind: "local" })).toBe("local");
+    expect(kindOf({ name: "CT Edge", path: "\\\\server\\CTQA\\CT Edge", kind: "local" })).toBe(
+      "local",
+    );
   });
 });
 
 describe("buildSettingsJson", () => {
   it("marks a local folder Local with no login at all", () => {
-    const out = parse(buildSettingsJson(cfg([{ name: "CT Xcite", path: "E:\\EXCITE-ED", user: "HOSPITAL\\qa", kind: "local" }])));
-    expect(out.Sources[0]).toMatchObject({ Name: "CT Xcite", Type: "Local", Username: "", CredentialTarget: "" });
+    const out = parse(
+      buildSettingsJson(
+        cfg([{ name: "CT Xcite", path: "E:\\EXCITE-ED", user: "HOSPITAL\\qa", kind: "local" }]),
+      ),
+    );
+    expect(out.Sources[0]).toMatchObject({
+      Name: "CT Xcite",
+      Type: "Local",
+      Username: "",
+      CredentialTarget: "",
+    });
   });
 
   it("marks a network folder Network and keeps the username plus credential target", () => {
-    const out = parse(buildSettingsJson(cfg([{ name: "CT Edge", path: "\\\\server\\CTQA\\CT Edge", user: "HOSPITAL\\qa", kind: "network" }])));
-    expect(out.Sources[0]).toMatchObject({ Type: "Network", Username: "HOSPITAL\\qa", CredentialTarget: "CTQA:CT Edge" });
+    const out = parse(
+      buildSettingsJson(
+        cfg([
+          {
+            name: "CT Edge",
+            path: "\\\\server\\CTQA\\CT Edge",
+            user: "HOSPITAL\\qa",
+            kind: "network",
+          },
+        ]),
+      ),
+    );
+    expect(out.Sources[0]).toMatchObject({
+      Type: "Network",
+      Username: "HOSPITAL\\qa",
+      CredentialTarget: "CTQA:CT Edge",
+    });
   });
 
   it("exports the schedule and due day as picked", () => {
-    const out = JSON.parse(buildSettingsJson({ ...DEFAULT, dueDay: 15, days: "weekdays", sync: "60" })) as {
-      MonthlyDueDay: number; DailySchedule: string; SyncMinutes: string;
+    const out = JSON.parse(
+      buildSettingsJson({ ...DEFAULT, dueDay: 15, days: "weekdays", sync: "60" }),
+    ) as {
+      MonthlyDueDay: number;
+      DailySchedule: string;
+      SyncMinutes: string;
     };
     expect(out).toMatchObject({ MonthlyDueDay: 15, DailySchedule: "weekdays", SyncMinutes: "60" });
   });
@@ -45,59 +100,63 @@ describe("normalizeConfig", () => {
     expect(back.sources[3]).toMatchObject({ name: "CT Xcite", path: "E:\\EXCITE-ED" });
   });
 
-  it("falls back to defaults for junk and clamps a bad due day", () => {
-    expect(normalizeConfig("nope").sources.length).toBe(DEFAULT.sources.length);
-    expect(normalizeConfig({ sources: [], dueDay: 99 }).dueDay).toBe(DEFAULT.dueDay);
-    expect(normalizeConfig({ sources: [], dueDay: 99 }).sources).toEqual([]);
-    expect(normalizeConfig({ sources: [{ path: 5 }], dueDay: 12 }).sources).toEqual([]);
-  });
-
-  it("drops an unknown folder type so the path decides again", () => {
-    const back = normalizeConfig({ sources: [{ name: "CT Edge", path: "C:\\Desktop\\QA", kind: "usb" }], dueDay: 10 });
-    const first = back.sources[0];
-    if (!first) throw new Error("The folder should have been kept.");
-    expect(first.kind).toBeUndefined();
-    expect(kindOf(first)).toBe("local");
+  it("rejects malformed rows, unknown kinds and schedules atomically", () => {
+    for (const raw of [
+      "nope",
+      { sources: [], dueDay: 99 },
+      { sources: [{ path: 5 }], dueDay: 12 },
+      { sources: [{ name: "CT Edge", path: "C:/QA", kind: "usb" }], dueDay: 10 },
+    ])
+      expect(() => normalizeConfig(raw)).toThrow();
   });
 });
 
 describe("folder connection status", () => {
-  const xcite: Source = { name: "CT Xcite", path: "E:\\EXCITE-ED", kind: "local" };
-  const edge: Source = { name: "CT Edge", path: "\\\\server\\CTQA\\CT Edge", kind: "network" };
-
-  it("matches an opened folder by the folder name in the path", () => {
-    expect(folderMatches(xcite, opened("EXCITE-ED"))).toBe(true);
-    expect(folderMatches(edge, opened("CT Edge"))).toBe(true);
-    expect(folderMatches(xcite, opened("CT Flash"))).toBe(false);
+  const c = normalizeConfig({
+    ...DEFAULT,
+    sources: [
+      { name: "Xcite", scanner: "xcite", path: "/a/same", kind: "local" },
+      { name: "Xcite", scanner: "xcite", path: "/b/same", kind: "local" },
+    ],
   });
-
-  it("matches by scanner name ignoring case, spaces and punctuation", () => {
-    expect(folderMatches(xcite, opened("ct xcite"))).toBe(true);
-    expect(folderMatches(edge, opened("CTEDGE"))).toBe(true);
-    expect(folderMatches(xcite, opened(""))).toBe(false);
+  const first = c.sources[0]!,
+    second = c.sources[1]!;
+  const selected: OpenedFolder = {
+    ...opened("unrelated leaf", 8),
+    sourceId: first.id!,
+    bindingRevision: first.bindingRevision!,
+  };
+  it("requires explicit source/revision association, not names or leaves", () => {
+    expect(folderMatches(first, opened("Xcite"))).toBe(false);
+    expect(folderMatches(first, selected)).toBe(true);
+    expect(folderMatches(second, selected)).toBe(false);
+    expect(folderMatches({ ...first, bindingRevision: 2 }, selected)).toBe(false);
   });
-
-  it("marks only the folder that was actually opened as connected", () => {
-    const rows = folderRows([xcite, edge], [opened("EXCITE-ED", 8)]);
-    expect(rows.map((r) => Boolean(r.opened))).toEqual([true, false]);
-    expect(rows[0]?.opened?.count).toBe(8);
-    expect(rows[1]?.opened).toBeUndefined();
-  });
-
-  it("lists an opened folder that no scanner points at", () => {
-    const loose = opened("Random Scans", 2);
-    expect(unmatchedFolders([xcite, edge], [opened("EXCITE-ED"), loose])).toEqual([loose]);
-    expect(unmatchedFolders([xcite, edge], [opened("EXCITE-ED")])).toEqual([]);
+  it("keeps opened unrelated folders separate", () => {
+    expect(folderRows(c.sources, [selected]).map((r) => Boolean(r.opened))).toEqual([true, false]);
+    const loose = opened("same");
+    expect(unmatchedFolders(c.sources, [selected, loose])).toEqual([loose]);
   });
 });
 
-
 it("reads a copied Windows settings file and rejects an invalid replacement", () => {
-  const original = cfg([{ name: "Main building CT", scanner: "edge", path: "\\\\server\\QA", user: "HOSPITAL\\qa", kind: "network" }]);
+  const original = cfg([
+    {
+      name: "Main building CT",
+      scanner: "edge",
+      path: "\\\\server\\QA",
+      user: "HOSPITAL\\qa",
+      kind: "network",
+    },
+  ]);
   expect(parseSettingsJson("\uFEFF" + buildSettingsJson(original))).toEqual(original);
   expect(() => parseSettingsJson('{"Sources":[]}')).toThrow("Invalid QA schedule");
-  expect(() => parseSettingsJson(buildSettingsJson(cfg([{ name: "", path: "C:/QA", kind: "local" }])))).toThrow("Invalid scanner");
-  expect(() => parseSettingsJson(buildSettingsJson(original).replace('"edge"', '"unknown"'))).toThrow("Invalid scanner");
+  expect(() =>
+    parseSettingsJson(buildSettingsJson(cfg([{ name: "", path: "C:/QA", kind: "local" }]))),
+  ).toThrow(/Invalid.*scanner/i);
+  expect(() =>
+    parseSettingsJson(buildSettingsJson(original).replace('"edge"', '"unknown"')),
+  ).toThrow(/Invalid.*scanner/i);
 });
 
 describe("configured scanners", () => {
@@ -111,20 +170,32 @@ describe("configured scanners", () => {
       { name: "Shared QA", path: "\\\\example\\QA" },
     ];
     const settings = parseSettingsJson(buildSettingsJson(cfg(sources)));
-    expect(settings.sources.map(({ scanner }) => scanner)).toEqual(["xcite", "flash", "edge", "drive", undefined, undefined]);
+    expect(settings.sources.map(({ scanner }) => scanner)).toEqual([
+      "xcite",
+      "flash",
+      "edge",
+      "drive",
+      undefined,
+      undefined,
+    ]);
   });
 
-  it("ignores empty paths and groups several folders for one model under the first saved name", () => {
-    const first: Source = { name: "New X.cite name", path: "C:\\QA", scanner: "xcite" };
-    const second: Source = { name: "Alternate X.cite folder", path: "E:\\QA", scanner: "xcite" };
-    const unassigned: Source = { name: "Shared QA", path: "\\\\example\\QA" };
-    const groups = configuredScanners([first, { name: "Empty", path: " ", scanner: "drive" }, second,
-      { name: "New scanner", path: "\\\\" }, unassigned]);
-    expect(groups).toEqual([
-      { scanner: "xcite", folders: [first, second] },
-      { scanner: undefined, folders: [unassigned] },
-    ]);
-    expect(configuredScanners([second])[0]?.folders[0].name).toBe(second.name);
-    expect(configuredScanners([])).toEqual([]);
+  it("groups folders only with the same explicit unit link", () => {
+    const c = normalizeConfig({
+      ...DEFAULT,
+      sources: [
+        { name: "New X.cite", path: "C:/QA", scanner: "xcite" },
+        { name: "Other X.cite", path: "E:/QA", scanner: "xcite" },
+      ],
+    });
+    expect(configuredScanners(c.sources, c.units)).toHaveLength(2);
+    const linked = { ...c.sources[1]!, unitId: c.sources[0]!.unitId! };
+    expect(configuredScanners([c.sources[0]!, linked], c.units)).toHaveLength(2);
+    expect(
+      configuredScanners([c.sources[0]!, linked], c.units).find(
+        (row) => row.unitId === c.units[1]!.id,
+      )?.folders,
+    ).toEqual([]);
+    expect(configuredScanners([{ name: "Empty", path: " " }])).toEqual([]);
   });
 });

@@ -1,3 +1,5 @@
+import { useQa } from "@/lib/qa-store";
+import { unitLabel } from "@/lib/qa-identity";
 import { useMemo, useState } from "react";
 import { ChevronRight, FileText, Folder, HardDrive } from "lucide-react";
 import type { Report } from "@/lib/qa-data";
@@ -10,6 +12,8 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 
 /** Explorer-style view of the organized library: Scanner → Year → Month → Type → PDFs. */
 export function FolderExplorer({ reports }: { reports: Report[] }) {
+  const config=useQa().config;
+  const rootLabel=(key:string)=>{const r=reports.find(r=>folderParts(r)[0]===key);return r?unitLabel(r,config):key;};
   const [path, setPath] = useState<string[]>([]);
   const inHere = useMemo(() => reports.filter((r) => { const p = folderParts(r); return path.every((x, i) => p[i] === x); }), [reports, path]);
   const depth = path.length;
@@ -23,7 +27,7 @@ export function FolderExplorer({ reports }: { reports: Report[] }) {
     return [...m.entries()].sort((a, b) => depth === 1 || depth === 2 ? b[0].localeCompare(a[0]) : a[0].localeCompare(b[0]));
   }, [inHere, depth]);
   const files = depth >= 4 ? [...inHere].sort((a, b) => b.date.localeCompare(a.date)) : [];
-  const label = (k: string) => depth === 2 && /^\d{2}/.test(k) ? `${k} ${MONTHS[Number(k.slice(0, 2)) - 1] ?? ""}`.trim() : k;
+  const label = (k: string) => depth===0?rootLabel(k):depth === 2 && /^\d{2}/.test(k) ? `${k} ${MONTHS[Number(k.slice(0, 2)) - 1] ?? ""}`.trim() : k;
 
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
@@ -32,7 +36,7 @@ export function FolderExplorer({ reports }: { reports: Report[] }) {
         {path.map((p, i) => (
           <span key={i} className="inline-flex items-center gap-1">
             <ChevronRight className="size-3.5 text-muted-foreground" />
-            <button onClick={() => setPath(path.slice(0, i + 1))} className="rounded px-1.5 py-0.5 hover:bg-background">{p}</button>
+            <button onClick={() => setPath(path.slice(0, i + 1))} className="rounded px-1.5 py-0.5 hover:bg-background">{i===0?rootLabel(p):p}</button>
           </span>
         ))}
       </nav>

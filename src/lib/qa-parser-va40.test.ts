@@ -50,27 +50,26 @@ describe("SOMATOM X.cite (VA40A) reports", () => {
     expect(r.measurements).toHaveLength(1);
     expect(r.measurements[0]).toMatchObject({ value: 1500, lower: 1000, upper: 2000 });
   });
-  it("retains readable X.cite rows and flags a numbered row with a missing value", () => {
-    const page: PdfTextPage = { page: 4, lines: [
-      "2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
-      "6 8.21 In Tol.", "7 — In Tol.", "8 8.29 In Tol.", footer,
-    ] };
-    const report = parseSiemensPages([cover, dailySummary, page], "partial.pdf", 10);
-    expect(report.measurements.map(({ slice, value }) => [slice, value])).toEqual([[6, 8.21], [8, 8.29]]);
-    expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: true });
-    expect(triage(report)).toMatchObject({ type: "Daily", needsReview: true });
-  });
   it.each([
-    { metric: "noise", lastSlice: 8, table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7", "8 8.29 In Tol."] },
-    { metric: "slice", lastSlice: 9, table: ["2 Slice (IEC Constancy)", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol.", "7", "8", "9 1.1 1.0 0.8 … 1.2 In Tol."] },
-  ])("flags bare slice numbers between readable $metric rows", ({ metric, lastSlice, table }) => {
-    const report = parseSiemensPages([cover, dailySummary, { page: 4, lines: [...table, footer] }], "partial.pdf", 10);
-    expect(report.measurements.map((m) => [m.metric, m.slice])).toEqual([[metric, 6], [metric, lastSlice]]);
-    expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: true });
+    { metric: "noise", table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7 — In Tol.", "8 8.29 In Tol."], completeValues: [8.21, 8.25, 8.29] },
+    { metric: "noise", table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7", "8 8.29 In Tol."], completeValues: [8.21, 8.25, 8.29] },
+    { metric: "slice", table: ["2 Slice (IEC Constancy)", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol.", "7", "8", "9 1.1 1.0 0.8 … 1.2 In Tol."], completeValues: [0.9, 1, 1, 1.1] },
+  ])("discriminates missing $metric slices from a complete table", ({ metric, table, completeValues }) => {
+    for (const damaged of [false, true]) {
+      const rows = table.map(line => !damaged && /^7(?: — In Tol\.)?$|^8$/.test(line)
+        ? `${line[0]} ${metric === "noise" ? "8.25" : "1.0 1.0 0.8 … 1.2"} In Tol.` : line);
+      rows.splice(1, 0, "2.1.1 Body mode", "Voltage 100 kV");
+      const report = parseSiemensPages([cover, dailySummary, { page: 4, lines: [...rows, footer] }], "controlled.pdf", 10);
+      expect(report.measurements.map(m => m.metric)).toEqual(Array(damaged ? 2 : completeValues.length).fill(metric));
+      expect(report.measurements.map(m => m.value)).toEqual(damaged ? [completeValues[0], completeValues.at(-1)] : completeValues);
+      expect(report.measurements.map(m => m.slice)).toEqual(damaged ? [6, metric === "noise" ? 8 : 9] : completeValues.map((_, i) => 6 + i));
+      expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: damaged });
+      expect(triage(report)).toMatchObject({ type: "Daily", needsReview: damaged });
+    }
   });
   it("keeps a readable table complete when a bare page number follows the last row", () => {
     const page: PdfTextPage = { page: 7, lines: [
-      "2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
+      "2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
       "6 8.21 In Tol.", "7", footer,
     ] };
     const report = parseSiemensPages([cover, dailySummary, page], "complete.pdf", 10);

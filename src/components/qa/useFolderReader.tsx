@@ -1,15 +1,32 @@
-import { pdfReadErrorCode } from "@/lib/qa-read-error";
+import { usePdfIdentification, pendingIdentification } from "./usePdfIdentification";
+import { unitDisplayName } from "@/lib/qa-unit-name";
+import { importsReady } from "@/lib/qa-import-gate";
+import { bindingIsCurrent, type ImportBinding } from "@/lib/qa-identity";
+import type { Source } from "@/lib/qa-settings";
+import { PdfReadError, pdfReadErrorCode } from "@/lib/qa-read-error";
 import { useEffect, useRef, useState } from "react";
-import { desktop, type DesktopBridge } from "@/lib/qa-desktop";
-import { hasFolderPath, normalizeConfig, parseSettingsJson, SETTINGS_KEY, kindOf } from "@/lib/qa-settings";
+import { desktop, type DesktopBridge, type FolderIssue } from "@/lib/qa-desktop";
+import {
+  hasFolderPath,
+  normalizeConfig,
+  parseSettingsJson,
+  SETTINGS_KEY,
+  kindOf,
+} from "@/lib/qa-settings";
 import { toast } from "sonner";
 import { useQa } from "@/lib/qa-store";
 import { startScan } from "@/lib/qa-scan-log";
 import { log, markFolderOpened, recordFolderCheck, setConnection } from "@/lib/qa-logger";
 
-type SourcePdf = File & { sourceKey?: string };
+type SourcePdf = File & { sourceKey?: string; relativePath?: string };
 
-type ImportBatch = { files: SourcePdf[]; unreadableFiles: string[]; unchanged: number; readMs: number };
+type ImportBatch = {
+  files: SourcePdf[];
+  unreadableFiles: string[];
+  issues?: FolderIssue[];
+  unchanged: number;
+  readMs: number;
+};
 
 async function* desktopBatches(bridge: DesktopBridge, id: string): AsyncGenerator<ImportBatch> {
   let done = false;
@@ -18,27 +35,47 @@ async function* desktopBatches(bridge: DesktopBridge, id: string): AsyncGenerato
     const batch = await bridge.nextFolderBatch(id);
     done = batch.done;
     yield {
-      files: batch.files.map(({ name, data, sourceKey }) => Object.assign(
-        new File([data as BlobPart], name, { type: "application/pdf" }), sourceKey ? { sourceKey } : {},
-      )),
+      files: batch.files.map(({ name, data, sourceKey, relativePath }) =>
+        Object.assign(
+          new File([data as BlobPart], name, { type: "application/pdf" }),
+          sourceKey ? { sourceKey } : {},
+          relativePath ? { relativePath } : {},
+        ),
+      ),
       unreadableFiles: batch.unreadableFiles,
+      ...(batch.issues ? { issues: batch.issues } : {}),
       unchanged: batch.unchanged,
       readMs: Math.round(performance.now() - start),
     };
   }
 }
 
-type DirHandle = { kind: "directory"; name: string; values(): AsyncIterable<DirHandle | FileHandle>; getDirectoryHandle(n: string, o?: { create: boolean }): Promise<DirHandle>; getFileHandle(n: string, o?: { create: boolean }): Promise<FileHandle> };
-type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; createWritable(): Promise<{ write(d: Blob): Promise<void>; close(): Promise<void> }> };
+type DirHandle = {
+  kind: "directory";
+  name: string;
+  values(): AsyncIterable<DirHandle | FileHandle>;
+  getDirectoryHandle(n: string, o?: { create: boolean }): Promise<DirHandle>;
+  getFileHandle(n: string, o?: { create: boolean }): Promise<FileHandle>;
+  isSameEntry?(other: DirHandle): Promise<boolean>;
+};
+type FileHandle = {
+  kind: "file";
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(d: Blob): Promise<void>; close(): Promise<void> }>;
+};
 type Picker = (o?: { mode?: "read" | "readwrite"; startIn?: "desktop" }) => Promise<DirHandle>;
 
 /** The browser's own folder picker, when it has one (Chrome / Edge on Windows). */
-export const picker = () => (globalThis as unknown as { showDirectoryPicker?: Picker }).showDirectoryPicker;
+export const picker = () =>
+  (globalThis as unknown as { showDirectoryPicker?: Picker }).showDirectoryPicker;
 
-async function* walk(dir: DirHandle): AsyncGenerator<File> {
+const browserFolders = new Map<string, { unitId: string; revision: number; handle: DirHandle }>();
+async function* walk(dir: DirHandle, prefix = ""): AsyncGenerator<SourcePdf> {
   for await (const h of dir.values()) {
-    if (h.kind === "directory") yield* walk(h);
-    else if (h.name.toLowerCase().endsWith(".pdf")) yield h.getFile();
+    if (h.kind === "directory") yield* walk(h, prefix + h.name + "/");
+    else if (h.name.toLowerCase().endsWith(".pdf"))
+      yield Object.assign(await h.getFile(), { relativePath: prefix + h.name });
   }
 }
 
@@ -48,37 +85,119 @@ async function* walk(dir: DirHandle): AsyncGenerator<File> {
  * Everything stays in this browser tab: the PDFs are never uploaded anywhere.
  */
 export function useFolderReader(onDone?: () => void, autoConnect = false) {
-  const { classifyReport, addReport, addFailedImport, catalogReadyForScan } = useQa();
+  const { addFailedImport, catalogReadyForScan, config, settingsReady } = useQa();
+  const identification = usePdfIdentification();
+  const [sourceChoice, setSourceChoice] = useState("");
+  const bindingFor = (s?: Source): ImportBinding =>
+    s?.id ? { sourceId: s.id, unitId: s.unitId!, bindingRevision: s.bindingRevision! } : {};
+  const currentBinding = (binding: ImportBinding) => {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    return raw ? bindingIsCurrent(normalizeConfig(JSON.parse(raw)), binding) : false;
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const scanning = useRef(false);
   const reconnectPending = useRef(false);
+  const initialConnection = useRef(false);
   const input = useRef<HTMLInputElement>(null);
 
-  async function readFiles(batches: AsyncIterable<ImportBatch> | ImportBatch[], folder: string, total: number,
-    kind: "local" | "network" = "local", sourceReadMs = 0, configuredFolder?: number) {
+  async function readFiles(
+    batches: AsyncIterable<ImportBatch> | ImportBatch[],
+    folder: string,
+    total: number,
+    kind: "local" | "network" = "local",
+    sourceReadMs = 0,
+    configuredFolder?: number,
+    source?: Source,
+    beforeDecision?: () => Promise<void>,
+  ) {
+    const binding = bindingFor(source);
     const scan = startScan(kind, sourceReadMs, configuredFolder);
-    const { importQaPdf } = await import("@/lib/qa-pdf");
-    let ok = 0, bad = 0, skipped = 0, saved = 0, unsaved = 0, unchanged = 0;
-    let unreadable = 0;
-    const actions = { classifyReport, addReport, addFailedImport };
+    let ok = 0,
+      bad = 0,
+      skipped = 0,
+      saved = 0,
+      unsaved = 0,
+      unchanged = 0;
     const progress = () => setConnection({ done: ok + bad + skipped + unchanged, failed: bad });
     log("info", "folder", `Opened folder "${folder}" (${kind}): ${total} PDFs found`);
-    setConnection({ state: "reading", kind, folder, done: 0, total, failed: 0, at: new Date().toISOString() });
+    setConnection({
+      state: "reading",
+      kind,
+      folder,
+      done: 0,
+      total,
+      failed: 0,
+      at: new Date().toISOString(),
+    });
     try {
       for await (const batch of batches) {
+        if (!importsReady(binding))
+          throw new Error("Source scan discarded during settings recovery");
         scan.recordSourceBatch(batch.readMs, batch.unchanged);
         unchanged += batch.unchanged;
-        for (const name of batch.unreadableFiles) {
-          addFailedImport({ id: JSON.stringify([configuredFolder, name, unreadable++]), fileName: name, code: "pdf-read-failed", at: new Date().toISOString(), archived: false });
-          scan.recordFailure(new Error("PDF source could not be read"));
-          log("error", "file", `Could not open ${name} from the source folder`);
+        const issues =
+          batch.issues ??
+          batch.unreadableFiles.map((name) => ({
+            name,
+            relativePath: name,
+            code: "pdf-read-failed" as const,
+          }));
+        for (const issue of issues) {
+          const id =
+            issue.code === "pdf-read-failed"
+              ? JSON.stringify([
+                  binding.sourceId ?? binding.unitId ?? null,
+                  binding.bindingRevision ?? null,
+                  issue.name,
+                ])
+              : JSON.stringify([
+                  binding.sourceId ?? binding.unitId ?? null,
+                  binding.bindingRevision ?? null,
+                  issue.relativePath,
+                  issue.code,
+                ]);
+          addFailedImport({
+            id,
+            binding: { ...binding, relativePath: issue.relativePath },
+            fileName: issue.name,
+            code: issue.code,
+            at: new Date().toISOString(),
+            archived: false,
+          });
+          scan.recordFailure(
+            issue.code === "pdf-read-failed"
+              ? new Error("PDF source could not be read")
+              : new PdfReadError(issue.code, "Source file verification failed"),
+          );
+          log("error", "file", `Source issue for ${issue.relativePath}: ${issue.code}`);
           bad++;
         }
         progress();
         for (const file of batch.files) {
           setBusy(`Reading ${file.name}…`);
           try {
-            const result = await importQaPdf(file, actions, file.sourceKey);
+            if (!currentBinding(binding))
+              throw new Error("Source binding changed; batch discarded");
+            const result = await identification.read(
+              file,
+              file.sourceKey,
+              { ...binding, ...(file.relativePath ? { relativePath: file.relativePath } : {}) },
+              {
+                background: Boolean(beforeDecision),
+                ...(beforeDecision ? { beforeDecision } : {}),
+              },
+            );
+            if (result === pendingIdentification || result === null) {
+              scan.finish(total, {
+                code: result === pendingIdentification ? "identity-pending" : "identity-cancelled",
+              });
+              toast.warning(
+                result === pendingIdentification
+                  ? "One PDF needs scanner identification. Remaining files were not read; identify it, then scan again."
+                  : "Identification cancelled. Remaining files were not read.",
+              );
+              return true;
+            }
             scan.recordRead(result);
             ok++;
             if (result.saved) saved++;
@@ -99,52 +218,100 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       setBusy(null);
     }
     const summary = scan.finish(total);
-    markFolderOpened(folder, kind, ok + unchanged);
-    log(bad || unsaved ? "warning" : "success", "folder", `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`);
-    const message = `${ok} reports read${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} could not be read` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
+    if (currentBinding(binding)) markFolderOpened(folder, kind, ok + unchanged, source);
+    log(
+      bad || unsaved ? "warning" : "success",
+      "folder",
+      `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
+    );
+    const message = `${ok} reports read${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
     if (bad || unsaved) toast.warning(message);
     else if (ok || !unchanged) toast.success(message);
     onDone?.();
+    return false;
   }
 
-  function readSelectedFiles(files: File[], folder: string) {
-    return readFiles([{ files, unreadableFiles: [], unchanged: 0, readMs: 0 }], folder, files.length);
+  function readSelectedFiles(files: File[], folder: string, source?: Source) {
+    return readFiles(
+      [{ files, unreadableFiles: [], unchanged: 0, readMs: 0 }],
+      folder,
+      files.length,
+      "local",
+      0,
+      undefined,
+      source,
+    );
   }
 
   /** Desktop program only: connect every configured scanner folder with its saved login. */
   async function connectAll() {
-    const d = desktop(); if (!d) return;
-    if (scanning.current) { reconnectPending.current = true; return; }
+    const d = desktop();
+    if (!d || !catalogReadyForScan || !settingsReady) return;
+    if (identification.hasPending()) return;
+    if (scanning.current) {
+      reconnectPending.current = true;
+      return;
+    }
     const saved = localStorage.getItem(SETTINGS_KEY);
     if (!saved) return;
-    let cfg; try { cfg = normalizeConfig(JSON.parse(saved) as unknown); } catch { return; }
+    let cfg;
+    try {
+      cfg = normalizeConfig(JSON.parse(saved) as unknown);
+    } catch {
+      return;
+    }
     scanning.current = true;
     try {
       for (const [index, s] of cfg.sources.entries()) {
         if (localStorage.getItem(SETTINGS_KEY) !== saved) break;
-        if (!hasFolderPath(s)) continue;
+        if (!hasFolderPath(s) || cfg.units.find((u) => u.id === s.unitId)?.retired) continue;
         setBusy(`Connecting ${s.name}…`);
         const connectionStart = performance.now();
         const kind = kindOf(s);
         try {
           const res = await d.startFolderScan({ ...s, kind });
+          if (localStorage.getItem(SETTINGS_KEY) !== saved) {
+            if (res.ok) await d.endFolderScan(res.id);
+            break;
+          }
           recordFolderCheck(s, res.ok);
           const sourceReadMs = Math.round(performance.now() - connectionStart);
           if (!res.ok) {
             const issue = res.diagnostic;
             startScan(kind, sourceReadMs, index + 1).finish(0, issue);
-            log("error", "folder", `${res.error} (${issue.code}${issue.nativeCode === undefined ? "" : `, code ${issue.nativeCode}`})`);
+            log(
+              "error",
+              "folder",
+              `${res.error} (${issue.code}${issue.nativeCode === undefined ? "" : `, code ${issue.nativeCode}`})`,
+            );
             toast.error(res.error);
             continue;
           }
+          let ended = false;
+          const end = async () => {
+            if (!ended) {
+              await d.endFolderScan(res.id);
+              ended = true;
+            }
+          };
           try {
             const folder = s.path.trim().split(/[\\/]/).filter(Boolean).pop() ?? s.name;
-            await readFiles(desktopBatches(d, res.id), folder, res.total, kind, sourceReadMs, index + 1);
+            const stopped = await readFiles(
+              desktopBatches(d, res.id),
+              folder,
+              res.total,
+              kind,
+              sourceReadMs,
+              index + 1,
+              s,
+              end,
+            );
+            if (stopped) break;
           } finally {
-            await d.endFolderScan(res.id);
+            await end();
           }
         } catch {
-          recordFolderCheck(s, false);
+          if (localStorage.getItem(SETTINGS_KEY) === saved) recordFolderCheck(s, false);
           log("error", "folder", `Scan interrupted for ${s.name}`);
           toast.error(`Scan interrupted for ${s.name}`);
         }
@@ -162,20 +329,9 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     if (!autoConnect || !catalogReadyForScan) return;
     let active = true;
     const loadSettings = async () => {
-      try {
-        const text = await desktop()?.readSettings();
-        if (!active) return;
-        if (text) {
-          const config = parseSettingsJson(text);
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
-          window.dispatchEvent(new Event("ctqa:settings"));
-        }
-        await connectAll();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Could not load Settings.json";
-        log("error", "settings", message);
-        toast.error(message);
-      }
+      if (!active || initialConnection.current) return;
+      initialConnection.current = true;
+      await connectAll();
     };
     let timer: number | undefined;
     const again = () => {
@@ -188,9 +344,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       try {
         const { sync } = normalizeConfig(JSON.parse(saved));
         if (sync !== "launch") timer = window.setInterval(again, Number(sync) * 60_000);
-      } catch { /* leave a malformed schedule inactive */ }
+      } catch {
+        /* leave a malformed schedule inactive */
+      }
     };
-    void loadSettings().then(() => { if (active) schedule(); });
+    void loadSettings().then(() => {
+      if (active) schedule();
+    });
     window.addEventListener("ctqa:reconnect", again);
     window.addEventListener("ctqa:settings", schedule);
     return () => {
@@ -203,10 +363,34 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   }, [autoConnect, catalogReadyForScan]);
 
   async function openFolder() {
+    if (!settingsReady || !catalogReadyForScan) {
+      toast.error("Settings recovery is not complete");
+      return;
+    }
+    const source = config.sources.find((s) => s.id === sourceChoice);
     const p = picker();
-    if (!p) { input.current?.click(); return; }
+    if (!p) {
+      input.current?.click();
+      return;
+    }
     try {
       const d = await p({ startIn: "desktop" });
+      if (source?.id && source.unitId) {
+        for (const entry of browserFolders.values())
+          if (
+            entry.unitId !== source.unitId &&
+            entry.handle.isSameEntry &&
+            (await entry.handle.isSameEntry(d))
+          )
+            throw new Error(
+              "This selected folder is already associated with another physical scanner",
+            );
+        browserFolders.set(source.id, {
+          unitId: source.unitId,
+          revision: source.bindingRevision!,
+          handle: d,
+        });
+      }
       const files: File[] = [];
       try {
         for await (const file of walk(d)) files.push(file);
@@ -214,7 +398,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         startScan("local").finish(files.length, { code: "folder-enumeration-failed" });
         throw error;
       }
-      await readSelectedFiles(files, d.name);
+      await readSelectedFiles(files, d.name, source);
     } catch (error) {
       setBusy(null);
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -224,10 +408,50 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   }
 
   /** Hidden fallback picker for browsers without a folder picker. Render it once. */
+  const sourceUnitName = (s: Source) => {
+    const unit = config.units.find((u) => u.id === s.unitId);
+    return unit ? unitDisplayName(unit, config.units) : s.name;
+  };
   const inputEl = (
-    <input ref={input} type="file" multiple accept="application/pdf" className="hidden"
-      {...({ webkitdirectory: "" } as Record<string, string>)}
-      onChange={(e) => { const f = Array.from(e.target.files ?? []).filter((x) => x.name.toLowerCase().endsWith(".pdf")); if (f.length) void readSelectedFiles(f, (f[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split("/")[0] || "Selected folder"); e.target.value = ""; }} />
+    <>
+      <label className="text-xs">
+        Folder association
+        <select
+          aria-label="Folder association"
+          value={sourceChoice}
+          onChange={(e) => setSourceChoice(e.target.value)}
+        >
+          <option value="">Unassigned (no path inferred)</option>
+          {config.sources.map((s) => (
+            <option key={s.id} value={s.id}>
+              {sourceUnitName(s)} · {s.path}
+            </option>
+          ))}
+        </select>
+      </label>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept="application/pdf"
+        className="hidden"
+        {...({ webkitdirectory: "" } as Record<string, string>)}
+        onChange={(e) => {
+          const f = Array.from(e.target.files ?? []).filter((x) =>
+            x.name.toLowerCase().endsWith(".pdf"),
+          );
+          if (f.length)
+            void readSelectedFiles(
+              f.map((file) => Object.assign(file, { relativePath: file.webkitRelativePath })),
+              (f[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split("/")[0] ||
+                "Selected folder",
+              config.sources.find((s) => s.id === sourceChoice),
+            );
+          e.target.value = "";
+        }}
+      />
+      {identification.identification}
+    </>
   );
 
   return { busy, setBusy, openFolder, inputEl, connectAll };

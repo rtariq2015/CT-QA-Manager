@@ -32,6 +32,48 @@ jobs:
       - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
       - run: npm test
       - run: npm run package:windows
+      - name: Check packaged launch and clean-folder relocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Open-And-Close($folder, $profile) {
+            $exe = Join-Path $folder 'CT QA Manager.exe'
+            $process = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`"" -PassThru
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 45; $i++) {
+                Start-Sleep -Seconds 1
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged app exited during startup.' }
+                if ($process.MainWindowHandle -ne 0 -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
+                  $ready = $true
+                  break
+                }
+              }
+              if (!$ready) { throw 'Packaged app did not create its window and portable state.' }
+              if (!$process.CloseMainWindow()) { throw 'Packaged app did not accept normal close.' }
+              if (!$process.WaitForExit(30000)) { throw 'Packaged app did not finish clean shutdown.' }
+              if ($process.ExitCode -ne 0) { throw 'Packaged app exited with an error.' }
+              $state = Get-Content -LiteralPath (Join-Path $folder 'QA State/qa-state.json') -Raw | ConvertFrom-Json
+              if (!$state.rootId) { throw 'Portable state has no document identity.' }
+              return $state.rootId
+            } finally {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            }
+          }
+          $folder = (Resolve-Path 'electron-release/CT QA Manager-win32-x64').Path
+          $first = Open-And-Close $folder (Join-Path $env:RUNNER_TEMP 'CTQA machine one')
+          $copy = Join-Path $env:RUNNER_TEMP 'CTQA moved outer/program'
+          New-Item -ItemType Directory -Path (Split-Path $copy) -Force | Out-Null
+          Copy-Item -LiteralPath $folder -Destination $copy -Recurse
+          $second = Open-And-Close $copy (Join-Path $env:RUNNER_TEMP 'CTQA machine two')
+          if ($first -ne $second) { throw 'Copied workspace document identity changed.' }
+          # The downloadable package must start empty; smoke-test state stays on the runner.
+          Remove-Item -LiteralPath (Join-Path $folder 'QA State') -Recurse -Force
+          foreach ($name in @('Settings.json', 'QA Library')) {
+            $generated = Join-Path $folder $name
+            if (Test-Path -LiteralPath $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
+          }
       - name: Zip and upload the Windows folder
         shell: pwsh
         run: |
@@ -50,7 +92,7 @@ jobs:
           $app = Get-Content "$folder/resources/app/package.json" -Raw | ConvertFrom-Json
           @{ electronVersion = $runtime; appVersion = $app.version } | ConvertTo-Json | Set-Content -Encoding ascii "$staging/update.json"
           $testRoot = Join-Path $env:RUNNER_TEMP "CTQA update test"
-          New-Item -ItemType Directory -Path "$testRoot/resources", "$testRoot/QA Library" | Out-Null
+          New-Item -ItemType Directory -Path "$testRoot/resources", "$testRoot/QA Library", "$testRoot/QA State" | Out-Null
           Copy-Item "$folder/CT QA Manager.exe","$folder/version" -Destination $testRoot
           Copy-Item "$folder/resources/app" -Recurse -Destination "$testRoot/resources/app"
           $oldPath = "$testRoot/resources/app/package.json"
@@ -59,10 +101,12 @@ jobs:
           $old | ConvertTo-Json -Depth 20 | Set-Content -Encoding ascii $oldPath
           Set-Content "$testRoot/Settings.json" "test settings"
           Set-Content "$testRoot/QA Library/keep.txt" "test archive"
+          Set-Content "$testRoot/QA State/keep.txt" "test portable state"
           & "$staging/Update-CT-QA-Manager.ps1" -ProgramFolder $testRoot
           $installed = Get-Content $oldPath -Raw | ConvertFrom-Json
           if ($installed.version -ne $app.version -or (Get-Content "$testRoot/Settings.json") -ne "test settings" -or
-              (Get-Content "$testRoot/QA Library/keep.txt") -ne "test archive" -or !(Get-ChildItem "$testRoot/resources" -Filter "app-backup-*")) {
+              (Get-Content "$testRoot/QA Library/keep.txt") -ne "test archive" -or
+              (Get-Content "$testRoot/QA State/keep.txt") -ne "test portable state" -or !(Get-ChildItem "$testRoot/resources" -Filter "app-backup-*")) {
             throw "The Windows updater did not preserve the app backup or local files."
           }
           Compress-Archive -LiteralPath $staging -DestinationPath $patch

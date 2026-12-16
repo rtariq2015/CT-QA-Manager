@@ -1,10 +1,30 @@
+import { unitLabel } from "./qa-identity";
+import type { Config } from "./qa-settings";
 import { filingLabel } from "./qa-triage";
 import { log } from "./qa-logger";
 import { desktop } from "./qa-desktop";
 import { ALL_SCANNERS, type Report, type ReportType } from "./qa-data";
 
-const MONTHS = ["01-January","02-February","03-March","04-April","05-May","06-June","07-July","08-August","09-September","10-October","11-November","12-December"];
-export const SCANNER_FOLDER = { xcite: "CT Xcite", flash: "CT Flash", edge: "CT Edge", drive: "MDP Building" } as const;
+const MONTHS = [
+  "01-January",
+  "02-February",
+  "03-March",
+  "04-April",
+  "05-May",
+  "06-June",
+  "07-July",
+  "08-August",
+  "09-September",
+  "10-October",
+  "11-November",
+  "12-December",
+];
+export const SCANNER_FOLDER = {
+  xcite: "CT Xcite",
+  flash: "CT Flash",
+  edge: "CT Edge",
+  drive: "MDP Building",
+} as const;
 const TYPE_FOLDER = { Daily: "Daily_QA", Monthly: "Monthly_QA", Other: "Other" } as const;
 
 const NAME_TOKEN = { xcite: "EXCITE", flash: "FLASH", edge: "EDGE", drive: "DRIVE" } as const;
@@ -19,28 +39,50 @@ export function tidyFileName(r: Report, withTime = false): string {
 
 /** Folder path + tidy name; adds the time when two reports would share a name. */
 export function savedPaths(reports: Report[]): Map<string, string> {
-  const out = new Map<string, string>(); const used = new Set<string>();
-  for (const r of reports) {
+  const out = new Map<string, string>();
+  const used = new Set<string>();
+  for (const r of [...reports].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    if (out.has(r.id)) throw new Error("Duplicate report identity in export selection");
     let path = [...folderParts(r), tidyFileName(r)].join("/");
-    if (used.has(path)) path = [...folderParts(r), tidyFileName(r, true)].join("/");
-    let n = 2; const base = path; while (used.has(path)) path = base.replace(/\.pdf$/, `_${n++}.pdf`);
-    used.add(path); out.set(r.id, path);
+    if (used.has(path.toLowerCase())) path = [...folderParts(r), tidyFileName(r, true)].join("/");
+    let n = 2;
+    const base = path;
+    while (used.has(path.toLowerCase())) path = base.replace(/\.pdf$/, `_${n++}.pdf`);
+    if (
+      path
+        .split("/")
+        .some((part) => !part || part === "." || part === ".." || /[\\:*?"<>|]|\p{Cc}/u.test(part))
+    )
+      throw new Error("Unsafe export path; no files were packaged");
+    used.add(path.toLowerCase());
+    out.set(r.id, path);
   }
   return out;
 }
 
 /** Archive layout mirrored from QA-Manger: Scanner / Year / Month / Report type. */
 export function folderParts(r: Report): [string, string, string, string] {
-  const scanner = SCANNER_FOLDER[r.scanner];
+  const scanner =
+    r.identity?.state === "assigned" && r.identity.archiveRoot
+      ? r.identity.archiveRoot
+      : SCANNER_FOLDER[r.scanner];
   const [y = "0000", m = "01"] = r.date.split("-");
   return [scanner, y, MONTHS[Number(m) - 1] ?? m, TYPE_FOLDER[r.type]];
 }
 
 const archiveTypes: ReportType[] = ["Daily", "Monthly", "Other"];
 
-export async function saveArchivedReport(report: Report, data?: Uint8Array, original?: Report, source?: string, requireCatalog = false) {
+export async function saveArchivedReport(
+  report: Report,
+  data?: Uint8Array,
+  original?: Report,
+  source?: string,
+  requireCatalog = false,
+  binding?: import("./qa-identity").ImportBinding,
+) {
   const bridge = desktop();
-  if (!bridge || report.source !== "uploaded" || (!data && !report.originalUrl)) return { saved: false };
+  if (!bridge || report.source !== "uploaded" || (!data && !report.originalUrl))
+    return { saved: false };
 
   const relativePath = (type: ReportType) => {
     const filed = { ...report, type };
@@ -54,6 +96,7 @@ export async function saveArchivedReport(report: Report, data?: Uint8Array, orig
   const previous = archiveTypes.filter((type) => type !== report.type).map(relativePath);
   const result = await bridge.saveCopy(relativePath(report.type), data, previous, {
     reportId: report.id,
+    ...(binding ? { binding } : {}),
     ...(original ? { report: original } : {}),
     ...(source ? { source } : {}),
   });
@@ -65,63 +108,238 @@ export async function saveArchivedReport(report: Report, data?: Uint8Array, orig
   return { saved: !result.existed, originalUrl: result.originalUrl };
 }
 
-export interface TreeNode { name: string; count: number; notOk: number; children: Map<string, TreeNode> }
+export interface TreeNode {
+  name: string;
+  count: number;
+  notOk: number;
+  children: Map<string, TreeNode>;
+}
 
 export function buildTree(reports: Report[]): TreeNode {
   const root: TreeNode = { name: "Library", count: 0, notOk: 0, children: new Map() };
   for (const r of reports) {
     let node = root;
     const bad = r.printedStatus === "NOT OK" ? 1 : 0;
-    node.count++; node.notOk += bad;
+    node.count++;
+    node.notOk += bad;
     for (const p of folderParts(r)) {
       let next = node.children.get(p);
-      if (!next) { next = { name: p, count: 0, notOk: 0, children: new Map() }; node.children.set(p, next); }
-      next.count++; next.notOk += bad; node = next;
+      if (!next) {
+        next = { name: p, count: 0, notOk: 0, children: new Map() };
+        node.children.set(p, next);
+      }
+      next.count++;
+      next.notOk += bad;
+      node = next;
     }
   }
   return root;
 }
 
-const csvCell = (v: string | number) => { const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const csvCell = (v: string | number) => {
+  const raw = String(v);
+  const s = typeof v === "string" && /^[\s\p{Cc}\p{Cf}]*[=+\-@]/u.test(raw) ? "'" + raw : raw;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
-export function buildCsv(reports: Report[]): string {
-  const head = ["Scanner", "Model", "Date", "Time", "File", "Original file", "Folder", "FilingDecision", "SuggestedType", "PrintedResultStatus", "FlaggedReadings"];
+export interface ExportItem {
+  reportId: string;
+  fileName: string;
+  unitId: string;
+  identityState: string;
+  path: string;
+  state: "included" | "omitted" | "not-checked";
+  reason: string;
+  verification: string;
+}
+function listing(reports: Report[], inventory?: ExportItem[]): ExportItem[] {
+  if (inventory) return inventory;
+  const paths = savedPaths(reports);
+  return reports.map((r) => ({
+    reportId: r.id,
+    fileName: r.fileName,
+    unitId: r.identity?.unitId ?? "",
+    identityState: r.identity?.state ?? "unassigned",
+    path: paths.get(r.id)!,
+    state: "not-checked",
+    reason: "Metadata-only listing; PDF inclusion not checked",
+    verification: "Not checked",
+  }));
+}
+
+export function buildCsv(reports: Report[], config?: Config, inventory?: ExportItem[]): string {
+  const head = [
+    "Scanner",
+    "Model",
+    "Date",
+    "Time",
+    "File",
+    "Original file",
+    "Folder",
+    "FilingDecision",
+    "SuggestedType",
+    "PrintedResultStatus",
+    "FlaggedReadings",
+    "ReportId",
+    "PhysicalScanner",
+    "UnitId",
+    "IdentityState",
+    "ExportPath",
+    "SourceRelativePath",
+    "PDFInclusion",
+    "PDFReason",
+    "PDFVerification",
+    "ExtractionIncomplete",
+    "PrintedReadings",
+    "PrintedSections",
+  ];
+  const items = new Map(listing(reports, inventory).map((item) => [item.reportId, item]));
   const rows = reports.map((r) => {
+    const item = items.get(r.id)!;
+    const path = item.path;
     const s = ALL_SCANNERS.find((x) => x.id === r.scanner);
-    return [s?.name ?? r.scanner, s?.model ?? "", r.date, r.time, tidyFileName(r), r.fileName, folderParts(r).join("/"),
-      filingLabel(r), r.suggested, r.printedStatus ?? "Not available",
-      r.measurements.filter((m) => m.value < m.lower || m.value > m.upper).length];
+    return [
+      s?.name ?? r.scanner,
+      s?.model ?? "",
+      r.date,
+      r.time,
+      path.split("/").at(-1)!,
+      r.fileName,
+      path.split("/").slice(0, -1).join("/"),
+      filingLabel(r),
+      r.suggested,
+      r.printedStatus ?? "Not available",
+      r.measurements.filter((m) => m.value < m.lower || m.value > m.upper).length,
+      r.id,
+      config ? unitLabel(r, config) : (r.identity?.unitId ?? "Legacy / unassigned"),
+      r.identity?.unitId ?? "",
+      r.identity?.state ?? "unassigned",
+      path,
+      r.importRelativePath ?? "",
+      item.state,
+      item.reason,
+      item.verification,
+      String(Boolean(r.extractionIncomplete)),
+      JSON.stringify(r.measurements),
+      JSON.stringify(r.printedSections ?? []),
+    ];
   });
   return [head, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+const esc = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
-export function buildSummaryHtml(reports: Report[], title: string): string {
-  const rows = reports.map((r) => `<tr><td>${esc(ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner)}</td><td>${r.date} ${r.time}</td><td>${esc(r.fileName)}</td><td>${filingLabel(r)}</td><td class="${r.printedStatus === "NOT OK" ? "bad" : ""}">${r.printedStatus ?? "Not available"}</td></tr>`).join("");
+export function buildSummaryHtml(
+  reports: Report[],
+  title: string,
+  config?: Config,
+  inventory?: ExportItem[],
+): string {
+  const items = new Map(listing(reports, inventory).map((item) => [item.reportId, item]));
+  const rows = reports
+    .map((r) => {
+      const item = items.get(r.id)!;
+      return `<tr>${[config ? unitLabel(r, config) : (r.identity?.unitId ?? "Legacy / unassigned"), r.identity?.unitId ?? "", r.identity?.state ?? "unassigned", ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner, `${r.date} ${r.time}`, r.fileName, filingLabel(r), r.printedStatus ?? "Not available", r.id, item.path, item.state, item.reason, item.verification, String(Boolean(r.extractionIncomplete))].map((value) => `<td>${esc(value)}</td>`).join("")}</tr>`;
+    })
+    .join("");
   const notOk = reports.filter((r) => r.printedStatus === "NOT OK").length;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}.bad{color:#b00;font-weight:600}</style></head><body><h1>${esc(title)}</h1><p>${reports.length} reports · ${notOk} with printed NOT OK. Filing labels are organisation only, not clinical sign-off.</p><table><thead><tr><th>Scanner</th><th>Date</th><th>File</th><th>Filing</th><th>Printed result</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
+  const included = inventory?.filter((i) => i.state === "included").length;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}</style></head><body><h1>${esc(title)}</h1><p>${reports.length} selected reports · ${notOk} with printed NOT OK. ${included === undefined ? "Metadata-only listing; PDF inclusion not checked." : `${included} PDFs included; ${reports.length - included} omitted.`} Filing labels are organisation only, not clinical sign-off. Structure checks are not clinical validation; absent stored digests cannot establish original byte identity.</p><table><thead><tr>${["Physical scanner", "Unit ID", "Identity state", "Model", "Date", "Original file", "Filing", "Printed result", "Report ID", "Export path", "PDF inclusion", "Reason", "Verification", "Incomplete extraction"].map((value) => `<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
 }
 
 export function download(name: string, data: BlobPart, type: string) {
   const url = URL.createObjectURL(new Blob([data], { type }));
-  const a = document.createElement("a"); a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  try {
+    a.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
 }
 
 /** ZIP with organised PDFs (when the original file is loaded locally) + CSV + HTML summary. */
-export async function buildZip(reports: Report[], title: string): Promise<{ zip: Uint8Array<ArrayBuffer>; pdfs: number }> {
-  const { zipSync, strToU8 } = await import("fflate");
-  const files: Record<string, Uint8Array> = {
-    "Report list.csv": strToU8(buildCsv(reports)),
-    "Report Summary.html": strToU8(buildSummaryHtml(reports, title)),
-  };
-  let pdfs = 0;
-  const paths = savedPaths(reports);
+export async function buildExportFiles(reports: Report[], title: string, config?: Config) {
+  const { strToU8 } = await import("fflate");
+  const { readExportPdf, ExportPdfError } = await import("./qa-export-pdf");
+  const files: Record<string, Uint8Array> = Object.create(null);
+  const inventory = listing(reports);
   for (const r of reports) {
-    if (!r.originalUrl) continue;
-    const buf = new Uint8Array(await (await fetch(r.originalUrl)).arrayBuffer());
-    files[paths.get(r.id) ?? [...folderParts(r), r.fileName].join("/")] = buf; pdfs++;
+    const item = inventory.find((item) => item.reportId === r.id)!;
+    try {
+      const verified = await readExportPdf(r);
+      files[item.path] = verified.bytes;
+      item.state = "included";
+      item.reason = "";
+      item.verification = verified.verification;
+    } catch (error) {
+      item.state = "omitted";
+      item.reason = error instanceof ExportPdfError ? error.reason : "invalid-pdf";
+      item.verification = "Not verified; PDF omitted";
+    }
   }
-  return { zip: zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>, pdfs };
+  const pdfs = inventory.filter((item) => item.state === "included").length,
+    omitted = reports.length - pdfs;
+  files["Report list.csv"] = strToU8(buildCsv(reports, config, inventory));
+  files["Report Summary.html"] = strToU8(buildSummaryHtml(reports, title, config, inventory));
+  files["Export inventory.json"] = strToU8(
+    JSON.stringify(
+      { version: 1, selected: reports.length, included: pdfs, omitted, items: inventory },
+      null,
+      2,
+    ),
+  );
+  return { files, pdfs, omitted, inventory };
+}
+
+export async function buildZip(reports: Report[], title: string, config?: Config) {
+  const { zipSync } = await import("fflate");
+  const { files, ...outcome } = await buildExportFiles(reports, title, config);
+  return { zip: zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>, ...outcome };
+}
+
+export interface ExportDirectory {
+  getDirectoryHandle(name: string, options?: { create: boolean }): Promise<ExportDirectory>;
+  getFileHandle(
+    name: string,
+    options?: { create: boolean },
+  ): Promise<{
+    createWritable(): Promise<{ write(blob: Blob): Promise<void>; close(): Promise<void> }>;
+  }>;
+}
+
+/** Fresh package directory; paths inside match the exact prepared inventory. */
+export async function writeExportDirectory(
+  root: ExportDirectory,
+  files: Record<string, Uint8Array>,
+): Promise<string> {
+  let name = "CTQA-Export";
+  for (let n = 2; ; n++) {
+    try {
+      await root.getDirectoryHandle(name);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") break;
+      throw error;
+    }
+    name = `CTQA-Export_${n}`;
+  }
+  const directory = await root.getDirectoryHandle(name, { create: true });
+  try {
+    for (const [relative, bytes] of Object.entries(files)) {
+      const parts = relative.split("/"),
+        file = parts.pop()!;
+      let target = directory;
+      for (const part of parts) target = await target.getDirectoryHandle(part, { create: true });
+      const writer = await (await target.getFileHandle(file, { create: true })).createWritable();
+      await writer.write(new Blob([bytes as BlobPart]));
+      await writer.close();
+    }
+  } catch {
+    throw new Error(
+      "Organized export failed; the new export folder may be partial. No complete copy was confirmed.",
+    );
+  }
+  return name;
 }

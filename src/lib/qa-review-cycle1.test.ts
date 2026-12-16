@@ -1,0 +1,185 @@
+import type { UnitConfig, Source } from "./qa-settings";
+type NativeEvent = { sender: object; senderFrame: object };
+type NativeResult = { ok: boolean; id?: string; diagnostic?: { code: string } };
+type NativeHandler = (event: NativeEvent, source: Source | string) => Promise<NativeResult>;
+type EnumeratedScan = { total: number; next: () => Promise<{ done: boolean }> };
+import { it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import * as schemaModule from "../../electron/unit-schema.mjs";
+import { newUnit, newSource } from "./qa-identity";
+import { DEFAULT, normalizeConfig, buildSettingsJson, parseSettingsJson } from "./qa-settings";
+import { parseBackup } from "./qa-backup";
+const pair = (a: string, b: string, provisional = false) => {
+  const units = [newUnit("A", "xcite"), newUnit("B", "xcite")].map((u) => ({
+    ...u,
+    ...(provisional ? { provisional: true } : {}),
+  }));
+  return {
+    ...DEFAULT,
+    schemaVersion: 2,
+    units,
+    sources: [newSource(units[0]!, a), newSource(units[1]!, b)],
+    assignments: {},
+  };
+};
+it.each([
+  ["/synthetic/qa", "/synthetic/qa/new"],
+  ["/synthetic/qa/new", "/synthetic/qa"],
+  ["C:\\QA", "c:/qa/new"],
+  ["c:/QA/new", "C:\\qa"],
+  ["/synthetic/qa", "/synthetic/qa"],
+  ["C:\\QA\\..\\QA", "c:/QA/"],
+])("rejects cross-unit overlapping ownership %s / %s", (a, b) => {
+  expect(() => normalizeConfig(pair(a, b))).toThrow(/folder/i);
+});
+it.each([
+  ["/synthetic/qa", "/synthetic/qa2"],
+  ["/synthetic/QA", "/synthetic/qa/new"],
+])("keeps distinct sibling/case-sensitive POSIX ownership %s / %s", (a, b) => {
+  expect(normalizeConfig(pair(a, b)).sources).toHaveLength(2);
+});
+it("rejects missing schema discriminators including source-only v2 fields and incompatible backup envelopes", () => {
+  const c = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
+  const { schemaVersion, ...missing } = c;
+  expect(() => normalizeConfig(missing)).toThrow();
+  const { units, assignments, ...sourceOnly } = missing;
+  expect(() => normalizeConfig(sourceOnly)).toThrow();
+  const native = JSON.parse(buildSettingsJson(c));
+  delete native.SchemaVersion;
+  expect(() => parseSettingsJson(JSON.stringify(native))).toThrow();
+  delete native.ScannerUnits;
+  delete native.ReportAssignments;
+  expect(() => parseSettingsJson(JSON.stringify(native))).toThrow();
+  expect(() =>
+    parseBackup(
+      JSON.stringify({
+        kind: "ctqa-backup",
+        version: 3,
+        filings: { r42: "Monthly" },
+        settings: c,
+      }),
+    ),
+  ).toThrow();
+  expect(() =>
+    parseBackup(
+      JSON.stringify({
+        kind: "ctqa-backup",
+        version: 2,
+        filings: { r42: "Monthly" },
+        settings: missing,
+      }),
+    ),
+  ).toThrow();
+});
+// Invoke the real native binding and scan handlers with synthetic dependency boundaries, no Electron process.
+function nativeHandlers(
+  config: UnitConfig,
+  options: {
+    enumerate?: () => Promise<EnumeratedScan>;
+    realpath?: (p: string) => string;
+  } = {},
+) {
+  let text = buildSettingsJson(config);
+  const handlers: Record<string, NativeHandler> = {};
+  const code = fs.readFileSync("electron/main.cjs", "utf8");
+  const slice = code
+    .slice(
+      code.indexOf("async function bindingConfig("),
+      code.indexOf("// Backup copies of every PDF read"),
+    )
+    .replace('await import("./unit-schema.mjs")', "schemaModule");
+  const args = {
+    settingsStore: { read: () => text },
+    schemaModule,
+    fs: {
+      realpathSync: options.realpath ?? ((p: string) => p),
+      promises: { readdir: async () => [] },
+    },
+    randomUUID: crypto.randomUUID,
+    handleAppMessage: (name: string, fn: NativeHandler) => (handlers[name] = fn),
+    folderFailure: (_s: Source, code: string) => ({
+      ok: false,
+      diagnostic: { code },
+    }),
+    openSourceFolder: async (s: Source, read: (p: string) => Promise<Record<string, unknown>>) => ({
+      ok: true,
+      ...(await read(s.path)),
+    }),
+    createFolderScan:
+      options.enumerate ?? (async () => ({ total: 0, next: async () => ({ done: true }) })),
+    catalog: { hasScopedSource: () => false },
+  };
+  new Function(...Object.keys(args), slice)(...Object.values(args));
+  return {
+    handlers,
+    set: (c: UnitConfig) => (text = buildSettingsJson(c)),
+    event: { sender: {}, senderFrame: {} },
+  };
+}
+it("releases failed native startup lease after delayed enumeration and permits another scan", async () => {
+  const c = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
+  let finish!: () => void;
+  const ready = new Promise<void>((r) => (finish = r));
+  let enumerations = 0;
+  const native = nativeHandlers(c, {
+    enumerate: async () => {
+      if (enumerations++ === 0) await ready;
+      return { total: 0, next: async () => ({ done: true }) };
+    },
+  });
+  const pending = native.handlers["ctqa:startFolderScan"]!(native.event, c.sources[0]!);
+  await Promise.resolve();
+  await Promise.resolve();
+  const changed = {
+    ...c,
+    sources: c.sources.map((s, i) =>
+      i ? s : { ...s, path: "/synthetic/new", bindingRevision: 2 },
+    ),
+  };
+  native.set(changed);
+  finish();
+  await expect(pending).rejects.toThrow(/changed/i);
+  const next = await native.handlers["ctqa:startFolderScan"]!(native.event, changed.sources[0]!);
+  expect(next.ok).toBe(true);
+  expect(next.id).toBeTruthy();
+});
+it("valid native test and scan ignore another units blank unconfigured path", async () => {
+  const c = normalizeConfig(pair("/synthetic/a", ""));
+  const native = nativeHandlers(c);
+  expect((await native.handlers["ctqa:testFolder"]!(native.event, c.sources[0]!)).ok).toBe(true);
+  expect((await native.handlers["ctqa:startFolderScan"]!(native.event, c.sources[0]!)).ok).toBe(
+    true,
+  );
+  expect(c.sources[1]!.path).toBe("");
+});
+it("retains provisional overlaps but blocks native scans including canonical aliases", async () => {
+  const c = normalizeConfig(pair("/synthetic/qa", "/synthetic/qa/new", true));
+  const native = nativeHandlers(c);
+  await expect(
+    native.handlers["ctqa:startFolderScan"]!(native.event, c.sources[0]!),
+  ).rejects.toThrow(/ownership/i);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ctqa02-overlap-"));
+  try {
+    fs.mkdirSync(path.join(dir, "qa"));
+    fs.mkdirSync(path.join(dir, "qa", "nested"));
+    fs.symlinkSync(path.join(dir, "qa", "nested"), path.join(dir, "alias"), "dir");
+    const alias = normalizeConfig(pair(path.join(dir, "qa"), path.join(dir, "alias"), true));
+    const linked = nativeHandlers(alias, { realpath: fs.realpathSync });
+    await expect(
+      linked.handlers["ctqa:testFolder"]!(linked.event, alias.sources[0]!),
+    ).rejects.toThrow(/ownership/i);
+    const handPickedNetwork = normalizeConfig({
+      ...alias,
+      sources: alias.sources.map((source) => ({ ...source, kind: "network" })),
+    });
+    const networkAlias = nativeHandlers(handPickedNetwork, { realpath: fs.realpathSync });
+    await expect(
+      networkAlias.handlers["ctqa:testFolder"]!(networkAlias.event, handPickedNetwork.sources[0]!),
+    ).rejects.toThrow(/ownership/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

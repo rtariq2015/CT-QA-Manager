@@ -1,3 +1,5 @@
+import { UnitFilter } from "@/components/qa/UnitFilter";
+import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -10,12 +12,19 @@ import { useConnection } from "@/components/qa/LiveLog";
 import { buildCsv, buildSummaryHtml, buildZip, download } from "@/lib/qa-library";
 
 export const Route = createFileRoute("/exports")({
+  validateSearch: (search): { unit?: string | undefined } => ({ unit: unitFilter(search["unit"]) }),
   head: () => ({
     meta: [
       { title: "Exports — CT QA Manager Companion" },
-      { name: "description", content: "Export filtered CT QA reports as a ZIP with a spreadsheet and printable summary." },
+      {
+        name: "description",
+        content: "Export filtered CT QA reports as a ZIP with a spreadsheet and printable summary.",
+      },
       { property: "og:title", content: "Exports — CT QA Manager Companion" },
-      { property: "og:description", content: "Build QA export packages by scanner, year, month and type." },
+      {
+        property: "og:description",
+        content: "Build QA export packages by scanner, year, month and type.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -26,7 +35,10 @@ export const Route = createFileRoute("/exports")({
 const sel = "h-10 max-w-full rounded-md border bg-card px-2 text-sm";
 
 function Exports() {
-  const { reports } = useQa();
+  const { reports: allReports, config } = useQa();
+  const unit = Route.useSearch().unit;
+  const navigate = Route.useNavigate();
+  const reports = reportsForUnit(allReports, config, unit);
   const [scanner, setScanner] = useState<ScannerId | "all">("all");
   const [year, setYear] = useState("all");
   const [month, setMonth] = useState("all");
@@ -34,13 +46,29 @@ function Exports() {
   const [status, setStatus] = useState("all");
   const active = [scanner, year, month, type, status].filter((v) => v !== "all").length;
   const [busy, setBusy] = useState(false);
-  const years = useMemo(() => [...new Set(reports.map((r) => r.date.slice(0, 4)))].sort().reverse(), [reports]);
-  const list = useMemo(() => reports.filter((r) =>
-    (scanner === "all" || r.scanner === scanner) && (year === "all" || r.date.startsWith(year)) &&
-    (month === "all" || r.date.slice(5, 7) === month) && (type === "all" || r.type === type) &&
-    (status === "all" || (r.printedStatus ?? "Not available") === status)), [reports, scanner, year, month, type, status]);
-  const title = `CT QA export — ${scanner === "all" ? "All scanners" : SCANNERS.find((s) => s.id === scanner)?.name} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
-  const monthName = (value: string) => new Date(`2000-${value}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+  const years = useMemo(
+    () => [...new Set(reports.map((r) => r.date.slice(0, 4)))].sort().reverse(),
+    [reports],
+  );
+  const list = useMemo(
+    () =>
+      reports.filter(
+        (r) =>
+          (scanner === "all" || r.scanner === scanner) &&
+          (year === "all" || r.date.startsWith(year)) &&
+          (month === "all" || r.date.slice(5, 7) === month) &&
+          (type === "all" || r.type === type) &&
+          (status === "all" || (r.printedStatus ?? "Not available") === status),
+      ),
+    [reports, scanner, year, month, type, status],
+  );
+  const title =
+    `CT QA export — ${scanner === "all" ? "All scanners" : SCANNERS.find((s) => s.id === scanner)?.name} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
+  const monthName = (value: string) =>
+    new Date(`2000-${value}-01T00:00:00Z`).toLocaleString("en-US", {
+      month: "long",
+      timeZone: "UTC",
+    });
 
   const conn = useConnection();
   const reading = conn.state === "reading";
@@ -48,10 +76,16 @@ function Exports() {
   async function zip() {
     setBusy(true);
     try {
-      const { zip, pdfs } = await buildZip(list, title);
+      const { zip, pdfs, omitted } = await buildZip(list, title, config);
       download("CTQA-Export.zip", zip, "application/zip");
-      if (pdfs < list.length) toast.warning(`ZIP ready with ${pdfs} PDFs. Open missing source PDFs from Folders before exporting again.`);
-      else toast.success(`ZIP ready: ${pdfs} PDFs included`);
+      if (omitted)
+        toast.warning(
+          `ZIP prepared: ${pdfs} verified PDFs included; ${omitted} omitted. See the inventory for reasons. Download requested; delivery is not confirmed.`,
+        );
+      else
+        toast.success(
+          `ZIP prepared: ${pdfs} verified PDFs included. Download requested; delivery is not confirmed.`,
+        );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not build the ZIP");
     } finally {
@@ -59,37 +93,164 @@ function Exports() {
     }
   }
 
+  function exportMetadata(format: "csv" | "html") {
+    try {
+      if (format === "csv") download("Report list.csv", buildCsv(list, config), "text/csv");
+      else download("Report Summary.html", buildSummaryHtml(list, title, config), "text/html");
+    } catch {
+      toast.error(
+        `Could not prepare or request the ${format === "csv" ? "CSV" : "HTML"} metadata export. PDF inclusion and download delivery were not confirmed.`,
+      );
+    }
+  }
+
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader eyebrow="Exports" title={`${list.length} ${list.length === 1 ? "report" : "reports"} selected`} />
-      <p className="-mt-2 mb-4 text-sm text-muted-foreground">{withPdf} of {list.length} original PDFs are available for the ZIP.{withPdf < list.length && " Import missing originals from their source folders to include them."}</p>
+      <UnitFilter
+        value={unit}
+        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
+      />
+      <PageHeader
+        eyebrow="Exports"
+        title={`${list.length} ${list.length === 1 ? "report" : "reports"} selected`}
+      />
+      <p className="-mt-2 mb-4 text-sm text-muted-foreground">
+        {withPdf} of {list.length} reports have a local PDF reference. Bytes are verified when
+        building the ZIP; a reference does not confirm availability. Omitted PDFs and reasons are
+        listed in the inventory.
+      </p>
       <div className="mb-5 flex flex-wrap items-center gap-2" aria-label="Export filters">
-        <select className={sel} value={scanner} onChange={(e) => setScanner(e.target.value as ScannerId | "all")} aria-label="Scanner">
-          <option value="all">All scanners</option>{SCANNERS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        <select
+          className={sel}
+          value={scanner}
+          onChange={(e) => setScanner(e.target.value as ScannerId | "all")}
+          aria-label="Scanner"
+        >
+          <option value="all">All scanners</option>
+          {SCANNERS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
         </select>
-        <select className={sel} value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year"><option value="all">All years</option>{years.map((y) => <option key={y}>{y}</option>)}</select>
-        <select className={sel} value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
-          <option value="all">All months</option>{Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+        <select
+          className={sel}
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          aria-label="Year"
+        >
+          <option value="all">All years</option>
+          {years.map((y) => (
+            <option key={y}>{y}</option>
+          ))}
         </select>
-        <select className={sel} value={type} onChange={(e) => setType(e.target.value)} aria-label="Type"><option value="all">All types</option><option>Daily</option><option>Monthly</option><option>Other</option></select>
-        <select className={sel} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Printed result"><option value="all">Any printed result</option><option>OK</option><option>NOT OK</option><option>Aborted</option><option>Not available</option></select>
-        {active > 0 && <Button variant="ghost" className="h-11" onClick={() => { setScanner("all"); setYear("all"); setMonth("all"); setType("all"); setStatus("all"); }}>Clear</Button>}
+        <select
+          className={sel}
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          aria-label="Month"
+        >
+          <option value="all">All months</option>
+          {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => (
+            <option key={m} value={m}>
+              {monthName(m)}
+            </option>
+          ))}
+        </select>
+        <select
+          className={sel}
+          value={type}
+          onChange={(e) => setType(e.target.value)}
+          aria-label="Type"
+        >
+          <option value="all">All types</option>
+          <option>Daily</option>
+          <option>Monthly</option>
+          <option>Other</option>
+        </select>
+        <select
+          className={sel}
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+          aria-label="Printed result"
+        >
+          <option value="all">Any printed result</option>
+          <option>OK</option>
+          <option>NOT OK</option>
+          <option>Aborted</option>
+          <option>Not available</option>
+        </select>
+        {active > 0 && (
+          <Button
+            variant="ghost"
+            className="h-11"
+            onClick={() => {
+              setScanner("all");
+              setYear("all");
+              setMonth("all");
+              setType("all");
+              setStatus("all");
+            }}
+          >
+            Clear
+          </Button>
+        )}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <ExportCard icon={<Download />} title="Full package (ZIP)" text="Organized PDFs in scanner / year / month folders, plus the spreadsheet and summary." onClick={zip} disabled={busy || reading || !list.length} label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"} />
-        <ExportCard icon={<FileSpreadsheet />} title="Report list (CSV)" text="Spreadsheet for audits: scanner, date, filing, printed result." onClick={() => download("Report list.csv", buildCsv(list), "text/csv")} disabled={!list.length} label="Download CSV" />
-        <ExportCard icon={<FileText />} title="Printable summary" text="One-page HTML summary for binders; open and print." onClick={() => download("Report Summary.html", buildSummaryHtml(list, title), "text/html")} disabled={!list.length} label="Download summary" />
+        <ExportCard
+          icon={<Download />}
+          title="Full package (ZIP)"
+          text="Organized PDFs in scanner / year / month folders, plus the spreadsheet and summary."
+          onClick={zip}
+          disabled={busy || reading || !list.length}
+          label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"}
+        />
+        <ExportCard
+          icon={<FileSpreadsheet />}
+          title="Report list (CSV)"
+          text="Metadata-only spreadsheet: scanner, date, filing, printed result. PDF inclusion is not checked."
+          onClick={() => exportMetadata("csv")}
+          disabled={!list.length}
+          label="Download CSV"
+        />
+        <ExportCard
+          icon={<FileText />}
+          title="Printable summary"
+          text="Metadata-only HTML summary for binders; open and print. PDF inclusion is not checked."
+          onClick={() => exportMetadata("html")}
+          disabled={!list.length}
+          label="Download summary"
+        />
       </div>
     </div>
   );
 }
 
-function ExportCard({ icon, title, text, label, onClick, disabled }: { icon: React.ReactNode; title: string; text: string; label: string; onClick: () => void; disabled: boolean }) {
+function ExportCard({
+  icon,
+  title,
+  text,
+  label,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  text: string;
+  label: string;
+  onClick: () => void;
+  disabled: boolean;
+}) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <div className="flex items-center gap-2 font-medium text-primary">{icon}<span className="text-foreground">{title}</span></div>
+      <div className="flex items-center gap-2 font-medium text-primary">
+        {icon}
+        <span className="text-foreground">{title}</span>
+      </div>
       <p className="flex-1 text-sm text-muted-foreground">{text}</p>
-      <Button onClick={onClick} disabled={disabled}>{label}</Button>
+      <Button onClick={onClick} disabled={disabled}>
+        {label}
+      </Button>
     </div>
   );
 }

@@ -12,7 +12,13 @@
 2. Double-click **CT QA Manager.exe**. The app opens in its own window.
 3. Choose **Folders → Import from folder** for local PDFs, or save scanner locations under **Settings**. Network shares require access to the network that hosts them.
 
-Use **Open saved PDFs** to open the **QA Library** next to the program. Keep the full program folder together when copying to another computer or USB drive. Before upgrading, keep a copy of your QA Library and export a settings and filing backup.
+Use **Open saved PDFs** to open the **QA Library** next to the program. Before upgrading, keep a copy of your complete program folder and export a settings and filing backup.
+
+## Move the program and saved records
+
+On the original PC, open this version once so it can migrate the available QA settings and decisions from the old app profile. Close the program normally and wait for it to finish saving. Copy the entire outer folder, including the program, **QA Library**, **Settings.json**, **QA State**, and any local scanner input folders. Open the copied program on the new PC. Saved library records and filing decisions should not require reimport or repeat QA.
+
+The new **QA State/qa-state.json** holds portable application state and available filing history. History already lost by an older version cannot be reconstructed. Network passwords stay on the original PC. Source folders may need to be reselected or reconnected for new intake after moving; this does not require reimporting saved library records. Do not copy the folder while the program is running.
 
 ## Update an existing Windows copy
 
@@ -24,7 +30,7 @@ The updater checks the installed Electron version. Use the full Windows ZIP if t
 
 ## Copy scanner settings
 
-Click **Save** in Windows Settings to write **Settings.json** beside the executable. Copy it beside the executable in another copy before launching, or use **Settings → Scanner folders → Import Settings.json**. The file contains folder paths, usernames and scheduling preferences. Passwords stay encrypted on the original PC and may need to be entered again on another Windows account or computer.
+Click **Save** in Windows Settings to write **Settings.json** beside the executable. To move your existing workspace, copy the complete folder as described above, including **QA State**. Importing Settings.json alone transfers configuration, not the saved library and filing history. Passwords stay encrypted on the original PC and may need to be entered again on another Windows account or computer.
 
 ## Workspaces
 
@@ -51,7 +57,7 @@ The first scan after upgrading from an earlier version builds the catalog. Older
 
 ## Review by scanner
 
-In **Review**, select a scanner to see its pending reports. When the selected PDF has matching reports, choose **Review matching reports**, inspect the list, and confirm **Daily**, **Monthly**, or **Other** once. Matches require the same scanner, software, printed tests, and measurement layout. Printed exceptions and incomplete reports stay available for individual review. **Undo last group** reverses the last group filing in the current session.
+In **Review**, select a scanner to see its pending reports. When the selected PDF has matching reports, choose **Review matching reports**, inspect the list, and confirm **Daily**, **Monthly**, or **Other** once. Matches require the same scanner, software, printed tests, and measurement layout. Printed exceptions and incomplete reports stay available for individual review. Available filing history is retained across restarts in the portable workspace.
 
 ## Organize Daily and Monthly reports
 

@@ -1,3 +1,6 @@
+import { useQa } from "@/lib/qa-store";
+import { unitLabel } from "@/lib/qa-identity";
+import type { Report } from "@/lib/qa-data";
 import type { ReactNode } from "react";
 import { scannerById, type ScannerId } from "@/lib/qa-data";
 import { cn } from "@/lib/utils";
@@ -10,9 +13,10 @@ export function ScannerDot({ id, className }: { id: ScannerId; className?: strin
   return <span className={cn("inline-block size-2.5 shrink-0 rounded-full", className)} style={{ background: scanColor[id] }} aria-hidden />;
 }
 
-export function ScannerLabel({ id }: { id: ScannerId }) {
+export function ScannerLabel({ id,report }: { id: ScannerId;report?:Report }) {
   const s = scannerById(id);
-  return <span className="inline-flex items-center gap-2"><ScannerDot id={id} /><span className="font-medium">{s.name}</span><span className="text-muted-foreground">{s.model.replace("SOMATOM ", "")}</span></span>;
+  const config=useQa().config;
+  return <span className="inline-flex items-center gap-2"><ScannerDot id={id} /><span className="font-medium">{report?unitLabel(report,config):s.name}</span><span className="text-muted-foreground">{s.model.replace("SOMATOM ", "")}</span></span>;
 }
 
 export function PageHeader({ eyebrow, title, children }: { eyebrow: string; title: string; children?: ReactNode }) {

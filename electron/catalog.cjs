@@ -36,7 +36,9 @@ function validReport(report) {
 function createCatalog(libraryRoot) {
   const directory = () => path.join(libraryRoot(), ".catalog");
   let records;
+  const loadedBytes = new Map();
   const seen = new Map();
+  let damaged=false;
 
   function load() {
     if (records) return records;
@@ -45,13 +47,15 @@ function createCatalog(libraryRoot) {
       for (const entry of fs.readdirSync(directory(), { withFileTypes: true })) {
         if (!entry.isFile() || !validKey.test(entry.name.slice(0, -5)) || !entry.name.endsWith(".json")) continue;
         try {
-          const item = JSON.parse(fs.readFileSync(path.join(directory(), entry.name), "utf8"));
+          const raw = fs.readFileSync(path.join(directory(), entry.name));
+          const item = JSON.parse(raw);
           if (item.version !== 1 || !validReport(item.report) || typeof item.path !== "string" ||
-              entry.name !== `${hash(item.report.id)}.json`) continue;
+              entry.name !== `${hash(item.report.id)}.json`) {damaged=true;continue;}
           const key = hash(item.report.id);
           found.set(key, item);
+          loadedBytes.set(entry.name, raw);
           for (const source of Object.values(item.sources ?? {})) seen.set(source, key);
-        } catch { /* one damaged entry does not prevent opening the rest */ }
+        } catch { damaged=true; /* retain files; native startup barrier reports the recovery failure */ }
       }
     }
     records = found;
@@ -70,7 +74,7 @@ function createCatalog(libraryRoot) {
     } catch { return undefined; }
   }
 
-  function save({ reportId, report, target, bytes, source }) {
+  function save({ reportId, report, target, bytes, source, binding }) {
     if (typeof reportId !== "string") return;
     const index = load();
     const key = hash(reportId);
@@ -81,10 +85,12 @@ function createCatalog(libraryRoot) {
     const digest = hash(bytes);
     const sources = previous?.digest === digest ? { ...previous.sources } : {};
     if (typeof source === "string" && /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(source)) {
-      sources[source.slice(0, 64)] = source;
+      sources[sources[source.slice(0,64)]&&sources[source.slice(0,64)]!==source?source:source.slice(0,64)] = source;
     }
     const entry = {
       version: 1, report: { ...metadata, originalUrl: undefined },
+      occurrences:[...(previous?.occurrences??[]).filter(o=>!(o.source===source&&o.sourceId===binding?.sourceId&&o.bindingRevision===binding?.bindingRevision)),...(source&&binding?.sourceId?[{source,sourceId:binding.sourceId,unitId:binding.unitId,bindingRevision:binding.bindingRevision,relativePath:binding.relativePath??null}]:[])],
+      scopedSources:[...new Set([...(previous?.scopedSources??[]),...(binding?.sourceId&&source?[hash(JSON.stringify([binding.sourceId,binding.unitId,binding.bindingRevision,source]))]:[])])],
       path: path.relative(libraryRoot(), target), digest, sources,
     };
     fs.mkdirSync(directory(), { recursive: true });
@@ -100,22 +106,283 @@ function createCatalog(libraryRoot) {
     }
     for (const current of Object.values(sources)) seen.set(current, key);
     index.set(key, entry);
+    loadedBytes.set(`${key}.json`, Buffer.from(JSON.stringify(entry)));
   }
 
+  const verifiedPdf=record=>{
+    const file=localPdf(record);if(!file)return false;
+    try{return createHash("sha256").update(fs.readFileSync(file)).digest("hex")===record.digest;}catch{return false;}
+  };
+  function scopedSourceStatus(source, binding) {
+    const all = [...load().values()];
+    const key = hash(
+      JSON.stringify([binding.sourceId, binding.unitId, binding.bindingRevision, source]),
+    );
+    // Each actual record appears once, including exact historical occurrences
+    // that must not be hidden by a healthy current binding.
+    const matches = all.filter(
+      (item) =>
+        item.scopedSources?.includes(key) || Object.values(item.sources ?? {}).includes(source),
+    );
+    if (!matches.length) return { state: "unseen" };
+    const reportIds = matches.map((item) => item.report.id);
+    let reason;
+    for (const item of matches) {
+      if (!item.scopedSources?.includes(key)) {
+        reason = "source-binding-unverified";
+        continue;
+      }
+      if (typeof item.digest !== "string" || !validKey.test(item.digest))
+        reason ??= "archive-digest-unavailable";
+      else if (!localPdf(item)) reason ??= "archive-unavailable";
+      else if (!verifiedPdf(item)) reason ??= "archive-content-unverified";
+    }
+    return reason ? { state: "unverified", reason, reportIds } : { state: "verified", reportIds };
+  }
+  // Native capture receives only bounded, stable, engine-owned artifacts. It
+  // must never call load()/reports() to manufacture a fresh cache snapshot.
+  function strictInventory(artifacts) {
+    const blockers = [], entries = [], disk = new Map();
+    const known = (v, fields) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(k => fields.includes(k));
+    const reportFields = ["id","scanner","date","time","fileName","sizeKb","type","suggested","confidence","needsReview","measurements","pages","identity","contentDigest","importRelativePath","contentVariantOf","program","parserRevision","autoFiled","printedStatus","printedSections","software","extractionNotes","extractionIncomplete","source"];
+    const measurementFields = ["metric","context","value","unit","lower","upper","baseline","page","tube","slice","mode","kv","kernel","referenceDate","referenceTest","limitSource"];
+    // Shape checks only: no defaults, identity matching or graph inference.
+    const own = (v,k,check) => !Object.hasOwn(v,k) || check(v[k]);
+    const text = (v,max=4096,empty=false) => typeof v === "string" && v.length<=max && (empty || v.length>0);
+    const integer = v => Number.isSafeInteger(v) && v>0;
+    const boolean = v => typeof v === "boolean";
+    const digest = v => typeof v === "string" && validKey.test(v);
+    const list = (v,max,check) => Array.isArray(v) && v.length<=max && v.every(check);
+    const fingerprint = v => typeof v === "string" && /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(v);
+    const provenance = v => known(v,["kind","confirmedAt","contentDigest","page","ruleId"]) &&
+      ["legacy-configured","operator-entered","printed-confirmed"].includes(v.kind) &&
+      own(v,"confirmedAt",x=>text(x,64) && Number.isFinite(Date.parse(x))) && own(v,"contentDigest",digest) && own(v,"page",integer) && own(v,"ruleId",x=>text(x,80));
+    const observation = v => known(v,["kind","value","page","model","ruleId"]) &&
+      ["serial","systemId","model"].includes(v.kind) && text(v.value,200) && integer(v.page) &&
+      own(v,"model",x=>scanners.has(x)) && own(v,"ruleId",x=>text(x,80));
+    const identityShape = v => known(v,["state","printed","unitId","archiveRoot","sourceId","bindingRevision","intendedUnitId","basis","mappingRefs","modelEvidence","evidenceIncomplete"]) &&
+      ["assigned","unassigned","conflict"].includes(v.state) && list(v.printed,64,observation) &&
+      ["unitId","archiveRoot","sourceId","intendedUnitId"].every(k=>own(v,k,x=>text(x))) &&
+      own(v,"bindingRevision",integer) && own(v,"basis",x=>["source","printed","operator"].includes(x)) && own(v,"evidenceIncomplete",boolean) &&
+      own(v,"modelEvidence",x=>list(x,32,observation)) &&
+      own(v,"mappingRefs",x=>list(x,10000,r=>known(r,["id","revision","provenance"]) && text(r.id) && integer(r.revision) && own(r,"provenance",provenance)));
+    const readingShape = v => known(v,measurementFields) && integer(v.page) &&
+      ["metric","context","unit"].every(k=>typeof v[k]==="string") &&
+      own(v,"tube",x=>x==="A"||x==="B") && ["slice","kv"].every(k=>own(v,k,x=>typeof x==="number"&&Number.isFinite(x))) &&
+      ["mode","kernel"].every(k=>own(v,k,x=>text(x,512,true))) &&
+      own(v,"referenceDate",x=>typeof x==="string"&&validTimestamp(x,"00:00")) && own(v,"referenceTest",boolean) && own(v,"limitSource",x=>x==="printed");
+    const optionalReportShape = r =>
+      own(r,"sizeKb",v=>typeof v==="number"&&Number.isFinite(v)&&v>=0) && own(r,"confidence",v=>["certain","likely","uncertain"].includes(v)) && own(r,"needsReview",boolean) &&
+      own(r,"contentDigest",digest) && own(r,"software",v=>text(v,512)) && own(r,"importRelativePath",v=>text(v,4096,true)) &&
+      own(r,"contentVariantOf",v=>list(v,1000,x=>text(x)) && new Set(v).size===v.length) &&
+      own(r,"program",v=>["daily","monthly","constancy","other","unknown"].includes(v)) &&
+      own(r,"parserRevision",v=>Number.isSafeInteger(v)&&v>=0&&v<=2) && own(r,"autoFiled",boolean) && own(r,"extractionIncomplete",boolean) &&
+      own(r,"printedStatus",v=>printedStatuses.has(v)) && own(r,"source",v=>v==="uploaded") &&
+      own(r,"extractionNotes",v=>list(v,1000,x=>text(x,4096,true))) &&
+      own(r,"printedSections",v=>list(v,10000,x=>known(x,["label","status","page"]) && text(x.label,512) && printedStatuses.has(x.status) && integer(x.page))) &&
+      own(r,"identity",identityShape) && r.measurements.every(readingShape);
+    const occurrenceShape = v => known(v,["source","sourceId","unitId","bindingRevision","relativePath"]) && fingerprint(v.source) &&
+      ["sourceId","unitId"].every(k=>own(v,k,x=>text(x))) && own(v,"bindingRevision",integer) && own(v,"relativePath",x=>x===null||text(x,4096,true));
+    for (const artifact of artifacts) {
+      if (!/^[a-f0-9]{64}\.json$/.test(artifact.name)) { blockers.push("catalog-unknown-member"); continue; }
+      disk.set(artifact.name, artifact.bytes);
+      let item;
+      try { item = JSON.parse(artifact.bytes); } catch { blockers.push("catalog-damaged"); continue; }
+      if (!known(item,["version","report","path","digest","sources","occurrences","scopedSources"]) ||
+          item.version !== 1 || !validReport(item.report) || !known(item.report,reportFields) || !optionalReportShape(item.report) ||
+          !item.report.measurements.every(m=>known(m,measurementFields)) ||
+          (item.report.printedSections && !item.report.printedSections.every(v=>known(v,["label","status","page"]))) ||
+          (Object.hasOwn(item.report,"identity") && (!known(item.report.identity,["state","printed","unitId","archiveRoot","sourceId","bindingRevision","intendedUnitId","basis","mappingRefs","modelEvidence","evidenceIncomplete"]) ||
+            !Array.isArray(item.report.identity.printed) ||
+            (Object.hasOwn(item.report.identity,"modelEvidence") && !Array.isArray(item.report.identity.modelEvidence)) ||
+            (Object.hasOwn(item.report.identity,"mappingRefs") && !Array.isArray(item.report.identity.mappingRefs)) ||
+            ![...(item.report.identity.printed??[]),...(item.report.identity.modelEvidence??[])].every(v=>known(v,["kind","value","page","model","ruleId"])) ||
+            !(item.report.identity.mappingRefs??[]).every(v=>known(v,["id","revision","provenance"]) && (!Object.hasOwn(v,"provenance") || known(v.provenance,["kind","confirmedAt","contentDigest","page","ruleId"]))))) ||
+          typeof item.path !== "string" || !digest(item.digest) || artifact.name !== hash(item.report.id)+".json" ||
+          (Object.hasOwn(item,"occurrences") && (!Array.isArray(item.occurrences) || !item.occurrences.every(occurrenceShape))) ||
+          (Object.hasOwn(item,"scopedSources") && (!Array.isArray(item.scopedSources) || !item.scopedSources.every(v=>typeof v === "string" && validKey.test(v)))) ||
+          (item.sources !== undefined && (!known(item.sources,Object.keys(item.sources??{})) || !Object.entries(item.sources).every(([k,v])=>typeof v==="string" && /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(v) && (k===v || k===v.slice(0,64)))))) {
+        blockers.push("catalog-unsupported-metadata"); continue;
+      }
+      entries.push({ key: artifact.name.slice(0,-5), record: item });
+    }
+    const parsed = new Map(entries.map(item=>[item.key,item.record]));
+    if (records && (disk.size !== loadedBytes.size || [...loadedBytes].some(([name, bytes])=>!disk.get(name)?.equals(bytes)) ||
+        parsed.size !== records.size || [...records].some(([key,item])=>JSON.stringify(item)!==JSON.stringify(parsed.get(key)))))
+      blockers.push("catalog-cache-stale");
+    return { entries, blockers };
+  }
   return {
+    strictInventory,
     save,
+    assertReady() {
+      load();
+      if (damaged) throw new Error("Catalog metadata needs recovery; automatic scans are paused");
+    },
     hasSource(source) {
       const index = load();
-      return Boolean(localPdf(index.get(seen.get(source))));
+      return verifiedPdf(index.get(seen.get(source)));
     },
     hasAnotherReference(file, reportId) {
       const relative = path.relative(libraryRoot(), file);
-      return [...load().values()].some((item) => item.report.id !== reportId && item.path === relative);
+      return [...load().values()].some(
+        (item) => item.report.id !== reportId && item.path === relative,
+      );
     },
     fileForReport(reportId) {
       return typeof reportId === "string" ? localPdf(load().get(hash(reportId))) : undefined;
     },
-    pdf(key) { return validKey.test(key) ? localPdf(load().get(key)) : undefined; },
+    pdf(key) {
+      return validKey.test(key) ? localPdf(load().get(key)) : undefined;
+    },
+    importCandidate(incoming, assignments, url, source) {
+      const all = [...load().values()];
+      const incomingUnit = incoming.identity?.state === "assigned" && incoming.identity.unitId;
+      const decidedUnit = (item) =>
+        Boolean(
+          incomingUnit &&
+          assignments?.[item.report.id]?.basis === "operator" &&
+          assignments?.[item.report.id]?.unitId === incomingUnit &&
+          assignments[item.report.id].model === incoming.scanner &&
+          item.report.scanner === incoming.scanner,
+        );
+      const exact = all.find((item) => item.report.id === incoming.id);
+      if (exact) {
+        const effectiveUnit =
+          assignments?.[exact.report.id]?.unitId ?? exact.report.identity?.unitId;
+        if (
+          incoming.identity?.unitId &&
+          effectiveUnit &&
+          incoming.identity.unitId !== effectiveUnit
+        )
+          return {
+            conflict:
+              "The immutable report ID is already explicitly assigned to another physical scanner; no record replaced or duplicated",
+          };
+        if (!verifiedPdf(exact))
+          return {
+            conflict:
+              "Existing archived PDF is unavailable or differs from its digest; identity/path preserved for separate recovery",
+          };
+        if (exact.digest !== incoming.contentDigest)
+          return {
+            conflict: "Existing identity has different PDF bytes; preserved original",
+          };
+        return {
+          report: {
+            ...exact.report,
+            originalUrl: `${url}saved-report/${hash(exact.report.id)}.pdf`,
+          },
+        };
+      }
+      const decided = incomingUnit
+        ? all.filter(
+            (item) =>
+              decidedUnit(item) &&
+              item.digest === incoming.contentDigest &&
+              item.report.fileName === incoming.fileName &&
+              item.report.date === incoming.date &&
+              item.report.time === incoming.time,
+          )
+        : [];
+      if (decided.length > 1)
+        return {
+          conflict:
+            "More than one explicitly assigned historical report matches; no first candidate selected",
+        };
+      if (decided.length === 1 && verifiedPdf(decided[0]))
+        return {
+          report: {
+            ...decided[0].report,
+            originalUrl: `${url}saved-report/${hash(decided[0].report.id)}.pdf`,
+          },
+        };
+      const knownOccurrence = source
+        ? all.filter(
+            (item) =>
+              Object.values(item.sources ?? {}).includes(source) ||
+              (item.digest === incoming.contentDigest &&
+                Object.keys(item.sources ?? {}).includes(source.slice(0, 64))),
+          )
+        : [];
+      const foreign = knownOccurrence.filter(
+        (item) => !incomingUnit || item.report.identity?.unitId !== incomingUnit,
+      );
+      if (foreign.length) {
+        const approved = foreign.filter(
+          (item) => item.digest === incoming.contentDigest && decidedUnit(item),
+        );
+        if (approved.length === 1 && verifiedPdf(approved[0]))
+          return {
+            report: {
+              ...approved[0].report,
+              originalUrl: `${url}saved-report/${hash(approved[0].report.id)}.pdf`,
+            },
+          };
+        return {
+          conflict:
+            "This source occurrence already belongs to a historical report under another or unresolved unit. No record was relabelled or duplicated",
+        };
+      }
+      if (
+        incoming.identity?.state !== "assigned" &&
+        all.some(
+          (item) =>
+            item.report.scanner === incoming.scanner &&
+            item.digest === incoming.contentDigest &&
+            item.report.fileName === incoming.fileName &&
+            item.report.date === incoming.date &&
+            item.report.time === incoming.time,
+        )
+      )
+        return {
+          conflict:
+            "Existing report has matching bytes but physical identity is unresolved. Select or assign the existing physical scanner; no duplicate created",
+        };
+      const legacy = all.filter(
+        (item) =>
+          !item.report.id.startsWith("report-v2-") &&
+          item.report.scanner === incoming.scanner &&
+          (item.digest === incoming.contentDigest ||
+            (item.report.fileName === incoming.fileName &&
+              item.report.date === incoming.date &&
+              item.report.time === incoming.time)),
+      );
+      if (legacy.length) {
+        const reliable = legacy.filter(
+          (item) => item.digest === incoming.contentDigest && decidedUnit(item),
+        );
+        if (reliable.length === 1 && verifiedPdf(reliable[0]))
+          return {
+            report: {
+              ...reliable[0].report,
+              originalUrl: `${url}saved-report/${hash(reliable[0].report.id)}.pdf`,
+            },
+          };
+        return {
+          conflict:
+            "Legacy report may match this PDF. Assign the existing report to its physical scanner before reimport; no record replaced or duplicated",
+        };
+      }
+      const variants = all
+        .filter(
+          (item) =>
+            (assignments?.[item.report.id]?.unitId ?? item.report.identity?.unitId) ===
+              incoming.identity?.unitId &&
+            incoming.identity?.unitId &&
+            item.report.scanner === incoming.scanner &&
+            item.report.fileName === incoming.fileName &&
+            item.report.date === incoming.date &&
+            item.report.time === incoming.time &&
+            item.digest !== incoming.contentDigest,
+        )
+        .map((item) => item.report.id);
+      return variants.length ? { contentVariantOf: variants } : {};
+    },
+    hasScopedSource(source, binding) {
+      return scopedSourceStatus(source, binding).state === "verified";
+    },
+    scopedSourceStatus,
     reports(url) {
       return [...load()].map(([key, item]) => ({
         ...item.report,

@@ -1,3 +1,6 @@
+import { unitDisplayName } from "@/lib/qa-unit-name";
+import { useQa } from "@/lib/qa-store";
+import { unitLabel } from "@/lib/qa-identity";
 import { filingLabel } from "@/lib/qa-triage";
 import { tidyFileName } from "@/lib/qa-library";
 import { useState } from "react";
@@ -11,6 +14,9 @@ const format = (value: number, unit: string) => unit === "1/HUcm" ? value.toExpo
 
 export function ReportPreview({ report, highlightPage, initialView = "readings" }: { report: Report; highlightPage?: number; initialView?: "readings" | "pdf" }) {
   const scanner = scannerById(report.scanner);
+  const qa=useQa();
+  const [assignUnit,setAssignUnit]=useState("");
+  const [identityError,setIdentityError]=useState<string|null>(null);
   const [tube, setTube] = useState("all");
   const [showPdf, setShowPdf] = useState(initialView === "pdf" && Boolean(report.originalUrl));
   const tubes = [...new Set(report.measurements.flatMap(m => m.tube ? [m.tube] : []))];
@@ -20,8 +26,10 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
   const pdfUrl = report.originalUrl && highlightPage && highlightPage <= report.pages ? `${report.originalUrl.split("#")[0]}#page=${highlightPage}` : report.originalUrl;
   return (
     <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap gap-2 text-sm"><span>{report.identity?.state??"unassigned"}</span><label>Assign physical scanner<select aria-label="Assign physical scanner" value={assignUnit} onChange={e=>setAssignUnit(e.target.value)}><option value="">Choose compatible scanner</option>{qa.config.units.filter(u=>u.model===report.scanner&&!u.retired&&!u.provisional).map(u=><option key={u.id} value={u.id}>{unitDisplayName(u,qa.config.units)}</option>)}</select></label><Button disabled={!assignUnit||!qa.settingsReady} onClick={()=>{void qa.assignReport(report.id,assignUnit).then(()=>setIdentityError(null)).catch(error=>setIdentityError(String(error)));}}>Assign identity only</Button><span className="text-muted-foreground">Keeps report ID, filing and original archive unchanged.</span></div>
+      {identityError&&<p role="alert" className="text-sm text-destructive">{identityError}</p>}
       <header className="space-y-2 border-b pb-3">
-        <h2 className="break-words text-lg font-semibold">{scanner.model}</h2>
+        <h2 className="break-words text-lg font-semibold">{unitLabel(report,qa.config)} · {scanner.model}</h2>
         <p className="font-mono text-xs text-muted-foreground">{report.date} · {report.time}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone={status === "NOT OK" ? "bad" : status === "Aborted" ? "warn" : status === "OK" ? "ok" : "muted"}>{status === "Aborted" ? "Aborted" : status === "Not available" ? "Printed result unavailable" : `Printed ${status}`}</Pill>
@@ -39,6 +47,8 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">File details</summary>
           <p className="mt-1 break-all font-mono">{report.fileName}</p>
+          {report.contentVariantOf?.length?<p>Different PDF bytes shared this printed name/time. The earlier reports and this separate record were retained.</p>:null}
+          {report.importRelativePath&&<p>Source relative path: {report.importRelativePath}</p>}
           {report.extractionNotes?.map((note) => <p key={note} className="mt-1">{note}</p>)}
         </details>
       </header>
