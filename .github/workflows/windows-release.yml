@@ -7,6 +7,10 @@ on:
         description: Draft release tag to receive the Windows ZIP
         required: true
         type: string
+      diagnostics_only:
+        description: Run only the bounded synthetic filesystem compatibility probe
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,10 +33,16 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !$release.isDraft -or $release.targetCommitish -ne $env:GITHUB_SHA) {
             throw "Select a draft release targeting this commit."
           }
-      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
-      - run: npm test
-      - run: npm run package:windows
+      - name: Observe synthetic Windows filesystem identities
+        run: node scripts/check-windows-filesystem.mjs
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm test
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm run package:windows
       - name: Check packaged launch and clean-folder relocation
+        if: ${{ !inputs.diagnostics_only }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -75,6 +85,7 @@ jobs:
             if (Test-Path -LiteralPath $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
           }
       - name: Zip and upload the Windows folder
+        if: ${{ !inputs.diagnostics_only }}
         shell: pwsh
         run: |
           $folder = "electron-release/CT QA Manager-win32-x64"
