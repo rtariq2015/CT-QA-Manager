@@ -6,6 +6,10 @@ import os from "node:os";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ctqa-fs-probe-"));
 const file = path.join(root, "synthetic.txt");
 try {
+  const selected = path.join(root, "selected");
+  const appBase = path.join(root, "app");
+  fs.mkdirSync(selected);
+  fs.mkdirSync(appBase);
   fs.writeFileSync(file, "synthetic");
   const summarize = (value) => ({
     dev: String(value.dev),
@@ -36,6 +40,21 @@ try {
   } catch (error) {
     directorySync = typeof error.code === "string" ? error.code : "unsupported";
   }
+  const observeDirectory = (directory) => ({
+    numericLstat: summarize(fs.lstatSync(directory)),
+    exactLstat: summarize(fs.lstatSync(directory, { bigint: true })),
+    numericStat: summarize(fs.statSync(directory)),
+    exactStat: summarize(fs.statSync(directory, { bigint: true })),
+    sameResolvedPath: path.relative(directory, fs.realpathSync(directory)) === "",
+  });
+  const ancestors = [];
+  let current = selected;
+  for (let ordinal = 0; ordinal < 16; ordinal++) {
+    ancestors.push({ ordinal, ...observeDirectory(current) });
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
   console.log(JSON.stringify({
     platform: process.platform,
     node: process.version,
@@ -44,6 +63,9 @@ try {
     handle,
     directorySync,
     noFollowFlag: typeof fs.constants.O_NOFOLLOW,
+    selected: observeDirectory(selected),
+    appBase: observeDirectory(appBase),
+    ancestors,
   }));
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
