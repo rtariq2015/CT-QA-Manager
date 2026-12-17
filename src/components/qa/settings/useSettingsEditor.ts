@@ -1,0 +1,383 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useScannerSetup } from "@/components/qa/useScannerSetup";
+import { desktop, type LoginStatus } from "@/lib/qa-desktop";
+import { recordFolderCheck } from "@/lib/qa-logger";
+import {
+  hasFolderPath,
+  kindOf,
+  normalizeConfig,
+  SETTINGS_KEY,
+  type Config,
+  type FolderKind,
+  type Source,
+  type UnitConfig,
+} from "@/lib/qa-settings";
+import {
+  addSetupScanner,
+  createSetupDraft,
+  editSetupDraft,
+  editSetupIdentifier,
+  editSetupUnit,
+  linkSetupFolder,
+  refreshSetupDraft,
+  type SetupDraft,
+} from "@/lib/qa-setup";
+import { useQa } from "@/lib/qa-store";
+import { holdQaWrites, type QaWriteAdmission } from "@/lib/qa-write-barrier";
+import {
+  connectionKey,
+  connectionReason,
+  loginKey,
+  passwordKey,
+  thrownConnectionReason,
+} from "./connection";
+
+/** The Settings page's pending changes, and everything that saves, connects or signs in. */
+export function useSettingsEditor() {
+  const qa = useQa();
+  const [draft, setDraft] = useState(() => createSetupDraft(qa.config));
+  const draftRef = useRef(draft),
+    latestConfig = useRef(qa.config);
+  const [saving, setSaving] = useState(false),
+    savingRef = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const installDraft = useCallback((next: SetupDraft) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+  const refreshDraft = useCallback(
+    (config: Config) => {
+      latestConfig.current = normalizeConfig(config);
+      installDraft(refreshSetupDraft(draftRef.current, config));
+    },
+    [installDraft],
+  );
+  const cfg = draft.value;
+  const [editing, setEditing] = useState<string | null>(null);
+  const editorId = cfg.units.some((unit) => unit.id === editing && !unit.retired)
+    ? editing
+    : cfg.units.find((unit) => !unit.retired)?.id;
+  const [outcomes, setOutcomes] = useState<
+    Record<string, { binding: string; message: string; failed: boolean }>
+  >({});
+  const outcome = (source: Source) => {
+    const found = outcomes[passwordKey(source)];
+    return found?.binding === connectionKey(source) ? found : undefined;
+  };
+  const showOutcome = (source: Source, message: string, failed = false) =>
+    setOutcomes((current) => ({
+      ...current,
+      [passwordKey(source)]: { binding: connectionKey(source), message, failed },
+    }));
+  const setup = useScannerSetup({
+    draft,
+    committed: qa.config,
+    reports: qa.reports,
+    current: () => draftRef.current,
+    install: installDraft,
+    reserve: () => {
+      if (savingRef.current || !qa.settingsReady || qa.reloadRequired) return false;
+      savingRef.current = true;
+      setSaving(true);
+      setDraftError(null);
+      return true;
+    },
+    release: () => {
+      savingRef.current = false;
+      setSaving(false);
+    },
+    error: (message) => {
+      setDraftError(message);
+      toast.error(message);
+    },
+  });
+  const addScanner = () => {
+    if (savingRef.current) return;
+    const next = addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local");
+    installDraft(next);
+    setEditing(next.value.units.at(-1)!.id);
+  };
+  const addFolder = (unitId: string) => {
+    if (savingRef.current) return;
+    try {
+      installDraft(linkSetupFolder(draftRef.current, unitId, "", "local"));
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
+  const [pw, setPw] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<Record<string, LoginStatus>>({});
+  const [loginRevision, setLoginRevision] = useState(0);
+  const [isDesktop, setIsDesktop] = useState(false);
+  const [testing, setTesting] = useState<number>();
+  useEffect(() => {
+    const d = desktop();
+    setIsDesktop(Boolean(d));
+    if (!d) return;
+    let active = true;
+    void Promise.all(
+      qa.config.sources
+        .filter((source) => kindOf(source) === "network")
+        .map(
+          async (source) =>
+            [loginKey(source), await d.loginStatus({ ...source, kind: "network" })] as const,
+        ),
+    )
+      .then((rows) => {
+        if (active) setSaved(Object.fromEntries(rows));
+      })
+      .catch(() => {
+        if (active) setSaved({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [qa.config.sources, loginRevision]);
+  useEffect(() => {
+    const refresh = () => {
+      try {
+        const text = localStorage.getItem(SETTINGS_KEY);
+        if (text) refreshDraft(normalizeConfig(JSON.parse(text)));
+      } catch {
+        setDraftError("Settings refresh could not be read; pending changes were retained.");
+      }
+    };
+    const storage = (event: StorageEvent) => {
+      if (event.key === SETTINGS_KEY || event.key === null) refresh();
+    };
+    window.addEventListener("ctqa:settings", refresh);
+    window.addEventListener("storage", storage);
+    return () => {
+      window.removeEventListener("ctqa:settings", refresh);
+      window.removeEventListener("storage", storage);
+    };
+  }, [refreshDraft]);
+  useEffect(() => refreshDraft(qa.config), [qa.config, refreshDraft]);
+  const set = (c: Partial<UnitConfig>) => {
+    if (!savingRef.current) installDraft(editSetupDraft(draftRef.current, c));
+  };
+  const setSrc = (i: number, s: Partial<Source>) =>
+    set({ sources: cfg.sources.map((x, j) => (j === i ? { ...x, ...s } : x)) });
+  const editUnit = (unitId: string, change: Parameters<typeof editSetupUnit>[2]) => {
+    if (!savingRef.current) installDraft(editSetupUnit(draftRef.current, unitId, change));
+  };
+  const openEditor = (unitId: string) => {
+    if (!savingRef.current) setEditing(unitId);
+  };
+  const setIdentifier = (unitId: string, kind: "serial" | "systemId", value: string) => {
+    if (!savingRef.current) {
+      try {
+        installDraft(editSetupIdentifier(draftRef.current, unitId, kind, value));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not stage identifier");
+      }
+    }
+  };
+  const setKind = (i: number, kind: FolderKind) => setSrc(i, { kind });
+  const checkConnection = async (source: Source, prefix = "") => {
+    try {
+      const bridge = desktop();
+      if (!bridge) throw Error("NO_DESKTOP");
+      const result = await bridge.testFolder(source);
+      recordFolderCheck(source, result.ok);
+      showOutcome(
+        source,
+        result.ok
+          ? `${prefix}Connected. Folder access verified; QA results were not checked.`
+          : `${prefix}Connection failed. ${connectionReason(result.diagnostic)}`,
+        !result.ok,
+      );
+      return result.ok;
+    } catch (error) {
+      recordFolderCheck(source, false);
+      showOutcome(source, `${prefix}${thrownConnectionReason(error)}`, true);
+      return false;
+    }
+  };
+  const testConnection = async (source: Source, index: number) => {
+    if (savingRef.current || !desktop()) return;
+    savingRef.current = true;
+    setSaving(true);
+    setTesting(index);
+    try {
+      await checkConnection(source);
+    } finally {
+      setTesting(undefined);
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+  const save = async (connectSourceId?: string) => {
+    if (savingRef.current) return;
+    const captured = connectSourceId
+      ? draftRef.current.value.sources.find((source) => source.id === connectSourceId)
+      : undefined;
+    if (connectSourceId && (!captured || !hasFolderPath(captured) || !desktop())) return;
+    const selected = captured ? { ...captured } : undefined;
+    const password = selected ? (pw[passwordKey(selected)] ?? "") : "";
+    savingRef.current = true;
+    setSaving(true);
+    setDraftError(null);
+    let held: Awaited<ReturnType<typeof holdQaWrites>> | undefined;
+    let connected = false;
+    let published: Source | undefined;
+    let phase: "settings" | "credentials" | "connection" = "settings";
+    const commit = async (admission?: QaWriteAdmission) => {
+      const current = draftRef.current;
+      if (qa.reloadRequired || current.conflict)
+        throw Error("Settings changed or require reload; pending edits were retained.");
+      const next = setup.target();
+      const target = selected
+        ? next.sources.find((source) => source.id === selected.id)
+        : undefined;
+      if (
+        selected &&
+        (!target ||
+          target.unitId !== selected.unitId ||
+          target.path.trim() !== selected.path.trim() ||
+          kindOf(target) !== kindOf(selected) ||
+          (target.user ?? "") !== (selected.user ?? ""))
+      )
+        throw Error("SOURCE_CHANGED");
+      const committed = await qa.saveConfig(next, undefined, current.baseToken, admission);
+      if (selected && !committed) throw Error("SOURCE_CHANGED");
+      const actual = committed ?? next;
+      latestConfig.current = actual;
+      installDraft(createSetupDraft(actual));
+      if (!selected) {
+        // A plain Save does not sign in, so a typed password would be lost without a word.
+        if (
+          actual.sources.some((source) => kindOf(source) === "network" && pw[passwordKey(source)])
+        )
+          toast.warning(
+            "The network password is not saved yet. Press Save & connect on that folder to save it.",
+          );
+        toast.success(
+          desktop()
+            ? "Settings saved. Folder reachability and QA health were not checked."
+            : "Scanner settings registered in this browser. No computer folders were created or granted access.",
+        );
+        return;
+      }
+      // A connect action requires the actual provider-returned committed binding,
+      // not a draft or a fallback token. Never attach a password to another row.
+      published = committed?.sources.find((source) => source.id === selected.id);
+      if (!published || !target || connectionKey(published) !== connectionKey(target))
+        throw Error("SOURCE_CHANGED");
+      phase = "credentials";
+      showOutcome(published, "Settings saved, connecting…");
+      const bridge = desktop();
+      if (!bridge) throw Error("NO_DESKTOP");
+      if (kindOf(published) === "network" && password) {
+        await bridge.saveLogin(published, password);
+        setPw((current) => ({ ...current, [passwordKey(selected)]: "" }));
+        setLoginRevision((value) => value + 1);
+      }
+      phase = "connection";
+      connected = await checkConnection(published, "Settings saved. ");
+    };
+    try {
+      if (selected) {
+        showOutcome(selected, "Saving settings…");
+        held = await holdQaWrites();
+        await held.run(commit);
+      } else await commit();
+    } catch (error) {
+      if (selected) {
+        const message =
+          phase === "settings"
+            ? "Settings were not saved or the committed binding could not be verified. Connection was not attempted."
+            : phase === "credentials"
+              ? "Settings saved, but the network login could not be saved. Connection was not attempted."
+              : "Settings saved. Connection could not be verified.";
+        showOutcome(published ?? selected, message, true);
+        setDraftError(message);
+      } else {
+        const message = error instanceof Error ? error.message : "Could not save settings";
+        setDraftError(message);
+        toast.error(message);
+      }
+    } finally {
+      held?.release();
+      savingRef.current = false;
+      setSaving(false);
+    }
+    if (connected) window.dispatchEvent(new Event("ctqa:reconnect"));
+  };
+  const cancel = () => {
+    if (savingRef.current) return;
+    installDraft(createSetupDraft(latestConfig.current));
+    setDraftError(null);
+    setPw({});
+  };
+  const sourceCommitted = (source: Source) =>
+    JSON.stringify(qa.config.sources.find((current) => current.id === source.id)) ===
+    JSON.stringify(source);
+  const saveNetworkLogin = async (source: Source) => {
+    try {
+      if (!sourceCommitted(source))
+        throw Error("Save scanner settings before saving this network login.");
+      const bridge = desktop(),
+        password = pw[passwordKey(source)];
+      if (!bridge || !password) return;
+      await bridge.saveLogin(source, password);
+      setPw((current) => ({ ...current, [passwordKey(source)]: "" }));
+      setLoginRevision((value) => value + 1);
+      window.dispatchEvent(new Event("ctqa:reconnect"));
+      toast.success("Network login saved");
+    } catch {
+      toast.error("Could not save the network login.");
+    }
+  };
+  const approveLogin = async (source: Source) => {
+    try {
+      if (!sourceCommitted(source))
+        throw Error("Save scanner settings before approving this login.");
+      const approved = await desktop()?.approveLegacyLogin({ ...source, kind: "network" });
+      setLoginRevision((value) => value + 1);
+      if (approved) {
+        window.dispatchEvent(new Event("ctqa:reconnect"));
+        toast.success(`Network login approved for ${source.name}`);
+      }
+    } catch {
+      toast.error("Could not approve the saved network login.");
+    }
+  };
+  return {
+    qa,
+    draft,
+    cfg,
+    setup,
+    isDesktop,
+    saving,
+    testing,
+    draftError,
+    editorId,
+    openEditor,
+    addScanner,
+    addFolder,
+    editUnit,
+    set,
+    setSrc,
+    setKind,
+    setIdentifier,
+    outcome,
+    pw,
+    setPw,
+    saved,
+    sourceCommitted,
+    testConnection,
+    saveNetworkLogin,
+    approveLogin,
+    save,
+    cancel,
+    // For replacing the whole draft from a file.
+    draftRef,
+    savingRef,
+    latestConfig,
+    installDraft,
+    setSaving,
+  };
+}
+export type SettingsEditor = ReturnType<typeof useSettingsEditor>;
