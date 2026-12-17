@@ -176,3 +176,40 @@ it("keeps warnings from a subfolder the scan could not read", () => {
   act(() => result.current.keepSourceIssues("source-a", new Set(), ["2026/June", "2026\\June"]));
   expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual(files.slice(0, 2).sort());
 });
+
+it("lists saved reports newest first after a restart", async () => {
+  const saved = (id: string, time: string) => ({
+    ...parseSiemensPages(
+      [{ page: 1, lines: ["Product Name SOMATOM Drive", "1. Quality Daily Noise OK...1", time] }],
+      `${id}.pdf`,
+      1,
+    ),
+    id,
+  });
+  Object.assign(window, {
+    ctqaDesktop: {
+      readSettings: async () => null,
+      compareSettings: async () => {},
+      // The library answers in the order of its stored file names.
+      listCatalog: async () => [
+        saved("early", "2026-12-15 06:10:00"),
+        saved("latest", "2026-12-16 14:30:00"),
+        saved("oldest", "2026-11-02 06:10:00"),
+        saved("same-day", "2026-12-16 06:10:00"),
+      ],
+      listFailedImports: async () => [],
+    },
+  });
+  try {
+    const { result } = renderHook(() => useQa(), { wrapper });
+    await waitFor(() => expect(result.current.reports).toHaveLength(4));
+    expect(result.current.reports.map(({ id }) => id)).toEqual([
+      "latest",
+      "same-day",
+      "early",
+      "oldest",
+    ]);
+  } finally {
+    delete (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop;
+  }
+});
