@@ -44,7 +44,10 @@ export function ScannerIdentificationDialog({
     draftRef.current = next;
     setDraft(next);
   };
+  // Saves as Settings does. Creating folders ahead of the save needs a disk
+  // operation Windows refuses, so a new scanner could never be saved there.
   const setup = useScannerSetup({
+    existingFoldersOnly: true,
     draft,
     committed: qa.config,
     reports: qa.reports,
@@ -159,9 +162,7 @@ export function ScannerIdentificationDialog({
         throw Error(
           "Settings changed elsewhere. Cancel and reopen this PDF; pending decisions were not saved.",
         );
-      const next = setup.target(),
-        plan = await setup.forSave(next);
-      const committed = await qa.saveConfig(next, undefined, current.baseToken, plan);
+      const committed = await qa.saveConfig(setup.target(), undefined, current.baseToken);
       decisionSaved = true;
       setup.reset(true);
       install(createSetupDraft(committed));
@@ -204,8 +205,8 @@ export function ScannerIdentificationDialog({
           <p>No supported printed scanner identifier was found.</p>
         )}
         <p>
-          Suggested name is generated from model and printed serial, not a printed scanner name. No
-          printed location is available.
+          The report does not print a scanner name or location. The suggested name comes from its
+          model and serial number.
         </p>
         <fieldset disabled={working || !qa.settingsReady}>
           <label>
@@ -226,14 +227,14 @@ export function ScannerIdentificationDialog({
             </select>
           </label>
           <Button onClick={create} disabled={!candidate.suggestion || Boolean(isNew)}>
-            Create scanner in draft
+            Add as a new scanner
           </Button>
           {isNew && unit && (
             <>
               <label>
-                Scanner name (user metadata)
+                Scanner name
                 <input
-                  aria-label="Scanner name (user metadata)"
+                  aria-label="Scanner name"
                   value={unit.name}
                   onChange={(e) =>
                     install(editSetupUnit(draftRef.current, unit.id, { name: e.target.value }))
@@ -241,40 +242,28 @@ export function ScannerIdentificationDialog({
                 />
               </label>
               <label>
-                Location (user metadata, optional)
+                Location (optional)
                 <input
-                  aria-label="Location (user metadata, optional)"
+                  aria-label="Location (optional)"
                   value={unit.location ?? ""}
                   onChange={(e) =>
                     install(editSetupUnit(draftRef.current, unit.id, { location: e.target.value }))
                   }
                 />
               </label>
-              <p>Future saved-copy root: QA Library / {unit.archiveRoot}</p>
+              <p>Saved copies will go in: QA Library / {unit.archiveRoot}</p>
               {draft.value.sources
                 .filter((s) => s.unitId === unit.id)
                 .map((source) => (
                   <div key={source.id}>
-                    <p>Optional intake: {source.path || "No folder chosen"}</p>
+                    <p>Report folder (optional): {source.path || "Not chosen"}</p>
                     {desktop() && (
-                      <>
-                        <Button onClick={() => void setup.choose(source.id!, "existing")}>
-                          Choose existing intake folder
-                        </Button>
-                        <Button
-                          disabled={!setup.capability.managed}
-                          onClick={() => void setup.choose(source.id!, "managed")}
-                        >
-                          Create local intake child
-                        </Button>
-                      </>
+                      <Button onClick={() => void setup.choose(source.id!, "existing")}>
+                        Choose report folder
+                      </Button>
                     )}
                   </div>
                 ))}
-              <p>{setup.capability.reason}</p>
-              {desktop() && (
-                <Button onClick={() => void setup.prepare()}>Preview scanner folders</Button>
-              )}
             </>
           )}
           {!!prepared.report.identity?.printed.length && (
@@ -311,16 +300,6 @@ export function ScannerIdentificationDialog({
           </Button>
           <Button onClick={onCancel}>Cancel identification</Button>
         </fieldset>
-        {setup.preview && (
-          <section aria-label="Exact scanner folder preview">
-            {setup.preview.intakes.map((p) => (
-              <p key={p.sourceId}>Reports arrive here: {p.path}</p>
-            ))}
-            {setup.preview.archives.map((p) => (
-              <p key={p}>New saved copies go here: {p}</p>
-            ))}
-          </section>
-        )}
         {error && <p role="alert">{error}</p>}
         {!qa.settingsReady && (
           <p role="alert">

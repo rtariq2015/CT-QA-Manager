@@ -871,6 +871,23 @@ it("unsupported directory sync refuses existing-intake preview and begin before 
     closeSpy.mockRestore();
   }
 });
+it("an existing folder on a network share can be chosen, and an unreachable one is refused", async () => {
+  const f = await fixture({ mode: "existing" }),
+    nativeFs: typeof import("node:fs") = require("node:fs"),
+    share = String.raw`\\example-server\QA reports`;
+  const read = vi.spyOn(nativeFs.promises, "readdir").mockResolvedValue([]);
+  try {
+    f.select(share);
+    const selected = await f.store.pick(f.owner, "existing");
+    expect(selected.path).toBe(path.resolve(share));
+    expect(read).toHaveBeenCalledExactlyOnceWith(path.resolve(share));
+    await expect(f.store.pick(f.owner, "managed")).rejects.toThrow();
+    read.mockRejectedValue(Object.assign(Error("SYNTHETIC_UNREACHABLE"), { code: "ENOENT" }));
+    await expect(f.store.pick(f.owner, "existing")).rejects.toThrow("SYNTHETIC_UNREACHABLE");
+  } finally {
+    read.mockRestore();
+  }
+});
 it("existing picker stays read-only when required directory sync is unavailable and preview retains all state", async () => {
   const f = await fixture({ mode: "existing" }),
     nativeFs: typeof import("node:fs") = require("node:fs");
