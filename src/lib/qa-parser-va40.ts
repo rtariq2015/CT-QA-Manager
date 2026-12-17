@@ -21,6 +21,8 @@ const READING_ROW = new RegExp(`^(\\d+)\\s+((?:(?:${NUM})\\s*)+)`);
 const THICKNESS_ROW = new RegExp(
   `^(\\d+)\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})`,
 );
+const MARKER_STATUS = /\b(Not OK|Aborted|OK|In Tol\.|Out Tol\.)\s*$/i;
+const firstWord = (s: string) => /^[A-Za-z]+/.exec(s)?.[0].toLowerCase();
 const num = (s: string) => Number(s.replaceAll(",", ""));
 const ranges = (s: string) =>
   [...s.matchAll(RANGE)].map((m) => [num(m[1] ?? ""), num(m[2] ?? "")] as [number, number]);
@@ -214,9 +216,8 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     });
   };
 
-  // The page footer starts with the facility name. Printed on a line of its own, possibly with a
-  // street number, it is never part of a result.
-  const facility = /^ *([A-Za-z][^|\n]{3,}?) *\| *SOMATOM/m.exec(all)?.[1]?.replace(/\s+/g, " ");
+  // The page footer starts with the facility name, which can also be printed on other lines.
+  const facility = firstWord(/^[ \t\d]*([A-Za-z][^|\n]*)\|[ \t]*SOMATOM/m.exec(all)?.[1] ?? "");
   for (const p of pages) {
     if (p.lines.some((l) => /Table of Contents/.test(l))) continue;
     const lines = p.lines
@@ -230,7 +231,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       .filter(Boolean);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";
-      if (/^©|\| SOMATOM/.test(line) || (facility && line.startsWith(facility))) continue;
+      if (/^©|\| SOMATOM/.test(line)) continue;
       const h = /^(\d{1,2})\s*([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC.*)?$/.exec(line);
       if (
         h?.[2] &&
@@ -384,15 +385,16 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         // Values precede OK / Out Tol. / In Tol. on the mode description line(s).
         // Explanatory prose is never a marker result or a result continuation.
         if (/[=:]/.test(line) || /^(?:Legend|Note|Status|Result)\b/i.test(line)) continue;
-        if (
-          !markerBuf.length &&
-          !/^(?:[-+\d.—]|(?:Typical |Adult |Child )?(?:Body|Head)\b|Aa\b)/i.test(line) &&
-          !line.toLowerCase().startsWith(mode.replace(/ mode$/i, "").toLowerCase() || "\0")
-        )
+        const describesMode =
+          /^(?:[-+\d.—]|(?:Typical |Adult |Child )?(?:Body|Head)\b|Aa\b)/i.test(line) ||
+          line.toLowerCase().startsWith(mode.replace(/ mode$/i, "").toLowerCase() || "\0");
+        if (!markerBuf.length && !describesMode) continue;
+        // A facility name between a value and its status may carry a street number.
+        if (facility && firstWord(line) === facility && !describesMode && !MARKER_STATUS.test(line))
           continue;
         markerBuf.push(line);
         const block = markerBuf.join(" ");
-        const markerStatus = /\b(Not OK|Aborted|OK|In Tol\.|Out Tol\.)\s*$/i.exec(block);
+        const markerStatus = MARKER_STATUS.exec(block);
         if (!markerStatus) continue;
         if (/^(?:Not OK|Aborted)$/i.test(markerStatus[1]!)) {
           const status: PrintedStatus = /^Aborted$/i.test(markerStatus[1]!) ? "Aborted" : "NOT OK";

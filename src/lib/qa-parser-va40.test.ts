@@ -134,17 +134,26 @@ it("reads the same results when a facility name is printed between any two lines
   const expected = read(pages);
   expect(expected.measurements.map(m => m.value)).toEqual([8.21, 8.29, 12.9, 24.5, 0.9, 4, -1]);
   expect(expected.extractionIncomplete).toBe(false);
-  for (const facility of ["Example Imaging Center", "Example\u00a0Imaging Center 100 Synthetic St 11111"])
+  for (const facility of ["Example Imaging Center", "Example\u00a0Imaging Center 100 Synthetic St 11111", "EXAMPLE 100 Synthetic St"])
     for (const [p, lines] of pages.entries())
       for (let at = 0; at <= lines.length; at++)
         expect(read(pages.map((page, i) => i === p ? [...page.slice(0, at), facility, ...page.slice(at)] : page))).toEqual(expected);
 });
 
-it("never takes a result line above a footer without a facility name for the facility", () => {
-  const noise = ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol."];
-  const read = (end: string) => parseSiemensPages([{ page: 1, lines: ["SOMATOM X.cite", "Voltage 100 kV", end] }, dailySummary, { page: 4, lines: [...noise, end] }].map(p => ({ ...p, lines: p.lines.map(l => l === footer ? end : l) })), "blank.pdf", 10);
-  const blank = read("| SOMATOM X.cite | Serial Number: 123456 | Customer ID: 7890");
-  expect(blank.measurements).toMatchObject([{ value: 8.21, kv: 100 }]);
-  // Only the copied identity text may differ: it quotes the footer.
-  expect({ ...blank, identity: null }).toEqual({ ...read(footer), identity: null });
-});
+it.each(["Test", "Mode", "Slice", "Position", "Kern", "Voltage", "Tolerance", "Not OK", "Out Tol", "Body Imaging", ""])(
+  "keeps every printed result when the facility is called %j",
+  (facility) => {
+    const read = (end: string) => parseSiemensPages([
+      { page: 1, lines: ["SOMATOM X.cite", end] },
+      { ...dailySummary, lines: dailySummary.lines.map(l => l === footer ? end : l) },
+      { page: 4, lines: ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Kernel Br40d", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", end] },
+      { page: 5, lines: ["3 Lightmarker (IEC Constancy)", "3.1.1 Body mode", "Voltage 120 kV", "Mode Description Result [mm] Status", "Tolerance: -2.00 … 2.00", "120kV; FFS2x2;", "Body;", "4.00", "Out Tol.", end] },
+      { page: 6, lines: ["4 Slice (IEC Constancy)", "Test Results NOT OK", end] },
+    ], "label.pdf", 10);
+    const report = read(footer.replace("Example Imaging Center", facility));
+    expect(report.measurements.map(m => m.value)).toEqual([8.21, 4]);
+    expect(report.printedStatus).toBe("NOT OK");
+    // Only the copied identity text may differ: it quotes the footer.
+    expect({ ...report, identity: null }).toEqual({ ...read(footer), identity: null });
+  },
+);
