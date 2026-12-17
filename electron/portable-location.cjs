@@ -49,6 +49,7 @@ function createQaState({
   nativeText = () => null,
   hasLibrary = () => false,
   beforeCreate = () => {},
+  libraryDirectory = () => path.join(path.resolve(programRoot), "QA Library"),
 }) {
   const place = locations(programRoot);
   function project(values) {
@@ -343,10 +344,32 @@ function createQaState({
     )
       fail("QA_STATE_SETTINGS_CONFLICT");
   }
+  const emptyDirectory = (dir) => {
+    try {
+      return fs.readdirSync(dir).length === 0;
+    } catch (error) {
+      if (error.code === "ENOENT") return true;
+      throw error;
+    }
+  };
+  /** No saved work of any kind is beside the program, including files the catalog cannot read. */
+  function blank() {
+    return (
+      nativeText() === null && emptyDirectory(place.state) && emptyDirectory(libraryDirectory())
+    );
+  }
   return {
     place,
     project,
     read,
+    blank,
+    /** Owner-chosen empty workspace. The earlier profile is neither imported nor claimed. */
+    startEmpty() {
+      if (!blank()) fail("QA_STATE_NOT_BLANK");
+      if (!fs.existsSync(place.state)) fs.mkdirSync(place.state, { mode: 0o700 });
+      directory();
+      return write({ version: 1, rootId: randomUUID(), revision: 1, values: project({}) }, null);
+    },
     bootstrap(legacy) {
       if (
         legacy !== undefined &&

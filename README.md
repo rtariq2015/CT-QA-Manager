@@ -28,6 +28,8 @@ The new **QA State/qa-state.json** holds portable application state and availabl
 
 The updater checks the installed Electron version. Use the full Windows ZIP if the runtime changes.
 
+**Do not delete the earlier program folder when you download the full ZIP.** Your **QA Library**, **QA State** and **Settings.json** are inside it. Close the program, then copy those three items into the new folder before you open it. If a new folder has no saved reports and the program was used on this PC before, it asks whether to start with an empty library.
+
 ## Copy scanner settings
 
 Click **Save** in Windows Settings to write **Settings.json** beside the executable. To move your existing workspace, copy the complete folder as described above, including **QA State**. Importing Settings.json alone transfers configuration, not the saved library and filing history. Passwords stay encrypted on the original PC and may need to be entered again on another Windows account or computer.

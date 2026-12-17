@@ -429,21 +429,28 @@ it("settings preimages default beside target, optional machine destination, refu
   expect(fs.readFileSync(occupied, "utf8")).toBe("sentinel");
 });
 
-it("actual packaged first-launch callbacks keep the migration window alive until main exists, then preserve normal last-window quit", async () => {
-  const base = root(),
-    program = path.join(base, "CT_QA_Manager", "CT QA Manager"),
+const NO_PROFILE = { values: {}, journalPending: false, cacheKey: null };
+/** Runs the actual main-process startup as a packaged Windows launch, without Electron. */
+async function packagedLaunch({
+  base = root(),
+  snapshot = NO_PROFILE as object,
+  response = 1,
+  prepare = (_program: string, _profile: string) => {},
+} = {}) {
+  const program = path.join(base, "CT_QA_Manager", "CT QA Manager"),
     profile = path.join(base, "machine");
   const appDir = path.join(program, "resources", "app"),
     electronDir = path.join(appDir, "electron");
   fs.mkdirSync(electronDir, { recursive: true });
-  fs.mkdirSync(profile);
+  fs.mkdirSync(profile, { recursive: true });
   fs.mkdirSync(path.join(appDir, "dist", "client"), { recursive: true });
   fs.writeFileSync(path.join(appDir, "dist", "client", "index.html"), "synthetic");
   const callbacks = new Map<string, () => void>(),
     events: string[] = [];
   const handlers = new Set<string>();
   const quit = vi.fn(),
-    error = vi.fn();
+    error = vi.fn(),
+    ask = vi.fn(async (_options: { message: string; detail: string }) => ({ response }));
   const live = new Set<SyntheticWindow>();
   let ready: Promise<unknown> | undefined;
   class SyntheticWindow {
@@ -457,9 +464,7 @@ it("actual packaged first-launch callbacks keep the migration window alive until
       setWindowOpenHandler: () => {},
       getURL: () => this.url,
       executeJavaScript: async (code: string) =>
-        code.includes("ctqaPortableEnabled === true")
-          ? true
-          : { values: {}, journalPending: false, cacheKey: null },
+        code.includes("ctqaPortableEnabled === true") ? true : snapshot,
     };
     constructor(options: { show?: boolean }) {
       this.migration = options.show === false;
@@ -501,7 +506,7 @@ it("actual packaged first-launch callbacks keep the migration window alive until
     ipcMain: { handle: (name: string) => handlers.add(name), on: () => {} },
     protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
     session: { defaultSession: {}, fromPath: () => ({ protocol: { handle: () => {} } }) },
-    dialog: { showErrorBox: error, showOpenDialog: unavailable },
+    dialog: { showErrorBox: error, showOpenDialog: unavailable, showMessageBox: ask },
     shell: { openPath: unavailable },
     safeStorage: { isEncryptionAvailable: unavailable },
   };
@@ -516,6 +521,7 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   const code = fs
     .readFileSync(mainPath, "utf8")
     .replaceAll('import("./unit-schema.mjs")', "Promise.resolve(schemaModule)");
+  prepare(program, profile);
   new Function("require", "__dirname", "process", "schemaModule", code)(
     requireMain,
     electronDir,
@@ -523,7 +529,14 @@ it("actual packaged first-launch callbacks keep the migration window alive until
     schema,
   );
   expect(ready).toBeDefined();
-  await ready;
+  // A refusal is reported by the app's own handler, which callers assert through `error`.
+  await ready?.catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve));
+  return { base, program, profile, callbacks, events, handlers, quit, error, ask, live };
+}
+
+it("actual packaged first-launch callbacks keep the migration window alive until main exists, then preserve normal last-window quit", async () => {
+  const { program, callbacks, events, handlers, quit, error, live } = await packagedLaunch();
   expect(error).not.toHaveBeenCalled();
   expect(quit).not.toHaveBeenCalled();
   expect(events.indexOf("main-created")).toBeLessThan(events.indexOf("migration-destroyed"));
@@ -545,6 +558,111 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   expect(fs.existsSync(path.join(program, "QA State", "qa-state.json"))).toBe(true);
   [...live][0]!.destroy();
   expect(quit).toHaveBeenCalledTimes(1);
+});
+
+const usedElsewhere = (profile: string) =>
+  fs.writeFileSync(
+    path.join(profile, "qa-profile-migration.json"),
+    JSON.stringify({ version: 1, cacheKey: "a".repeat(64) }),
+  );
+const earlierSettings = () => JSON.stringify(normalizeConfig({ ...DEFAULT, sources: [] }));
+const earlier = () => ({
+  values: { "qa-settings": earlierSettings(), "qa-filings": '{"r42":"Monthly"}' },
+  journalPending: false,
+  cacheKey: null,
+});
+
+it.each([
+  ["bound to a deleted folder", NO_PROFILE, usedElsewhere],
+  ["holding settings from an older version", earlier(), () => {}],
+  ["holding an interrupted older save", { ...earlier(), journalPending: true }, () => {}],
+])(
+  "a fresh copy on a PC with a profile %s asks, then opens empty without importing or claiming that profile",
+  async (_name, snapshot, prepareProfile) => {
+    let before: Record<string, string> = {};
+    const h = await packagedLaunch({
+      snapshot,
+      response: 0,
+      prepare: (_program, profile) => {
+        prepareProfile(profile);
+        before = tree(profile);
+      },
+    });
+    expect(h.ask).toHaveBeenCalledTimes(1);
+    expect(h.ask.mock.calls[0]![0].detail).toContain("Recycle Bin");
+    expect(h.error).not.toHaveBeenCalled();
+    expect(h.live.size).toBe(1);
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(h.program, "QA State", "qa-state.json"), "utf8"),
+    );
+    expect(Object.values(saved.values).every((value) => value === null)).toBe(true);
+    expect(tree(h.profile)).toEqual(before);
+    // Once chosen, the same folder opens normally without asking again.
+    const again = await packagedLaunch({ base: h.base, snapshot });
+    expect(again.ask).not.toHaveBeenCalled();
+    expect(again.error).not.toHaveBeenCalled();
+    expect(again.live.size).toBe(1);
+  },
+);
+
+it("choosing Close for a fresh copy quits without an error or any new file", async () => {
+  let before: Record<string, string> = {};
+  const h = await packagedLaunch({
+    prepare: (program, profile) => {
+      usedElsewhere(profile);
+      before = tree(path.dirname(path.dirname(program)));
+    },
+  });
+  expect(h.ask).toHaveBeenCalledTimes(1);
+  expect(h.quit).toHaveBeenCalled();
+  expect(h.error).not.toHaveBeenCalled();
+  expect(h.live.size).toBe(0);
+  expect(tree(h.base)).toEqual(before);
+});
+
+it.each([
+  ["saved PDFs without a readable catalog", "QA Library/Drive/report.pdf", "%PDF-1.4"],
+  ["settings that disagree with the profile", "Settings.json", undefined],
+  ["an unfinished state file", "QA State/qa-state.pending", "{"],
+])(
+  "a folder with %s is still refused and never offered an empty start",
+  async (_name, file, text) => {
+    const h = await packagedLaunch({
+      snapshot: earlier(),
+      response: 0,
+      prepare: (program, profile) => {
+        usedElsewhere(profile);
+        const target = path.join(program, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(
+          target,
+          text ?? schema.toSettingsJson(normalizeConfig({ ...DEFAULT, sources: [], dueDay: 20 })),
+        );
+      },
+    });
+    expect(h.ask).not.toHaveBeenCalled();
+    expect(h.error).toHaveBeenCalledTimes(1);
+    expect(h.error.mock.calls[0]![1]).toMatch(/Reason: QA_[A-Z_]+\n/);
+    expect(h.live.size).toBe(0);
+    expect(fs.existsSync(path.join(h.program, "QA State", "qa-state.json"))).toBe(false);
+  },
+);
+
+it("a replaced folder at the same path sets the deleted folder's private cache aside intact", async () => {
+  const h = await packagedLaunch({
+    prepare: (program, profile) => {
+      const cache = path.join(profile, "QA Profiles", locations(program).cacheKey);
+      fs.mkdirSync(cache, { recursive: true });
+      fs.writeFileSync(path.join(cache, "earlier"), "retained");
+    },
+  });
+  expect(h.error).not.toHaveBeenCalled();
+  const profiles = path.join(h.profile, "QA Profiles"),
+    key = locations(h.program).cacheKey;
+  expect(fs.readdirSync(path.join(profiles, key))).toEqual([]);
+  const kept = fs.readdirSync(profiles).filter((name) => name.startsWith(`${key}.previous-`));
+  expect(kept).toHaveLength(1);
+  expect(fs.readFileSync(path.join(profiles, kept[0]!, "earlier"), "utf8")).toBe("retained");
 });
 
 it("actual packaged preload omits experimental capture while preserving fixed state, reader, catalog and clean-flush APIs", () => {

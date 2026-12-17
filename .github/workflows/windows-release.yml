@@ -66,7 +66,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          function Open-And-Close($folder, $profile) {
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          function Open-And-Close($folder, $profile, [switch]$StartEmpty) {
             $exe = Join-Path $folder 'CT QA Manager.exe'
             $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
             $expectedTitle = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
@@ -74,16 +75,28 @@ jobs:
             $process = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`"" -PassThru
             try {
               $ready = $false
+              $asked = $false
               for ($i = 0; $i -lt 45; $i++) {
                 Start-Sleep -Seconds 1
                 $process.Refresh()
                 if ($process.HasExited) { throw 'Packaged app exited during startup.' }
+                if ($StartEmpty -and !$asked) {
+                  if ($process.MainWindowHandle -eq 0) { continue }
+                  if ($process.MainWindowTitle -eq 'Error') { throw 'A fresh copy was refused instead of offering an empty library.' }
+                  $name = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Start with an empty library')
+                  $button = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $name)
+                  if (!$button) { continue }
+                  if (Test-Path (Join-Path $folder 'QA State')) { throw 'A fresh copy wrote state before the choice was made.' }
+                  $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                  $asked = $true
+                  continue
+                }
                 if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
                   $ready = $true
                   break
                 }
               }
-              if (!$ready) { throw 'Packaged app did not create its window and portable state.' }
+              if (!$ready) { throw "Packaged app did not create its window and portable state. Window: '$($process.MainWindowTitle)'. Empty start chosen: $asked." }
               if (!$process.CloseMainWindow()) { throw 'Packaged app did not accept normal close.' }
               if (!$process.WaitForExit(30000)) { throw 'Packaged app did not finish clean shutdown.' }
               if ($process.ExitCode -ne 0) { throw 'Packaged app exited with an error.' }
@@ -107,6 +120,14 @@ jobs:
             $generated = Join-Path $folder $name
             if (Test-Path -LiteralPath $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
           }
+          # A new download on a PC whose earlier program folder was used, then deleted.
+          $fresh = Join-Path $env:RUNNER_TEMP 'CTQA new download/program'
+          New-Item -ItemType Directory -Path (Split-Path $fresh) -Force | Out-Null
+          Copy-Item -LiteralPath $folder -Destination $fresh -Recurse
+          $third = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one') -StartEmpty
+          if ($third -eq $first) { throw 'An empty library reused the earlier workspace identity.' }
+          $reopened = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one')
+          if ($reopened -ne $third) { throw 'The empty library did not reopen as the same workspace.' }
       - name: Zip and upload the Windows folder
         if: ${{ !inputs.diagnostics_only }}
         shell: pwsh

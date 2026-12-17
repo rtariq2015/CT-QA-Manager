@@ -19,7 +19,9 @@ const APP_SCHEME = "ctqa";
 const APP_HOST = "app";
 const APP_URL = `${APP_SCHEME}://${APP_HOST}/`;
 const portable = require("./portable-location.cjs");
-let qaStore, appSession, mainWindow, migrationWindow;
+let qaStore, appSession, mainWindow, migrationWindow, qaFailure;
+// Codes only: messages can contain folder paths or report names.
+const failureCode = (error) => /^QA_[A-Z_]+$/.test(error?.message) ? error.message : /^[A-Z][A-Z0-9_]+$/.test(error?.code) ? error.code : "QA_STARTUP_FAILED";
 const programRoot = () => app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData");
 const qaSetupJournalPath = () => path.join(app.isPackaged ? path.join(programRoot(), "QA State") : app.getPath("userData"), "ctqa-setup-journal.json");
 async function getQaStore() {
@@ -27,7 +29,7 @@ async function getQaStore() {
     const schema = await import("./unit-schema.mjs");
     const root = programRoot();
     qaStore = portable.createQaState({ programRoot: root, schema,
-      nativeText: () => settingsStore.read(), hasLibrary: () => catalog.reports(APP_URL).length > 0,
+      nativeText: () => settingsStore.read(), hasLibrary: () => catalog.reports(APP_URL).length > 0, libraryDirectory: libraryRoot,
       pending: () => fs.existsSync(qaSetupJournalPath()) || (!fs.existsSync(path.join(root, "QA State", "qa-state.json")) && fs.existsSync(path.join(app.getPath("userData"), "ctqa-setup-journal.json"))),
       beforeCreate: () => {
         if (!app.isPackaged) return;
@@ -822,9 +824,26 @@ for (const [channel, kind] of [["ctqa:readQaState", "read"], ["ctqa:compareQaSta
   handleAppMessage(channel, (event, ...args) => qaMessage(event, kind, args));
   if (typeof ipcMain.on === "function") ipcMain.on(channel, (event, ...args) => {
     qaMessage(event, kind, args).then((value) => { event.returnValue = { ok: true, value }; }, (error) => {
+      qaFailure = failureCode(error);
       event.returnValue = { ok: false, code: /^QA_[A-Z_]+$/.test(error.message) ? error.message : "QA_STATE_IO" };
     });
   });
+}
+
+// A freshly extracted copy on a PC that already used the program elsewhere. Nothing in
+// this folder is at risk, so the person decides; the earlier profile stays untouched.
+async function confirmEmptyStart() {
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    title: "CT QA Manager",
+    message: "This copy has no saved reports or settings",
+    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder, or copy QA Library, QA State and Settings.json from it into this folder. If the earlier folder was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
+    buttons: ["Start with an empty library", "Close"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
 }
 
 app.whenReady().then(async () => {
@@ -836,13 +855,21 @@ app.whenReady().then(async () => {
   protocol.handle(APP_SCHEME, serveApp);
   if (app.isPackaged) {
     const store = await getQaStore();
+    const cache = path.join(app.getPath("userData"), "QA Profiles", store.place.cacheKey);
     if (!store.read()) {
       migrationWindow = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.defaultSession } });
       await migrationWindow.loadURL(`${APP_URL}qa-bootstrap`);
       const snapshot = await migrationWindow.webContents.executeJavaScript(`(() => { const values = {}; for (const key of ${JSON.stringify(portable.KEYS)}) values[key] = localStorage.getItem(key); return {values, journalPending: Boolean(localStorage.getItem("qa-settings-preimage-v2")), cacheKey: localStorage.getItem("qa-portable-cache-root")}; })()`);
-      store.bootstrap(snapshot);
+      try { store.bootstrap(snapshot); }
+      catch (error) {
+        // Filesystem errors, and any folder holding saved work, still stop here.
+        if (error.code || !store.blank()) throw error;
+        if (!(await confirmEmptyStart())) { migrationWindow.destroy(); migrationWindow = undefined; app.quit(); return; }
+        store.startEmpty();
+      }
+      // A replaced folder at the same path must not reopen or overwrite the old folder's cache.
+      if (fs.existsSync(cache)) fs.renameSync(cache, `${cache}.previous-${randomUUID()}`);
     }
-    const cache = path.join(app.getPath("userData"), "QA Profiles", store.place.cacheKey);
     fs.mkdirSync(cache, { recursive: true });
     appSession = session.fromPath(cache);
     appSession.protocol.handle(APP_SCHEME, serveApp);
@@ -852,10 +879,11 @@ app.whenReady().then(async () => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow().catch(() => dialog.showErrorBox("CT QA Manager", "Saved QA state could not be opened; original data is retained."));
   });
-}).catch(() => {
+}).catch((error) => {
   migrationWindow?.destroy(); migrationWindow = undefined;
   mainWindow?.destroy(); mainWindow = undefined;
-  dialog.showErrorBox("CT QA Manager", "Saved QA state could not be verified. Original profile and library were retained; resolve pending recovery or storage access before reopening. No empty library was initialized.");
+  const code = failureCode(error);
+  dialog.showErrorBox("CT QA Manager", `The saved reports and settings in this folder could not be verified, so the program did not open. Your existing files were kept.\n\nReason: ${code === "QA_BOOTSTRAP_FAILED" && qaFailure || code}\n\nKeep this folder as it is and include the reason when you report this.`);
   app.quit();
 });
 
