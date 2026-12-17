@@ -81,7 +81,7 @@ function nativeHandlers(
   config: UnitConfig,
   options: {
     enumerate?: () => Promise<EnumeratedScan>;
-    realpath?: (p: string) => string;
+    realpath?: (p: string) => string | Promise<string>;
   } = {},
 ) {
   let text = buildSettingsJson(config);
@@ -184,4 +184,44 @@ it("retains provisional overlaps but blocks native scans including canonical ali
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+it("refuses a shared folder as soon as the other scanner's path can be reached again", async () => {
+  const c = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
+  const source = c.sources[0]!;
+  let online = false,
+    opened = 0;
+  const native = nativeHandlers(c, {
+    // Both scanners lead to one real folder, which is visible only while B can be reached.
+    realpath: async (p) => {
+      if (p === "/synthetic/b" && !online) throw new Error("SYNTHETIC_OFFLINE");
+      return "/synthetic/shared";
+    },
+    enumerate: async () => {
+      opened++;
+      return { total: 100, next: async () => ({ done: false }) };
+    },
+  });
+  const call = (name: string, argument: Source | string) =>
+    native.handlers[name]!(native.event, argument);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const scan = await call("ctqa:startFolderScan", source);
+  await call("ctqa:nextFolderBatch", scan.id!);
+  await settle();
+  // B returns while A is being read.
+  online = true;
+  await call("ctqa:nextFolderBatch", scan.id!).catch(() => {});
+  await settle();
+  await expect(call("ctqa:nextFolderBatch", scan.id!)).rejects.toThrow(/ownership/i);
+  await call("ctqa:endFolderScan", scan.id!);
+
+  // B returns between two scans: the next one is refused before it opens the folder.
+  online = false;
+  await call("ctqa:testFolder", source).catch(() => {});
+  await call("ctqa:testFolder", source);
+  await settle();
+  online = true;
+  opened = 0;
+  await expect(call("ctqa:startFolderScan", source)).rejects.toThrow(/ownership/i);
+  expect(opened).toBe(0);
 });

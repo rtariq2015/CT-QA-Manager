@@ -363,7 +363,7 @@ async function openSourceFolder(source, open) {
   }
 }
 
-async function bindingConfig(binding = {}, suppliedSource) {
+async function bindingConfig(binding = {}, suppliedSource, { starting = false } = {}) {
   if (suppliedSource && (!binding.sourceId || !binding.unitId || !binding.bindingRevision))
     throw new Error(
       "A persisted source ID, unit and revision are required before native folder access",
@@ -404,7 +404,8 @@ async function bindingConfig(binding = {}, suppliedSource) {
     const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
     const [actual, ...otherPaths] = await Promise.all([
       realFolder(source.path, { fresh: true }),
-      ...others.map((other) => realFolder(other.path)),
+      // Before a folder is opened, wait for every other folder: two scanners must not share one.
+      ...others.map((other) => realFolder(other.path, { fresh: starting })),
     ]);
     if (settingsStore.read() !== text)
       throw new Error("Settings changed during binding validation");
@@ -467,7 +468,7 @@ function captureRequester(event) {
 handleAppMessage("ctqa:testFolder", async (_e, source) => {
   const requester = captureRequester(_e);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source);
+  await bindingConfig(binding, source, { starting: true });
   requester.check();
   const result = await openSourceFolder(source, async (p) => {
     await fs.promises.readdir(p);
@@ -480,7 +481,7 @@ handleAppMessage("ctqa:testFolder", async (_e, source) => {
 handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   const requester = captureRequester(event);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source);
+  await bindingConfig(binding, source, { starting: true });
   requester.check();
   const owner = event.sender;
   const previous = folderScans.get(owner);

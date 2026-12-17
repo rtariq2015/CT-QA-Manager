@@ -118,7 +118,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       saved = 0,
       unsaved = 0,
       unchanged = 0;
-    const issueIds = new Set<string>();
+    const issueIds = new Set<string>(),
+      issuePaths: string[] = [];
     const progress = () => setConnection({ done: ok + bad + skipped + unchanged, failed: bad });
     log("info", "folder", `Opened folder "${folder}" (${kind}): ${total} PDFs found`);
     setConnection({
@@ -158,6 +159,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                   issue.code,
                 ]);
           issueIds.add(id);
+          issuePaths.push(issue.relativePath);
           addFailedImport({
             id,
             binding: { ...binding, relativePath: issue.relativePath },
@@ -226,7 +228,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     }
     const summary = scan.finish(total);
     // Only a configured native scan checks every file in the folder.
-    if (beforeDecision && source?.id) keepSourceIssues(source.id, issueIds);
+    if (beforeDecision && source?.id) keepSourceIssues(source.id, issueIds, issuePaths);
     if (currentBinding(binding)) markFolderOpened(folder, kind, ok + unchanged, source);
     log(
       bad || unsaved ? "warning" : "success",

@@ -144,11 +144,35 @@ it("clears only the rescanned folder's resolved warnings", () => {
     issue("session-pdf", "source-a", { original: new File(["x"], "x.pdf") }),
   ];
   act(() => all.forEach((entry) => result.current.addFailedImport(entry)));
-  act(() => result.current.keepSourceIssues("source-a", new Set(["still-there"])));
+  act(() => result.current.keepSourceIssues("source-a", new Set(["still-there"]), []));
   expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual([
     "other-folder",
     "preserved-pdf",
     "session-pdf",
     "still-there",
   ]);
+});
+
+it("keeps warnings from a subfolder the scan could not read", () => {
+  const { result } = renderHook(() => useQa(), { wrapper });
+  const files = [
+    "2026/June/held.pdf",
+    "2026\\June\\held.pdf",
+    "2026/June 2/resolved.pdf",
+    "2026/resolved.pdf",
+  ];
+  act(() =>
+    files.forEach((relativePath) =>
+      result.current.addFailedImport({
+        id: relativePath,
+        fileName: "synthetic.pdf",
+        at: "2026-12-16T12:00:00Z",
+        code: "archive-integrity",
+        archived: false,
+        binding: { sourceId: "source-a", relativePath },
+      }),
+    ),
+  );
+  act(() => result.current.keepSourceIssues("source-a", new Set(), ["2026/June", "2026\\June"]));
+  expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual(files.slice(0, 2).sort());
 });

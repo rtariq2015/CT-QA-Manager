@@ -15,6 +15,7 @@ import { nativeFolderHarness } from "@/test/native-folder-harness";
 const state = vi.hoisted(() => ({
   config: null as UnitConfig | null,
   failed: vi.fn(),
+  keepIssues: vi.fn(),
   imported: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -29,7 +30,7 @@ vi.mock("@/lib/qa-store", () => ({
     classifyReport: vi.fn(),
     addReport: vi.fn(),
     addFailedImport: state.failed,
-    keepSourceIssues: vi.fn(),
+    keepSourceIssues: state.keepIssues,
   }),
 }));
 vi.mock("@/lib/qa-pdf", () => ({ importQaPdf: state.imported }));
@@ -41,6 +42,7 @@ afterEach(() => {
   localStorage.clear();
   pauseImports();
   state.failed.mockClear();
+  state.keepIssues.mockClear();
   state.imported.mockClear();
   state.toastError.mockClear();
   vi.restoreAllMocks();
@@ -87,6 +89,45 @@ it("caller reports an accessible but unverifiable root with the native refusal t
       expect.stringMatching(/could not be verified/i),
     );
     expect(state.toastError.mock.calls[0]?.[0]).not.toContain(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+it("names the subfolder it could not read, so that folder's warnings are kept", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ctqa-unread-caller-"));
+  try {
+    const blocked = path.join(fs.realpathSync(dir), "2026", "June");
+    fs.mkdirSync(blocked, { recursive: true });
+    fs.writeFileSync(path.join(blocked, "held.pdf"), "%PDF SYNTHETIC HELD");
+    const unit = newUnit("Synthetic Drive", "drive"),
+      source = newSource(unit, dir),
+      config = normalizeConfig({
+        ...DEFAULT,
+        schemaVersion: 2,
+        units: [unit],
+        sources: [source],
+        assignments: {},
+      });
+    state.config = config;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
+    resumeImports(config);
+    const native = nativeFolderHarness(config),
+      promises: typeof import("node:fs/promises") = require("node:fs/promises"),
+      readdir = promises.readdir as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(promises, "readdir").mockImplementation((async (...args: unknown[]) => {
+      if (args[0] === blocked) throw Object.assign(new Error("SYNTHETIC"), { code: "EACCES" });
+      return readdir(...args);
+    }) as unknown as typeof promises.readdir);
+    (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop = {
+      startFolderScan: native.start,
+      nextFolderBatch: native.next,
+      endFolderScan: async (id: string) => native.end(id),
+    };
+    const { result } = renderHook(() => useFolderReader());
+    await act(async () => result.current.connectAll());
+    expect(state.keepIssues).toHaveBeenCalledExactlyOnceWith(source.id, expect.any(Set), [
+      path.join("2026", "June"),
+    ]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

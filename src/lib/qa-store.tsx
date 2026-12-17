@@ -92,8 +92,15 @@ interface Store {
   pending: Report[];
   failedImports: FailedImport[];
   addFailedImport: (failure: FailedImport) => void;
-  /** After a complete folder scan, drops that folder's warnings which no longer apply. */
-  keepSourceIssues: (sourceId: string, current: ReadonlySet<string>) => void;
+  /**
+   * After a complete folder scan, drops that folder's warnings which no longer apply. Warnings
+   * below a path in `unread` stay, because that part of the folder was not checked.
+   */
+  keepSourceIssues: (
+    sourceId: string,
+    current: ReadonlySet<string>,
+    unread: readonly string[],
+  ) => void;
   markFailedImportReviewed: (failure: FailedImport) => Promise<void>;
   file: (id: string, type: ReportType) => Promise<boolean>;
   catalogReadyForScan: boolean;
@@ -242,14 +249,17 @@ export function QaProvider({ children }: { children: ReactNode }) {
     [setFailedImports],
   );
   const keepSourceIssues = useCallback(
-    (sourceId: string, current: ReadonlySet<string>) => {
+    (sourceId: string, current: ReadonlySet<string>, unread: readonly string[]) => {
+      const unchecked = (file: string) =>
+        unread.some((path) => file.startsWith(path) && /^[\\/]/.test(file.slice(path.length)));
       // Preserved PDFs and recovery warnings are never cleared by a scan.
       const resolved = (entry: FailedImport) =>
         entry.binding?.sourceId === sourceId &&
         !entry.archived &&
         !entry.recovery &&
         !entry.original &&
-        !current.has(entry.id);
+        !current.has(entry.id) &&
+        !unchecked(entry.binding.relativePath ?? "");
       if (failuresRef.current.some(resolved))
         setFailedImports((entries) => entries.filter((entry) => !resolved(entry)));
     },
