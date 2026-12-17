@@ -138,6 +138,12 @@ jobs:
           if ($third -eq $first) { throw 'An empty library reused the earlier workspace identity.' }
           $reopened = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one')
           if ($reopened -ne $third) { throw 'The empty library did not reopen as the same workspace.' }
+          # The same folder deleted and downloaded again to the same location.
+          Remove-Item -LiteralPath $fresh -Recurse -Force
+          Copy-Item -LiteralPath $folder -Destination $fresh -Recurse
+          $fourth = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one') -StartEmpty
+          if ($fourth -eq $third) { throw 'A replaced folder reused the deleted workspace identity.' }
+          if (@(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'CTQA machine one/QA Profiles') -Filter '*.previous-*').Count -ne 1) { throw 'The deleted folder cache was not kept aside.' }
       - name: Zip and upload the Windows folder
         if: ${{ !inputs.diagnostics_only }}
         shell: pwsh

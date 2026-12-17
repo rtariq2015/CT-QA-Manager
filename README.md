@@ -28,7 +28,7 @@ The new **QA State/qa-state.json** holds portable application state and availabl
 
 The updater checks the installed Electron version. Use the full Windows ZIP if the runtime changes.
 
-**Do not delete the earlier program folder when you download the full ZIP.** Your **QA Library**, **QA State** and **Settings.json** are inside it. Close the program, then copy those three items into the new folder before you open it. If a new folder has no saved reports and the program was used on this PC before, it asks whether to start with an empty library.
+**Do not delete the earlier program folder when you download the full ZIP.** Your **QA Library**, **QA State** and **Settings.json** are inside it. Close the program, then copy those three items into the new folder before you open it. If the earlier folder has no **QA State**, keep using that folder and update it with the Update ZIP. If a new folder has no saved reports and the program was used on this PC before, it asks whether to start with an empty library.
 
 ## Copy scanner settings
 

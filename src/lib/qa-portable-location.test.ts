@@ -648,21 +648,44 @@ it.each([
   },
 );
 
-it("a replaced folder at the same path sets the deleted folder's private cache aside intact", async () => {
-  const h = await packagedLaunch({
-    prepare: (program, profile) => {
-      const cache = path.join(profile, "QA Profiles", locations(program).cacheKey);
-      fs.mkdirSync(cache, { recursive: true });
-      fs.writeFileSync(path.join(cache, "earlier"), "retained");
-    },
-  });
-  expect(h.error).not.toHaveBeenCalled();
-  const profiles = path.join(h.profile, "QA Profiles"),
-    key = locations(h.program).cacheKey;
+const replacedFolder = (program: string, profile: string) => {
+  const cache = path.join(profile, "QA Profiles", locations(program).cacheKey);
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(path.join(cache, "earlier"), "retained");
+};
+
+it("a replaced folder at the same path asks, then sets the deleted folder's private cache aside intact", async () => {
+  const closed = await packagedLaunch({ prepare: replacedFolder });
+  expect(closed.ask).toHaveBeenCalledTimes(1);
+  expect(closed.live.size).toBe(0);
+  const profiles = path.join(closed.profile, "QA Profiles"),
+    key = locations(closed.program).cacheKey;
+  // Close leaves everything in place for a folder restored from the Recycle Bin.
+  expect(fs.readdirSync(profiles)).toEqual([key]);
+  expect(fs.existsSync(path.join(closed.program, "QA State"))).toBe(false);
+  const opened = await packagedLaunch({ base: closed.base, response: 0 });
+  expect(opened.error).not.toHaveBeenCalled();
+  expect(opened.live.size).toBe(1);
   expect(fs.readdirSync(path.join(profiles, key))).toEqual([]);
   const kept = fs.readdirSync(profiles).filter((name) => name.startsWith(`${key}.previous-`));
   expect(kept).toHaveLength(1);
   expect(fs.readFileSync(path.join(profiles, kept[0]!, "earlier"), "utf8")).toBe("retained");
+});
+
+it("a cache that cannot be set aside stops before any new state and is retried on the next start", async () => {
+  const nativeFs = require("node:fs") as typeof import("node:fs");
+  const rename = vi.spyOn(nativeFs, "renameSync").mockImplementationOnce(() => {
+    throw Object.assign(new Error("C:\\private\\path is locked"), { code: "EBUSY" });
+  });
+  const locked = await packagedLaunch({ response: 0, prepare: replacedFolder });
+  rename.mockRestore();
+  expect(locked.error.mock.calls[0]![1]).toContain("Reason: EBUSY\n");
+  expect(locked.error.mock.calls[0]![1]).not.toContain("private");
+  expect(fs.existsSync(path.join(locked.program, "QA State"))).toBe(false);
+  const retried = await packagedLaunch({ base: locked.base, response: 0 });
+  expect(retried.ask).toHaveBeenCalledTimes(1);
+  expect(retried.error).not.toHaveBeenCalled();
+  expect(retried.live.size).toBe(1);
 });
 
 it("actual packaged preload omits experimental capture while preserving fixed state, reader, catalog and clean-flush APIs", () => {

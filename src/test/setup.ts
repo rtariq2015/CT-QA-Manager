@@ -1,4 +1,15 @@
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import "@testing-library/jest-dom/vitest";
+
+// Folder-identity checks refuse a parent that changes while it is read. Give each worker
+// its own temp parent so fixtures made by other workers cannot change it mid-check.
+const workerTemp = path.join(tmpdir(), `ctqa-vitest-${process.env["VITEST_POOL_ID"] ?? "0"}`);
+if (path.basename(tmpdir()) !== path.basename(workerTemp)) {
+  fs.mkdirSync(workerTemp, { recursive: true });
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = workerTemp;
+}
 
 // Model the supported secure-browser Web Locks contract for jsdom provider tests.
 // Actual platform availability/refusal is tested separately; no runtime claim.

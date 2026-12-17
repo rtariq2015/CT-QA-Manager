@@ -21,9 +21,16 @@ const APP_URL = `${APP_SCHEME}://${APP_HOST}/`;
 const portable = require("./portable-location.cjs");
 let qaStore, appSession, mainWindow, migrationWindow, qaFailure;
 // Codes only: messages can contain folder paths or report names.
-const failureCode = (error) => /^QA_[A-Z_]+$/.test(error?.message) ? error.message : /^[A-Z][A-Z0-9_]+$/.test(error?.code) ? error.code : "QA_STARTUP_FAILED";
+const failureCode = (error) => error instanceof SyntaxError ? "QA_DATA_UNREADABLE" : /^QA_[A-Z_]+$/.test(error?.message) ? error.message : /^[A-Z][A-Z0-9_]+$/.test(error?.code) ? error.code : "QA_STARTUP_FAILED";
 const programRoot = () => app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData");
 const qaSetupJournalPath = () => path.join(app.isPackaged ? path.join(programRoot(), "QA State") : app.getPath("userData"), "ctqa-setup-journal.json");
+const profileCache = () => path.join(app.getPath("userData"), "QA Profiles", portable.locations(programRoot()).cacheKey);
+// A replaced folder at the same path must not reopen or overwrite the old folder's cache.
+// Runs before the new document is written, so a failure is retried on the next start.
+function setAsideCache() {
+  const cache = profileCache();
+  if (fs.existsSync(cache)) fs.renameSync(cache, `${cache}.previous-${randomUUID()}`);
+}
 async function getQaStore() {
   if (!qaStore) {
     const schema = await import("./unit-schema.mjs");
@@ -38,6 +45,7 @@ async function getQaStore() {
         if (fs.existsSync(file)) { if (fs.readFileSync(file, "utf8") !== value) throw new Error("QA_MIGRATION_SOURCE_BOUND"); }
         else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, value, { flag: "wx", mode: 0o600 }); }
         if (fs.readFileSync(file, "utf8") !== value) throw new Error("QA_MIGRATION_READBACK");
+        setAsideCache();
       },
     });
   }
@@ -837,7 +845,7 @@ async function confirmEmptyStart() {
     type: "question",
     title: "CT QA Manager",
     message: "This copy has no saved reports or settings",
-    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder, or copy QA Library, QA State and Settings.json from it into this folder. If the earlier folder was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
+    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder, or copy QA Library, QA State and Settings.json from it into this folder. If it has no QA State folder, keep using the earlier folder. If it was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
     buttons: ["Start with an empty library", "Close"],
     defaultId: 1,
     cancelId: 1,
@@ -855,20 +863,26 @@ app.whenReady().then(async () => {
   protocol.handle(APP_SCHEME, serveApp);
   if (app.isPackaged) {
     const store = await getQaStore();
-    const cache = path.join(app.getPath("userData"), "QA Profiles", store.place.cacheKey);
+    const cache = profileCache();
     if (!store.read()) {
       migrationWindow = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.defaultSession } });
       await migrationWindow.loadURL(`${APP_URL}qa-bootstrap`);
       const snapshot = await migrationWindow.webContents.executeJavaScript(`(() => { const values = {}; for (const key of ${JSON.stringify(portable.KEYS)}) values[key] = localStorage.getItem(key); return {values, journalPending: Boolean(localStorage.getItem("qa-settings-preimage-v2")), cacheKey: localStorage.getItem("qa-portable-cache-root")}; })()`);
-      try { store.bootstrap(snapshot); }
-      catch (error) {
-        // Filesystem errors, and any folder holding saved work, still stop here.
-        if (error.code || !store.blank()) throw error;
+      // A blank folder at a path used before was replaced, even when its profile still matches.
+      let replaced = store.blank() && fs.existsSync(cache);
+      if (!replaced) {
+        try { store.bootstrap(snapshot); }
+        catch (error) {
+          // Filesystem errors, and any folder holding saved work, still stop here.
+          if (error.code || !store.blank()) throw error;
+          replaced = true;
+        }
+      }
+      if (replaced) {
         if (!(await confirmEmptyStart())) { migrationWindow.destroy(); migrationWindow = undefined; app.quit(); return; }
+        setAsideCache();
         store.startEmpty();
       }
-      // A replaced folder at the same path must not reopen or overwrite the old folder's cache.
-      if (fs.existsSync(cache)) fs.renameSync(cache, `${cache}.previous-${randomUUID()}`);
     }
     fs.mkdirSync(cache, { recursive: true });
     appSession = session.fromPath(cache);
