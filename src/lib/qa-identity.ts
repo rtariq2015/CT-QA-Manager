@@ -98,17 +98,24 @@ export function headerUnitEvidence(
 ): PrintedUnitEvidence[] {
   return headerIdentityEvidence(pages, "vb").printed;
 }
-/** A second table beside the scanner's can share a row. Only the first two cells are its own. */
-function ownCells(line: string, [first = "", second = ""]: string[] = []) {
-  const label =
-    /^(?:Product[ \t\u00a0]+Name|(Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID))[ \t\u00a0]*(:?)(.*)$/i.exec(
-      first,
-    );
-  if (!label || (label[1] && line.includes("|"))) return line;
-  // "Serial Number: 1" is complete. A label alone has its value in the next cell, unless that
-  // cell starts the other table.
-  if (label[3] || /[^\s:]\s*:(?:\s|$)/.test(second)) return label[1] && !label[2] ? line : first;
-  return `${first} ${second}`.trim();
+/**
+ * A second table beside the scanner's can share a row. A label keeps only its own value: the rest
+ * of its cell, or the next cell. Every serial number and system ID in the row is kept.
+ */
+function ownCells(line: string, cells: string[] = []) {
+  const product = /^Product[ \t\u00a0]+Name\b[ \t\u00a0]*:?(.*)$/.exec(cells[0] ?? "");
+  if (product) return product[1] ? cells[0]! : cells.slice(0, 2).join(" ");
+  const identifier = /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)[ \t\u00a0]*:(.*)$/i,
+    anyLabel = /[^\s:]\s*:(?:\s|$)/;
+  if (line.includes("|") || !identifier.test(cells[0] ?? "")) return line;
+  return cells
+    .flatMap((cell, i) => {
+      const label = identifier.exec(cell),
+        next = cells[i + 1] ?? "";
+      if (!label) return [];
+      return [label[1] || !next || anyLabel.test(next) ? cell : `${cell} ${next}`];
+    })
+    .join(" | ");
 }
 /** Supported leading product-header blocks and VA40 scanner bands at a page's top or bottom only. */
 export function headerIdentityEvidence(

@@ -269,6 +269,14 @@ it("confirms only stored PDFs it has checked, and none when the Inbox cannot be 
   fs.rmSync(f.inbox, { recursive: true });
   expect(await native.settled([f.id])).toEqual([]);
 });
+it("every action the window can ask for has a handler in the program", () => {
+  const read = (file: string) => fs.readFileSync(file, "utf8"),
+    main = read("electron/main.cjs"),
+    asked = [...read("electron/preload.cjs").matchAll(/invoke\("(ctqa:\w+)"/g)].map((m) => m[1]!);
+  expect(asked).toContain("ctqa:settledFailedImports");
+  expect(asked.filter((name) => !main.includes(`handleAppMessage("${name}"`))).toEqual([]);
+  expect(read("electron/preload.cjs")).toMatch(/\bsettledFailedImports: \(ids\) =>/);
+});
 it("never settles a damaged stored PDF", async () => {
   const f = fixture();
   fs.writeFileSync(f.pdf, "SYNTHETIC replaced bytes");

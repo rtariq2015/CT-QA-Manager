@@ -161,6 +161,35 @@ it.each([
     expect(report.identity?.evidenceIncomplete).toBeUndefined();
   },
 );
+it("keeps every serial number and system ID printed in one row", () => {
+  const found = (line: string, cells?: string[]) => {
+    const { printed, evidenceIncomplete } = headerIdentityEvidence(
+      [
+        {
+          page: 1,
+          lines: ["Product Name SOMATOM Drive", line],
+          ...(cells ? { cells: [["Product Name SOMATOM Drive"], cells] } : {}),
+        },
+      ],
+      "vb",
+    );
+    return [printed.map((e) => `${e.kind} ${e.value}`), evidenceIncomplete];
+  };
+  const row = (...cells: string[]) => found(cells.join(" "), cells);
+  expect(row("Serial Number: 1", "System ID: 9")).toEqual([["serial 1", "systemId 9"], undefined]);
+  expect(row("Serial Number: 1", "Serial Number: 2")).toEqual([
+    ["serial 1", "serial 2"],
+    undefined,
+  ]);
+  expect(row("Serial Number:", "1", "City", "System ID:", "9")).toEqual([
+    ["serial 1", "systemId 9"],
+    undefined,
+  ]);
+  expect(row("Serial Number: 1", "System ID:")).toEqual([["serial 1"], true]);
+  const divided = "Serial Number: 1 | System ID: 9";
+  expect(found(divided, [divided])).toEqual([["serial 1", "systemId 9"], undefined]);
+  expect(found(divided, ["Serial Number: 1", "| System ID: 9"])).toEqual(found(divided));
+});
 it("reads a scanner line only at the top or bottom of a page, not in its text", () => {
   const line = "Example Imaging Center | SOMATOM X.cite | Serial Number: EXAMPLE-1",
     text = (n: number) => Array.from({ length: n }, (_, i) => `Text ${i}`),
