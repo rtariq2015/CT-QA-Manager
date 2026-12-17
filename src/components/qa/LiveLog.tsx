@@ -14,11 +14,7 @@ export const useConnection = () => useSyncExternalStore(subscribe, getConnection
 
 /** The scanner folders saved on the Settings page (the defaults until something is saved). */
 export function useConfiguredFolders(): Source[] {
-  const raw = useSyncExternalStore(subscribeSettings, savedSettings, () => null);
-  return useMemo(() => {
-    try { return raw ? normalizeConfig(JSON.parse(raw)).sources : DEFAULT.sources; }
-    catch { return DEFAULT.sources; }
-  }, [raw]);
+  return useQa().config.sources;
 }
 
 function savedSettings() {

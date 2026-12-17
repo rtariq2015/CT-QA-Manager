@@ -161,7 +161,10 @@ export function AppShell() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
             {SHORTCUTS.map(([k, d]) => [<dt key={k}><kbd className="rounded border bg-muted px-2 py-0.5 font-mono text-sm">{k}</kbd></dt>, <dd key={d}>{d}</dd>])}
           </dl>
-          <p className="text-sm text-muted-foreground">Filing keys work on the Review page.</p>
+          <p className="text-sm text-muted-foreground">
+            Focus the Review keyboard area to use filing, undo and queue keys. These keys are inactive
+            in dialogs, menus, form fields and PDF viewers.
+          </p>
         </DialogContent>
       </Dialog>
     </div>

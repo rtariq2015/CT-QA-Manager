@@ -1,0 +1,214 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentType, ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+type MockRoute = { component: ComponentType };
+const state = vi.hoisted(() => ({
+  build: vi.fn(),
+  csv: vi.fn(),
+  html: vi.fn(),
+  download: vi.fn(),
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  setBusy: vi.fn(),
+  log: vi.fn(),
+  usb: vi.fn(),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (options: MockRoute) => ({
+    ...options,
+    useSearch: () => ({}),
+    useNavigate: () => vi.fn(),
+  }),
+  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+}));
+vi.mock("@/lib/qa-store", () => {
+  const qa = {
+    reports: [
+      {
+        id: "synthetic",
+        scanner: "xcite",
+        date: "2026-12-15",
+        time: "07:00",
+        fileName: "synthetic.pdf",
+        type: "Daily",
+        suggested: "Daily",
+        originalUrl: "blob:synthetic",
+        source: "uploaded",
+        measurements: [],
+        printedStatus: "NOT OK",
+      },
+    ],
+    config: {
+      schemaVersion: 2,
+      units: [],
+      sources: [],
+      assignments: {},
+      days: "every",
+      dueDay: 10,
+      sync: "launch",
+    },
+    settingsReady: true,
+    overrides: {},
+    pending: [],
+    failedImports: [],
+    theme: "light",
+    compact: false,
+  };
+  return { useQa: () => qa };
+});
+vi.mock("@/components/qa/LiveLog", () => ({
+  useConnection: () => ({ state: "idle" }),
+  LiveLogView: () => null,
+}));
+vi.mock("@/components/qa/FolderExplorer", () => ({ FolderExplorer: () => null }));
+vi.mock("@/components/qa/useFolderReader", () => ({
+  picker: () => undefined,
+  useFolderReader: () => ({
+    busy: null,
+    setBusy: state.setBusy,
+    openFolder: vi.fn(),
+    inputEl: null,
+  }),
+}));
+vi.mock("@/lib/qa-library", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/qa-library")>()),
+  buildZip: state.build,
+  buildCsv: state.csv,
+  buildSummaryHtml: state.html,
+  download: state.download,
+}));
+vi.mock("@/lib/qa-portable", () => ({ buildUsbPackage: state.usb }));
+vi.mock("@/lib/qa-logger", () => ({ log: state.log }));
+vi.mock("sonner", () => ({
+  toast: { success: state.success, warning: state.warning, error: state.error },
+}));
+import { Route as ExportsRoute } from "@/routes/exports";
+import { Route as FoldersRoute } from "@/routes/folders";
+import { Route as SettingsRoute } from "@/routes/settings";
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+it.each(["reject", "partial", "complete", "download-throw"])(
+  "exports caller handles %s truthfully and releases busy state",
+  async (outcome) => {
+    if (outcome === "reject") state.build.mockRejectedValue(Error("SYNTHETIC packaging failure"));
+    else
+      state.build.mockResolvedValue({
+        zip: new Uint8Array([1]),
+        pdfs: outcome === "partial" ? 0 : 1,
+        omitted: outcome === "partial" ? 1 : 0,
+      });
+    if (outcome === "download-throw")
+      state.download.mockImplementation(() => {
+        throw Error("SYNTHETIC request denied");
+      });
+    const Component = (ExportsRoute as unknown as MockRoute).component;
+    render(<Component />);
+    fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Download ZIP" })).toBeEnabled());
+    if (outcome === "reject" || outcome === "download-throw") {
+      expect(state.error).toHaveBeenCalled();
+      expect(state.success).not.toHaveBeenCalled();
+      expect(state.warning).not.toHaveBeenCalled();
+    } else if (outcome === "partial") {
+      expect(state.warning).toHaveBeenCalledWith(
+        expect.stringContaining("0 verified PDFs included; 1 omitted"),
+      );
+      expect(state.success).not.toHaveBeenCalled();
+    } else
+      expect(state.success).toHaveBeenCalledWith(
+        expect.stringContaining("delivery is not confirmed"),
+      );
+  },
+);
+it("Folders ZIP fallback consumes actual omission counts instead of selected length", async () => {
+  state.build.mockResolvedValue({ zip: new Uint8Array([1]), pdfs: 0, omitted: 1 });
+  const Component = (FoldersRoute as unknown as MockRoute).component;
+  render(<Component />);
+  fireEvent.click(screen.getByRole("button", { name: /Save organized copy/ }));
+  await waitFor(() =>
+    expect(state.warning).toHaveBeenCalledWith(
+      expect.stringContaining("0 verified PDFs included; 1 omitted"),
+    ),
+  );
+  expect(state.setBusy).toHaveBeenLastCalledWith(null);
+  expect(state.log).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
+});
+it.each([
+  ["csv", "generate-throw"],
+  ["csv", "request-throw"],
+  ["csv", "success"],
+  ["html", "generate-throw"],
+  ["html", "request-throw"],
+  ["html", "success"],
+] as const)(
+  "standalone %s metadata export handles %s without a delivery claim",
+  (format, outcome) => {
+    const generate = format === "csv" ? state.csv : state.html;
+    generate.mockReturnValue("SYNTHETIC metadata-only export");
+    if (outcome === "generate-throw")
+      generate.mockImplementation(() => {
+        throw Error("SYNTHETIC private generation detail");
+      });
+    if (outcome === "request-throw")
+      state.download.mockImplementation(() => {
+        throw Error("SYNTHETIC private request detail");
+      });
+    const Component = (ExportsRoute as unknown as MockRoute).component;
+    render(<Component />);
+    const button = screen.getByRole("button", {
+      name: format === "csv" ? "Download CSV" : "Download summary",
+    });
+    expect(
+      screen.getByText(
+        format === "csv" ? /Metadata-only spreadsheet/ : /Metadata-only HTML summary/,
+      ),
+    ).toHaveTextContent("PDF inclusion is not checked");
+    expect(() => fireEvent.click(button)).not.toThrow();
+    expect(button).toBeEnabled();
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(state.success).not.toHaveBeenCalled();
+    expect(state.warning).not.toHaveBeenCalled();
+    expect(state.build).not.toHaveBeenCalled();
+    if (outcome === "success") expect(state.error).not.toHaveBeenCalled();
+    else
+      expect(state.error).toHaveBeenCalledWith(
+        `Could not prepare or request the ${format === "csv" ? "CSV" : "HTML"} metadata export. PDF inclusion and download delivery were not confirmed.`,
+      );
+    if (outcome === "generate-throw") expect(state.download).not.toHaveBeenCalled();
+    else
+      expect(state.download).toHaveBeenCalledWith(
+        format === "csv" ? "Report list.csv" : "Report Summary.html",
+        "SYNTHETIC metadata-only export",
+        format === "csv" ? "text/csv" : "text/html",
+      );
+  },
+);
+it.each(["reject", "success"])(
+  "portable caller %s releases state and makes no delivery claim",
+  async (outcome) => {
+    if (outcome === "reject") state.usb.mockRejectedValue(Error("SYNTHETIC package failure"));
+    else state.usb.mockResolvedValue(new Uint8Array([1]));
+    const Component = (SettingsRoute as unknown as MockRoute).component;
+    render(<Component />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Portable / USB" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Portable / USB" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download USB folders and shortcut" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Download USB folders and shortcut" }),
+      ).toBeEnabled(),
+    );
+    if (outcome === "reject") expect(state.error).toHaveBeenCalled();
+    else
+      expect(state.log).toHaveBeenCalledWith(
+        "info",
+        "settings",
+        expect.stringContaining("delivery not confirmed. No PDFs included"),
+      );
+  },
+);

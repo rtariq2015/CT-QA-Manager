@@ -1,0 +1,207 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import "pdfjs-dist/legacy/build/pdf.mjs";
+import { syntheticPdf } from "@/test/synthetic-pdf";
+import {
+  prepareQaPdf,
+  inspectPreparedPdf,
+  commitPreparedPdf,
+  discardPreparedPdf,
+  preparedDecisionReport,
+} from "./qa-pdf";
+import { assignment, newSource, newUnit, rememberPrintedIdentifier } from "./qa-identity";
+import { DEFAULT, normalizeConfig } from "./qa-settings";
+import { pauseImports, resumeImports, waitForImports } from "./qa-import-gate";
+import { triage } from "./qa-triage";
+vi.mock("./qa-pdf-worker", () => ({
+  default: pathToFileURL(
+    createRequire(import.meta.url).resolve("pdfjs-dist/legacy/build/pdf.worker.mjs"),
+  ).href,
+}));
+afterEach(() => {
+  pauseImports();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop;
+});
+function pdf(serial = "001-A", time = "6:17:02") {
+  const bytes = syntheticPdf([
+    "Product Name SOMATOM X.cite",
+    `Serial Number: ${serial}`,
+    "Summary",
+    `Noise (IEC Constancy) 08/01/2025 ${time} AM NOT OK`,
+    "Homogeneity (IEC Constancy) 08/01/2025 6:16:19 AM OK",
+    "2 Noise (IEC Constancy)",
+    "2.1.1 Body",
+    "Voltage 100 kV",
+    "Kernel Br40d",
+    "Result",
+    "Slice Results for System A [HU] Status",
+    "Tolerance: 6.83 ... 9.25",
+    "6 10.21 Out Tol.",
+  ]);
+  const file = new File([bytes], "same.pdf", { type: "application/pdf" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.slice().buffer });
+  return { file, bytes };
+}
+const actions = () => ({
+  classifyReport: triage,
+  addReport: vi.fn(triage),
+  addFailedImport: vi.fn(),
+});
+it("real local PDF.js preparation releases lease, preserves exact bytes/digest and printed exception; report-only decisions do not learn", async () => {
+  const unit = newUnit("Old Xcite", "xcite"),
+    config = normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 3,
+      units: [unit],
+      sources: [],
+      identifierMappings: [],
+      assignments: {},
+    }),
+    a = actions(),
+    f = pdf();
+  resumeImports(config);
+  const prepared = await prepareQaPdf(f.file, a);
+  await waitForImports(100);
+  expect(a.addReport).not.toHaveBeenCalled();
+  expect(prepared.report.printedStatus).toBe("NOT OK");
+  expect(prepared.digest).toBe(createHash("sha256").update(f.bytes).digest("hex"));
+  expect(prepared.report.identity?.printed[0]).toMatchObject({
+    value: "001-A",
+    page: 1,
+    model: "xcite",
+  });
+  expect((await inspectPreparedPdf(prepared)).requiresConfirmation).toBe(true);
+  const decision = preparedDecisionReport(prepared, config, unit.id),
+    next = assignment(config, decision, unit.id);
+  expect(next.identifierMappings).toEqual([]);
+  resumeImports(next);
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:synthetic"),
+    revokeObjectURL: vi.fn(),
+  });
+  const result = await commitPreparedPdf(prepared, a, unit.id);
+  expect(result.report.id).toBe(decision.id);
+  expect(result.report.printedStatus).toBe("NOT OK");
+  expect(result.report.needsReview).toBe(true);
+  expect(result.report.measurements.length).toBeGreaterThan(0);
+  expect(result.report.measurements[0]).toMatchObject({
+    value: 10.21,
+    lower: 6.83,
+    upper: 9.25,
+    kv: 100,
+  });
+  const other = await prepareQaPdf(pdf("001-A", "6:18:02").file, a);
+  expect((await inspectPreparedPdf(other)).requiresConfirmation).toBe(true);
+  discardPreparedPdf(prepared);
+  discardPreparedPdf(other);
+});
+it("strict explicit remember maps next PDF uniquely; mutable display evidence and stale source cannot authorize commit", async () => {
+  const unit = newUnit("Same", "xcite"),
+    otherUnit = newUnit("Same", "xcite"),
+    source = newSource(unit, "/synthetic/a");
+  const config = normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 3,
+      units: [unit, otherUnit],
+      sources: [source],
+      identifierMappings: [],
+      assignments: {},
+    }),
+    a = actions();
+  resumeImports(config);
+  const f = pdf("00-NEW"),
+    prepared = await prepareQaPdf(f.file, a),
+    report = preparedDecisionReport(prepared, config, unit.id);
+  let next = rememberPrintedIdentifier(
+    config,
+    report,
+    unit.id,
+    report.identity!.printed[0]!,
+    "2026-12-16T00:00:00.000Z",
+    [],
+  );
+  next = assignment(next, report, unit.id);
+  resumeImports(next);
+  expect(next.identifierMappings[0]?.provenance).toMatchObject({
+    kind: "printed-confirmed",
+    contentDigest: prepared.digest,
+    page: 1,
+  });
+  const second = await prepareQaPdf(pdf("00-NEW", "6:19:02").file, a);
+  expect((await inspectPreparedPdf(second)).resolution.unitId).toBe(unit.id);
+  expect((await inspectPreparedPdf(second)).requiresConfirmation).toBe(false);
+  const binding = { unitId: unit.id, sourceId: source.id!, bindingRevision: 1 };
+  const bound = await prepareQaPdf(f.file, a, undefined, binding);
+  bound.report.scanner = "drive";
+  bound.report.identity!.printed[0]!.value = "forged";
+  expect(preparedDecisionReport(bound, next, unit.id).scanner).toBe("xcite");
+  resumeImports({ ...next, sources: [{ ...source, bindingRevision: 2 }] });
+  await expect(commitPreparedPdf(bound, a, unit.id)).rejects.toThrow(/binding changed/);
+  expect(a.addReport).not.toHaveBeenCalled();
+  discardPreparedPdf(bound);
+  discardPreparedPdf(prepared);
+  discardPreparedPdf(second);
+});
+it("reconciles unchanged unassigned native catalog before assignment, retaining ID, printed data and archive bytes", async () => {
+  const fs = await import("node:fs"),
+    path = await import("node:path"),
+    os = await import("node:os");
+  const { createCatalog } = createRequire(import.meta.url)("../../electron/catalog.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ctqaE2-catalog-"));
+  const unit = newUnit("Xcite", "xcite");
+  let config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [unit],
+    sources: [],
+    identifierMappings: [],
+    assignments: {},
+  });
+  resumeImports(config);
+  const input = pdf("CAT-00"),
+    a = actions(),
+    initial = await prepareQaPdf(input.file, a);
+  const raw = { ...initial.report, id: "r42", contentDigest: initial.digest },
+    archive = path.join(root, "old.pdf");
+  fs.writeFileSync(archive, input.bytes);
+  const catalog = createCatalog(() => root);
+  catalog.save({ reportId: raw.id, report: raw, target: archive, bytes: input.bytes });
+  const metadata = path.join(
+      root,
+      ".catalog",
+      createHash("sha256").update("r42").digest("hex") + ".json",
+    ),
+    before = fs.readFileSync(metadata);
+  const saveCopy = vi.fn();
+  Object.assign(window, {
+    ctqaDesktop: {
+      listCatalog: async () => catalog.reports("ctqa://app/"),
+      resolveImport: async (r: typeof raw, source?: string) =>
+        catalog.importCandidate(r, config.assignments, "ctqa://app/", source),
+      saveCopy,
+    },
+  });
+  try {
+    expect((await inspectPreparedPdf(initial)).requiresConfirmation).toBe(true);
+    const decided = preparedDecisionReport(initial, config, unit.id);
+    expect(decided.id).toBe("r42");
+    config = assignment(config, decided, unit.id);
+    resumeImports(config);
+    localStorage.setItem("qa-filings", '{"r42":"Monthly"}');
+    const result = await commitPreparedPdf(initial, a, unit.id);
+    expect(result.report.id).toBe("r42");
+    expect(result.report.printedStatus).toBe("NOT OK");
+    expect(localStorage.getItem("qa-filings")).toBe('{"r42":"Monthly"}');
+    expect(saveCopy).not.toHaveBeenCalled();
+    expect(fs.readFileSync(archive)).toEqual(Buffer.from(input.bytes));
+    expect(fs.readFileSync(metadata)).toEqual(before);
+  } finally {
+    discardPreparedPdf(initial);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

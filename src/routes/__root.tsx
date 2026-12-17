@@ -10,18 +10,22 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
+import { PAGE_LOAD_FAILED, reportLovableError } from "../lib/lovable-error-reporting";
 import { QaProvider } from "../lib/qa-store";
 import { AppShell } from "../components/qa/AppShell";
 import { Toaster } from "../components/ui/sonner";
 
-const webFontLinks = import.meta.env["VITE_DESKTOP"] === "1"
-  ? []
-  : [
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" as const },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" },
-    ];
+const webFontLinks =
+  import.meta.env["VITE_DESKTOP"] === "1"
+    ? []
+    : [
+        { rel: "preconnect", href: "https://fonts.googleapis.com" },
+        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" as const },
+        {
+          rel: "stylesheet",
+          href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap",
+        },
+      ];
 
 function NotFoundComponent() {
   return (
@@ -45,12 +49,12 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: ErrorComponentProps) {
-  console.error(error);
+function ErrorComponent({ reset }: ErrorComponentProps) {
+  console.error(PAGE_LOAD_FAILED);
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
+    reportLovableError();
+  }, []);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -59,7 +63,8 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
           This page didn't load
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          Try again or head back home. If this page still cannot load, include support code{" "}
+          {PAGE_LOAD_FAILED} when requesting help.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -97,7 +102,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:description", content: "Siemens CT QA report tracking, filing and trends." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-          ],
+    ],
     links: [
       ...webFontLinks,
       {

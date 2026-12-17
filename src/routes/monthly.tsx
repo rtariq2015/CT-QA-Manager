@@ -1,3 +1,6 @@
+import { unitDisplayName } from "@/lib/qa-unit-name";
+import { UnitFilter } from "@/components/qa/UnitFilter";
+import { unitFilter,reportsForUnit } from "@/lib/qa-unit-views";
 import { Button } from "@/components/ui/button";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ChevronRight, CircleDashed, FileText } from "lucide-react";
@@ -10,10 +13,10 @@ import { MONTHLY_RESULTS, monthlyCoverage, monthlyResultAlert, monthlyWaiting } 
 import { QA_ALERTS, reportAlert } from "@/lib/qa-report-status";
 import { monthFilter, scannerFilter } from "@/lib/qa-route-filters";
 
-type MonthlySearch = { scanner?: ScannerId | undefined; month?: string | undefined };
+type MonthlySearch = { unit?: string | undefined; scanner?: ScannerId | undefined; month?: string | undefined };
 
 export const Route = createFileRoute("/monthly")({
-  validateSearch: (search): MonthlySearch => ({ scanner: scannerFilter(search["scanner"]), month: monthFilter(search["month"]) }),
+  validateSearch: (search): MonthlySearch => ({ unit:unitFilter(search["unit"]),scanner: scannerFilter(search["scanner"]), month: monthFilter(search["month"]) }),
   head: () => ({
     meta: [
       { title: "Monthly checklist — CT QA Manager Companion" },
@@ -35,10 +38,13 @@ function monthOptions(today: string, reportMonths: string[]) {
 }
 
 function Monthly() {
-  const { reports, today, schedule } = useQa();
+  const { reports:allReports, today, schedule,config } = useQa();
+  const unit=Route.useSearch().unit;
+  const selectedUnit=config.units.find(u=>u.id===unit&&u.model&&!u.provisional);
+  const reports=reportsForUnit(allReports,config,selectedUnit?.id,true);
   const { scanner: scannerPick, month: monthPick } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const scanner = scannerPick ?? "flash";
+  const scanner = config.units.find(u=>u.id===unit)?.model ?? scannerPick ?? "flash";
   const currentMonth = today.slice(0, 7);
   const months = useMemo(() => monthOptions(today, reports.map((r) => r.date.slice(0, 7)).filter((m) => m <= currentMonth)), [today, currentMonth, reports]);
   const month = monthPick && months.includes(monthPick) ? monthPick : currentMonth;
@@ -63,14 +69,25 @@ function Monthly() {
   const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
   const summaryEnd = month === currentMonth ? Number(today.slice(8, 10)) : last;
   const daysExpected = new Set(Array.from({ length: summaryEnd }, (_, i) => addDays(`${month}-01`, i)).filter((date) => isScheduledQaDay(date, schedule.days)));
-  const summary = SCANNERS.map((s) => {
-    const mine = reports.filter((r) => r.scanner === s.id && r.date.startsWith(month));
-    const days = new Set(mine.filter((r) => r.type === "Daily" && daysExpected.has(r.date)).map((r) => r.date)).size;
-    return { s, days, cov: monthlyCoverage(mine, s.id, month), alerts: mine.flatMap((report) => {
-      const alert = reportAlert(report);
-      return alert && alert !== "review" ? [`${report.date} (${report.type}, ${QA_ALERTS[alert].label})`] : [];
-    }) };
-  });
+  const summary = selectedUnit
+    ? [scannerById(selectedUnit.model!)].map((s) => {
+        const mine = reports.filter((r) => r.scanner === s.id && r.date.startsWith(month));
+        const days = new Set(
+          mine.filter((r) => r.type === "Daily" && daysExpected.has(r.date)).map((r) => r.date),
+        ).size;
+        return {
+          s,
+          days,
+          cov: monthlyCoverage(mine, s.id, month),
+          alerts: mine.flatMap((report) => {
+            const alert = reportAlert(report);
+            return alert && alert !== "review"
+              ? [`${report.date} (${report.type}, ${QA_ALERTS[alert].label})`]
+              : [];
+          }),
+        };
+      })
+    : [];
   const monthName = new Date(month + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
   return (
@@ -79,7 +96,7 @@ function Monthly() {
         <h1 className="mb-4 text-2xl font-semibold">CT QA monthly summary · {monthName}</h1>
         {summary.map(({ s, days, cov, alerts }) => (
           <div key={s.id} className="mb-6 break-inside-avoid border-b pb-4">
-            <h2 className="text-lg font-semibold">{s.name} · {s.model}</h2>
+            <h2 className="text-lg font-semibold">{selectedUnit && unitDisplayName(selectedUnit,config.units)} · {selectedUnit?.id} · {s.model}</h2>
             <p>Daily reports received: {days} of {daysExpected.size} scheduled days</p>
             <p>Monthly tests with results: {cov.done} of {MONTHLY_CHECKLIST.length}{cov.missing.length ? ` (no result found: ${cov.missing.map((c) => c.label).join(", ")})` : ""}</p>
             <p>Latest Monthly tests printed OK: {cov.passed} of {MONTHLY_CHECKLIST.length}</p>
@@ -91,8 +108,9 @@ function Monthly() {
         <p className="text-sm">Filing is not clinical sign-off. Review with the department physicist.</p>
       </section>
       <div className="print:hidden">
+      <UnitFilter required value={unit} onChange={unit=>void navigate({search:current=>({...current,unit})})}/>
       <PageHeader eyebrow={`Due day ${schedule.dueDay}`} title="Monthly checklist">
-        <button onClick={() => window.print()} className="no-print rounded-md border px-4 py-2 text-sm hover:bg-muted">Print monthly summary</button>
+        <button disabled={!selectedUnit} onClick={() => { if(selectedUnit)window.print(); }} className="no-print rounded-md border px-4 py-2 text-sm hover:bg-muted">Print monthly summary</button>
         <select value={month} onChange={(e) => { const next = e.target.value; void navigate({ search: (search) => ({ ...search, month: next }), replace: true }); }} className="h-10 rounded-md border bg-card px-3" aria-label="Month">
           {months.map((m) => <option key={m} value={m}>{new Date(m + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })}</option>)}
         </select>

@@ -1,77 +1,267 @@
+const ids = require("./fs-identity.cjs");
 const fs = require("node:fs/promises");
+const { constants } = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { sourceFingerprint } = require("./catalog.cjs");
 
 const MAX_FILES = 5000;
 const BATCH_FILES = 8;
 const BATCH_BYTES = 16 * 1024 * 1024;
+const unsafe = () =>
+  Object.assign(new Error("Source containment or identity could not be verified"), {
+    code: "source-unsafe",
+  });
+function isContainedPath(root, file, paths = path) {
+  const relative = paths.relative(root, file);
+  return Boolean(
+    relative &&
+    relative !== ".." &&
+    !relative.startsWith(".." + paths.sep) &&
+    !paths.isAbsolute(relative),
+  );
+}
+const samePath = (a, b) => path.relative(a, b) === "";
+const sameIdentity = ids.same;
 
-async function findPdfs(dir, files) {
-  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+async function step(context, operation) {
+  context.check?.();
+  const value = await operation();
+  context.check?.();
+  return value;
+}
+/** Asks for a path's location and details together; the caller still judges them in order. */
+function look(context, location, target, stat) {
+  const answer = Promise.all([
+    step(context, () => stat(target)),
+    step(context, () => fs.realpath(location)),
+  ]);
+  answer.catch(() => {}); // An earlier path may already have been refused.
+  return answer;
+}
+async function judgeRoot(context, answer) {
+  const [stat, real] = await answer;
+  if (!samePath(real, context.root) || !sameIdentity(context.stat, stat)) throw unsafe();
+}
+const lookAtRoot = (context) => look(context, context.selected, context.root, ids.stat);
+const checkRoot = (context) => judgeRoot(context, lookAtRoot(context));
+async function checkedPath(context, file, directory = false) {
+  if (!isContainedPath(context.root, file)) throw unsafe();
+  const parts = path.relative(context.root, file).split(path.sep);
+  // A network folder answers slowly, so every level is asked at once and judged from the root down.
+  const rootAnswer = lookAtRoot(context);
+  const levels = parts.map((_part, i) => {
+    const current = path.join(context.root, ...parts.slice(0, i + 1));
+    return { current, answer: look(context, current, current, ids.lstat) };
+  });
+  await judgeRoot(context, rootAnswer);
+  let stat;
+  for (const [i, { current, answer }] of levels.entries()) {
+    let real;
+    [stat, real] = await answer;
+    if (stat.isSymbolicLink() || !samePath(current, real)) throw unsafe();
+    if (i < parts.length - 1 || directory) {
+      if (!stat.isDirectory() || stat.dev !== context.stat.dev) throw unsafe();
+      if (context.parents) {
+        const previous = context.parents.get(current);
+        if (!sameIdentity(stat, stat) || (previous && !sameIdentity(previous, stat)))
+          throw unsafe();
+        context.parents.set(current, stat);
+      }
+    } else if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      !sameIdentity(stat, stat) ||
+      stat.dev !== context.stat.dev
+    )
+      throw unsafe();
+  }
+  return stat;
+}
+async function findPdfs(context, dir, files) {
+  if (samePath(dir, context.root)) await checkRoot(context);
+  else await checkedPath(context, dir, true);
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  if (samePath(dir, context.root)) await checkRoot(context);
+  else await checkedPath(context, dir, true);
+  for (const entry of entries) {
     const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) await findPdfs(file, files);
-    else if (entry.name.toLowerCase().endsWith(".pdf")) files.push(file);
-    if (files.length > MAX_FILES) {
-      throw Object.assign(new Error("This folder contains more than 5,000 PDFs. Select a scanner or date subfolder."), { code: "folder-limit" });
-    }
+    if (entry.isSymbolicLink()) files.push({ file, unsafe: true });
+    else if (entry.isDirectory()) {
+      try {
+        await findPdfs(context, file, files);
+      } catch (error) {
+        if (error.code === "folder-limit") throw error;
+        files.push({ file, unsafe: true });
+      }
+    } else if (entry.name.toLowerCase().endsWith(".pdf")) files.push({ file });
+    if (files.length > MAX_FILES)
+      throw Object.assign(
+        new Error("This folder contains more than 5,000 PDFs. Select a scanner or date subfolder."),
+        { code: "folder-limit" },
+      );
   }
 }
-
-async function readStablePdf(file, before, fingerprint) {
-  const handle = await fs.open(file, "r");
+async function readStablePdf(context, file, before, fingerprint, maxBytes = Infinity) {
+  context.check?.();
+  if (!Number.isSafeInteger(before.size) || before.size < 0 || before.size > maxBytes)
+    throw new Error("CAPTURE_FILE_LIMIT");
+  // O_NOFOLLOW adds a kernel check where supported. Identity and parent checks
+  // remain mandatory, including platforms without that flag.
+  // Do not throw between acquiring the handle and entering its finally scope.
+  const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
+    context.check?.();
+    const opened = await step(context, () => ids.handleStat(handle));
+    if (
+      !sameIdentity(before, opened) ||
+      opened.nlink !== 1 ||
+      !opened.isFile() ||
+      !Number.isSafeInteger(opened.size) ||
+      opened.size < 0 ||
+      opened.size > maxBytes ||
+      sourceFingerprint(file, opened) !== fingerprint
+    )
+      throw unsafe();
+    const current = await checkedPath(context, file);
+    if (!sameIdentity(opened, current) || sourceFingerprint(file, current) !== fingerprint)
+      throw unsafe();
     const data = Buffer.allocUnsafe(before.size);
     let offset = 0;
     while (offset < data.length) {
-      const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
-      if (!bytesRead) throw new Error("PDF changed during the scan");
+      const { bytesRead } = await step(context, () =>
+        handle.read(data, offset, data.length - offset, offset),
+      );
+      if (!Number.isSafeInteger(bytesRead) || bytesRead <= 0 || bytesRead > data.length - offset)
+        throw new Error("PDF changed during the scan");
       offset += bytesRead;
     }
-    if (fingerprint !== sourceFingerprint(file, await handle.stat()) || fingerprint !== sourceFingerprint(file, await fs.stat(file))) {
-      throw new Error("PDF changed during the scan");
-    }
+    const eof = Buffer.alloc(1);
+    if ((await step(context, () => handle.read(eof, 0, 1, offset))).bytesRead !== 0) throw unsafe();
+    const after = await checkedPath(context, file);
+    if (
+      !sameIdentity(opened, after) ||
+      fingerprint !== sourceFingerprint(file, await step(context, () => ids.handleStat(handle))) ||
+      fingerprint !== sourceFingerprint(file, after)
+    )
+      throw unsafe();
     return data;
   } finally {
     await handle.close();
   }
 }
-
-async function createFolderScan(dir, hasSource) {
+/**
+ * `linkSource` may accept a PDF that older records cannot place, after comparing its bytes
+ * with the saved copy. Without it, such PDFs are reported as issues and never read.
+ */
+async function createFolderScan(dir, sourceStatus, linkSource) {
+  const root = await fs.realpath(dir);
+  const context = { selected: path.resolve(dir), root, stat: await ids.stat(root) };
+  if (!context.stat.isDirectory() || !sameIdentity(context.stat, context.stat)) throw unsafe();
   const paths = [];
-  await findPdfs(dir, paths);
+  await findPdfs(context, root, paths);
   let index = 0;
   return {
     total: paths.length,
     async next() {
-      const files = [];
-      const unreadableFiles = [];
-      let unchanged = 0;
-      let bytes = 0;
+      const files = [],
+        unreadableFiles = [],
+        issues = [];
+      let unchanged = 0,
+        bytes = 0;
       for (let count = 0; count < BATCH_FILES && index < paths.length; count++) {
-        const file = paths[index];
-        const name = path.basename(file);
+        const candidate = paths[index],
+          file = candidate.file,
+          name = path.basename(file);
+        const relativePath = path.relative(root, file);
         try {
-          const before = await fs.stat(file);
-          if (!before.isFile()) throw new Error("PDF source is not a regular file");
+          if (candidate.unsafe) throw unsafe();
+          const before = await checkedPath(context, file);
           const fingerprint = sourceFingerprint(file, before);
-          if (hasSource(fingerprint)) {
-            unchanged++;
-          } else {
-            // An oversized PDF occupies its own batch.
-            if (files.length && bytes + before.size > BATCH_BYTES) break;
-            const data = await readStablePdf(file, before, fingerprint);
-            files.push({ name, data, sourceKey: fingerprint });
+          let status = await sourceStatus(fingerprint),
+            data;
+          const unlinked =
+            status?.state === "unverified" && status.reason === "source-binding-unverified";
+          if (linkSource && (unlinked || (status !== true && status?.state === "unseen"))) {
+            if (bytes && bytes + before.size > BATCH_BYTES) break;
+            data = await readStablePdf(context, file, before, fingerprint);
             bytes += data.byteLength;
+            status = (await linkSource(fingerprint, data, relativePath)) ?? status;
           }
-        } catch {
+          if (status === true || status?.state === "verified") {
+            const current = await checkedPath(context, file);
+            if (!sameIdentity(before, current) || fingerprint !== sourceFingerprint(file, current))
+              throw unsafe();
+            unchanged++;
+          } else if (status?.state === "unverified") {
+            unreadableFiles.push(name);
+            issues.push({
+              name,
+              relativePath,
+              code: "archive-integrity",
+              reason: status.reason,
+              reportIds: status.reportIds,
+            });
+          } else {
+            if (!data) {
+              if (bytes && bytes + before.size > BATCH_BYTES) break;
+              data = await readStablePdf(context, file, before, fingerprint);
+              bytes += data.byteLength;
+            }
+            files.push({ name, data, sourceKey: fingerprint, relativePath });
+          }
+        } catch (error) {
           unreadableFiles.push(name);
+          issues.push({
+            name,
+            relativePath,
+            code:
+              error.code === "source-unsafe" || error.code === "ELOOP"
+                ? "source-unsafe"
+                : "pdf-read-failed",
+          });
         }
         index++;
         if (bytes >= BATCH_BYTES) break;
       }
-      return { files, unreadableFiles, unchanged, done: index === paths.length };
+      return { files, unreadableFiles, issues, unchanged, done: index === paths.length };
     },
   };
 }
-
-module.exports = { createFolderScan };
+/** Strict native capture context; ordinary source scans retain their existing selector semantics. */
+async function createBoundedFileContext(dir, { check = () => {} } = {}) {
+  const selected = path.resolve(dir);
+  let cursor = path.parse(selected).root;
+  for (const part of selected.slice(cursor.length).split(path.sep).filter(Boolean)) {
+    check();
+    cursor = path.join(cursor, part);
+    const stat = await ids.lstat(cursor);
+    check();
+    if (stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, stat)) throw unsafe();
+  }
+  const root = await fs.realpath(selected);
+  check();
+  if (!samePath(root, selected)) throw unsafe();
+  const stat = await ids.lstat(root);
+  check();
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !sameIdentity(stat, stat)) throw unsafe();
+  return { selected, root, stat, check, parents: new Map() };
+}
+async function readBoundedFile(context, file, { maxBytes = 32 * 1024 * 1024 } = {}) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw unsafe();
+  const before = await checkedPath(context, file);
+  const bytes = await readStablePdf(
+    context,
+    file,
+    before,
+    sourceFingerprint(file, before),
+    maxBytes,
+  );
+  context.check?.();
+  return {
+    bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    identity: [before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs],
+  };
+}
+module.exports = { createFolderScan, isContainedPath, createBoundedFileContext, readBoundedFile };

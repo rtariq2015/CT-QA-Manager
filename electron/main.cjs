@@ -3,12 +3,14 @@
 //
 // The desktop build uses a local protocol so Chromium can load ES modules and keep the
 // same storage origin for scanner settings and filing decisions across launches.
-const { app, BrowserWindow, dialog, shell, ipcMain, protocol, safeStorage } = require("electron");
+const { app, BrowserWindow, dialog, shell, ipcMain, protocol, safeStorage, session } = require("electron");
 const { execFile } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const { createCatalog } = require("./catalog.cjs");
+const { createInboxStore } = require("./inbox.cjs");
 const { createFolderScan } = require("./folder-scan.cjs");
+const realFolder = require("./real-folder.cjs").createRealFolder();
 const { createNetworkLogins } = require("./network-logins.cjs");
 const { backupDestination, writeOffsiteBackup } = require("./offsite-backup.cjs");
 const { createHash, randomUUID } = require("crypto");
@@ -17,6 +19,39 @@ const CLIENT_DIR = path.join(__dirname, "..", "dist", "client");
 const APP_SCHEME = "ctqa";
 const APP_HOST = "app";
 const APP_URL = `${APP_SCHEME}://${APP_HOST}/`;
+const portable = require("./portable-location.cjs");
+let qaStore, appSession, mainWindow, migrationWindow, qaFailure;
+// Codes only: messages can contain folder paths or report names.
+const failureCode = (error) => error instanceof SyntaxError ? "QA_DATA_UNREADABLE" : /^QA_[A-Z_]+$/.test(error?.message) ? error.message : /^[A-Z][A-Z0-9_]+$/.test(error?.code) ? error.code : "QA_STARTUP_FAILED";
+const programRoot = () => app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData");
+const qaSetupJournalPath = () => path.join(app.isPackaged ? path.join(programRoot(), "QA State") : app.getPath("userData"), "ctqa-setup-journal.json");
+const profileCache = () => path.join(app.getPath("userData"), "QA Profiles", portable.locations(programRoot()).cacheKey);
+// A replaced folder at the same path must not reopen or overwrite the old folder's cache.
+// Runs before the new document is written, so a failure is retried on the next start.
+function setAsideCache() {
+  const cache = profileCache();
+  if (fs.existsSync(cache)) fs.renameSync(cache, `${cache}.previous-${randomUUID()}`);
+}
+async function getQaStore() {
+  if (!qaStore) {
+    const schema = await import("./unit-schema.mjs");
+    const root = programRoot();
+    qaStore = portable.createQaState({ programRoot: root, schema,
+      nativeText: () => settingsStore.read(), hasLibrary: () => catalog.reports(APP_URL).length > 0, libraryDirectory: libraryRoot,
+      pending: () => fs.existsSync(qaSetupJournalPath()) || (!fs.existsSync(path.join(root, "QA State", "qa-state.json")) && fs.existsSync(path.join(app.getPath("userData"), "ctqa-setup-journal.json"))),
+      beforeCreate: () => {
+        if (!app.isPackaged) return;
+        const file = path.join(app.getPath("userData"), "qa-profile-migration.json");
+        const value = JSON.stringify({ version: 1, cacheKey: portable.locations(root).cacheKey });
+        if (fs.existsSync(file)) { if (fs.readFileSync(file, "utf8") !== value) throw new Error("QA_MIGRATION_SOURCE_BOUND"); }
+        else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, value, { flag: "wx", mode: 0o600 }); }
+        if (fs.readFileSync(file, "utf8") !== value) throw new Error("QA_MIGRATION_READBACK");
+        setAsideCache();
+      },
+    });
+  }
+  return qaStore;
+}
 
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -52,6 +87,7 @@ async function serveApp(request) {
     return new Response("Bad request", { status: 400 });
   }
 
+  if (pathname === "/qa-bootstrap") return new Response("<!doctype html><title>Opening saved QA state</title>", { headers: { "content-type": "text/html" } });
   const saved = /^\/saved-report\/([a-f0-9]{64})\.pdf$/.exec(pathname);
   if (saved) {
     try {
@@ -81,7 +117,7 @@ async function serveApp(request) {
   }
 }
 
-function createWindow() {
+async function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -95,6 +131,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, "preload.cjs"),
+      ...(app.isPackaged ? { session: appSession, additionalArguments: ["--ctqa-portable"] } : {}),
     },
   });
 
@@ -121,14 +158,41 @@ function createWindow() {
     }
   });
 
-  const clearFolderScan = () => folderScans.delete(win.webContents);
+  const clearFolderScan = () => invalidateRequester(win.webContents, setupStore);
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) clearFolderScan();
+  });
   win.webContents.on("did-navigate", clearFolderScan);
   win.webContents.on("render-process-gone", clearFolderScan);
-  void win.loadURL(`${APP_URL}#/`);
+  win.webContents.on("destroyed", clearFolderScan);
+  mainWindow = win;
+  win.on("close", (event) => { if (app.isPackaged && !captureShutdownComplete) { event.preventDefault(); app.quit(); } });
+  if (app.isPackaged) {
+    await win.loadURL(`${APP_URL}qa-bootstrap`);
+    if (!(await win.webContents.executeJavaScript("window.ctqaPortableEnabled === true"))) throw new Error("QA_BOOTSTRAP_FAILED");
+  }
+  await win.loadURL(`${APP_URL}#/`);
   return win;
 }
 
 let offsiteWrite;
+let setupStore;
+let nativeCapture;
+const nativeWrites = require("./write-barrier.cjs").createWriteBarrier({
+  hasLeases: () => folderScans.size > 0,
+  available: () => setupStore?.assertAvailable(),
+});
+const setupMaintenance = new Set(["ctqa:beginSetup", "ctqa:commitSetup", "ctqa:recoverSetup", "ctqa:finishSetup"]);
+const setupGuarded = new Set([
+  "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
+  "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder",
+  "ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport",
+  "ctqa:writeOffsiteBackup", "ctqa:openLibrary", "ctqa:saveLogin",
+  "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
+]);
+// Opening a scanner folder writes nothing and can wait for a network folder to time out. The
+// window saves its state through the same queue, so it would freeze behind these.
+const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder"]);
 const archiveWrites = new Set(["ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport"]);
 function handleAppMessage(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -136,34 +200,93 @@ function handleAppMessage(channel, handler) {
     if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith(APP_URL)) {
       throw new Error("Desktop actions are only available in the app window");
     }
-    if (offsiteWrite && archiveWrites.has(channel)) {
-      return offsiteWrite.catch(() => {}).then(() => handler(event, ...args));
+    // Release/cancel never waits behind a reservation. Durable uncertainty stays
+    // recorded in setup-store; cancellation is not a declaration that IO stopped.
+    if (channel === "ctqa:endFolderScan" || channel === "ctqa:cancelSetup")
+      return handler(event, ...args);
+    if (setupMaintenance.has(channel)) {
+      const requester = captureRequester(event);
+      return nativeWrites.maintenance(async () => {
+        requester.check();
+        const result = await handler(event, ...args);
+        requester.check();
+        return result;
+      });
     }
-    return handler(event, ...args);
+    if (!setupGuarded.has(channel)) {
+      if (channel.endsWith("Setup") || channel === "ctqa:pickSetupFolder") {
+        nativeWrites.assertOpen();
+        captureRequester(event);
+      }
+      return handler(event, ...args);
+    }
+    setupStore?.assertAvailable();
+    const requester = captureRequester(event);
+    return nativeWrites.run(async () => {
+      requester.check();
+      setupStore?.assertAvailable();
+      if (offsiteWrite && archiveWrites.has(channel)) await offsiteWrite.catch(() => {});
+      requester.check();
+      const result = await handler(event, ...args);
+      requester.check();
+      return result;
+      },
+      { alongside: folderOpening.has(channel) },
+    );
   });
 }
 
 const settingsPath = () => path.join(app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData"), "Settings.json");
 
-handleAppMessage("ctqa:readSettings", () => {
-  try {
-    return fs.readFileSync(settingsPath(), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  }
-});
-
-handleAppMessage("ctqa:saveSettings", (_event, json) => {
-  const file = settingsPath();
-  const temporary = `${file}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(temporary, json, "utf8");
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
-});
+const settingsStore = require("./settings-store.cjs").createSettingsStore(
+  settingsPath,
+  async (text) => {
+    const schema = await import("./unit-schema.mjs");
+    const config = schema.fromSettingsJson(text);
+    const previousText = settingsStore.read();
+    const portableProjection = (c) => ({ ...c, sources: c.sources.map(({ user: _u, credentialTarget: _c, ...s }) => s) });
+    const privacyOnly = app.isPackaged && previousText !== null &&
+      schema.toSettingsJson(portableProjection(schema.fromSettingsJson(previousText))) === schema.toSettingsJson(portableProjection(config));
+    const folders = config.sources.filter(
+      (s) => s.path.trim() && !(privacyOnly && s.kind === "network"),
+    );
+    const realPaths = await Promise.all(folders.map((s) => realFolder(s.path, { fresh: true })));
+    catalog.assertReady();
+    const reports = catalog.reports(APP_URL);
+    for (const r of reports) {
+      schema.validatePrintedIdentity(r.identity, r.scanner, r.pages);
+      const a = config.assignments[r.id];
+      if (a)
+        schema.validateAssignmentEvidence(
+          r,
+          config.units.find((u) => u.id === a.unitId),
+          config.units,
+          config.identifierMappings,
+        );
+    }
+    const known = new Map();
+    for (const [i, source] of folders.entries()) {
+      const real = realPaths[i];
+      if (!real) continue;
+      for (const [otherPath, previous] of known) {
+        if (
+          schema.folderPathsOverlap(real, otherPath) &&
+          previous.unitId !== source.unitId &&
+          !(
+            config.units.find((u) => u.id === previous.unitId)?.provisional &&
+            config.units.find((u) => u.id === source.unitId)?.provisional
+          )
+        )
+          throw new Error("Known folder ownership overlaps another physical scanner");
+      }
+      known.set(real, source);
+    }
+  },
+  app.isPackaged ? { preimageDirectory: () => path.join(app.getPath("userData"), "QA Settings Preimages", portable.locations(programRoot()).cacheKey) } : {},
+);
+handleAppMessage("ctqa:readSettings", () => settingsStore.read());
+handleAppMessage("ctqa:saveSettings", (_event, json) => settingsStore.write(json, settingsStore.read()));
+handleAppMessage("ctqa:compareSettings", (_event, expected, next) => settingsStore.write(next, expected));
 
 // Windows protects saved passwords. The network share and account identify each login.
 const networkLogins = () => createNetworkLogins(
@@ -193,56 +316,236 @@ function folderFailure(source, code, message, nativeCode) {
 async function openSourceFolder(source, open) {
   let loginResult;
   try {
-    const p = String(source.path || "").trim();
+    const rawPath = String(source.path || "");
+    const p = process.platform === "win32" ? rawPath.trim() : rawPath;
     if (source.kind === "network") {
       const { status, root, login } = networkLogins().connection(source);
       if (status === "legacy" || status === "required") {
-        return folderFailure(source, "network-login-approval", "Approve or save a login for this network share in Settings.");
+        return folderFailure(
+          source,
+          "network-login-approval",
+          "Approve or save a login for this network share in Settings.",
+        );
       }
       loginResult = await netUse(root, login);
       if (loginResult?.code === "network-login-failed") {
-        return folderFailure(source, loginResult.code, "Login failed. Check the saved account and password.", loginResult.nativeCode);
+        return folderFailure(
+          source,
+          loginResult.code,
+          "Login failed. Check the saved account and password.",
+          loginResult.nativeCode,
+        );
       }
     }
-    return { ok: true, ...await open(p) };
+    return { ok: true, ...(await open(p)) };
   } catch (error) {
+    if (error.code === "source-unsafe")
+      return folderFailure(
+        source,
+        error.code,
+        "The folder's filesystem identity or containment could not be verified. Scanning was stopped without importing files.",
+      );
     if (error.code === "folder-limit") return folderFailure(source, error.code, error.message);
-    const code = loginResult?.code === "credential-conflict" ? "credential-conflict"
-      : error.code === "EACCES" || error.code === "EPERM" ? "folder-access-denied"
-      : error.code === "ENOENT" || error.code === "ENOTDIR" ? "folder-not-found" : "folder-unavailable";
-    const nativeCode = loginResult?.nativeCode ?? (Number.isInteger(error.errno) ? error.errno : undefined);
-    const message = code === "credential-conflict" ? "Windows already has a connection using a different account."
-      : code === "folder-access-denied" ? "Access to the folder was denied."
-      : code === "folder-not-found" ? "The folder or drive could not be found." : "The folder could not be opened.";
+    const code =
+      loginResult?.code === "credential-conflict"
+        ? "credential-conflict"
+        : error.code === "EACCES" || error.code === "EPERM"
+          ? "folder-access-denied"
+          : error.code === "ENOENT" || error.code === "ENOTDIR"
+            ? "folder-not-found"
+            : "folder-unavailable";
+    const nativeCode =
+      loginResult?.nativeCode ?? (Number.isInteger(error.errno) ? error.errno : undefined);
+    const message =
+      code === "credential-conflict"
+        ? "Windows already has a connection using a different account."
+        : code === "folder-access-denied"
+          ? "Access to the folder was denied."
+          : code === "folder-not-found"
+            ? "The folder or drive could not be found."
+            : "The folder could not be opened.";
     return folderFailure(source, code, message, nativeCode);
   }
 }
 
-const folderScans = new WeakMap();
-handleAppMessage("ctqa:testFolder", (_e, source) => openSourceFolder(source, async (p) => {
-  await fs.promises.readdir(p);
-}));
+async function bindingConfig(binding = {}, suppliedSource, { fresh = false } = {}) {
+  if (suppliedSource && (!binding.sourceId || !binding.unitId || !binding.bindingRevision))
+    throw new Error(
+      "A persisted source ID, unit and revision are required before native folder access",
+    );
+  const text = settingsStore.read();
+  if (!text) throw new Error("Settings migration is incomplete");
+  if (
+    binding.relativePath !== undefined &&
+    (typeof binding.relativePath !== "string" ||
+      /^(?:[\\/]|[a-z]:)/i.test(binding.relativePath) ||
+      binding.relativePath.split(/[\\/]/).includes(".."))
+  )
+    throw new Error("Invalid relative source path");
+  const schema = await import("./unit-schema.mjs");
+  if (settingsStore.read() !== text) throw new Error("Settings changed during binding validation");
+  const config = schema.fromSettingsJson(text);
+  Object.defineProperties(config, {
+    nativeSnapshot: { value: text },
+    validateEvidence: { value: schema.validateAssignmentEvidence },
+  });
+  if (binding.sourceId) {
+    const source = config.sources.find((s) => s.id === binding.sourceId);
+    const unit = config.units.find((u) => u.id === source?.unitId);
+    if (
+      !source ||
+      !unit ||
+      unit.retired ||
+      source.unitId !== binding.unitId ||
+      source.bindingRevision !== binding.bindingRevision
+    )
+      throw new Error("Source binding changed; operation discarded");
+    if (
+      suppliedSource &&
+      (schema.folderPathKey(source.path) !== schema.folderPathKey(suppliedSource.path) ||
+        source.kind !== suppliedSource.kind)
+    )
+      throw new Error("Source folder changed; operation discarded");
+    const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
+    const [actual, ...otherPaths] = await Promise.all([
+      realFolder(source.path, { fresh: true }),
+      ...others.map((other) => realFolder(other.path, { fresh })),
+    ]);
+    if (settingsStore.read() !== text)
+      throw new Error("Settings changed during binding validation");
+    for (const [i, other] of others.entries()) {
+      const alias = actual && otherPaths[i] && schema.folderPathsOverlap(otherPaths[i], actual);
+      if (schema.folderPathsOverlap(other.path, source.path) || alias)
+        throw new Error(
+          "Legacy folder ownership is ambiguous; explicitly link or resolve it before scanning",
+        );
+    }
+  } else if (
+    binding.unitId &&
+    !config.units.some((u) => u.id === binding.unitId && !u.retired && !u.provisional)
+  )
+    throw new Error("Physical scanner is unavailable");
+  return config;
+}
+const sourceBinding = (source) => ({
+  sourceId: source.id,
+  unitId: source.unitId,
+  bindingRevision: source.bindingRevision,
+});
+const folderScans = new Map();
+const requesterEpochs = new WeakMap();
+const requestContexts = new WeakMap();
+function invalidateRequester(owner, setup) {
+  const previous = requesterEpochs.get(owner);
+  requesterEpochs.delete(owner);
+  if (previous) setup?.revokeRequester(previous);
+  if (previous && typeof nativeCapture !== "undefined")
+    void nativeCapture?.revokeRequester(previous).catch(() => {});
+  folderScans.delete(owner);
+}
+function captureRequester(event) {
+  const captured = requestContexts.get(event);
+  if (captured) {
+    captured.check();
+    return captured;
+  }
+  const owner = event.sender,
+    frame = event.senderFrame;
+  let current = requesterEpochs.get(owner);
+  if (!current || current.frame !== frame) {
+    current = {
+      frame,
+      check: () => {
+        if (
+          requesterEpochs.get(owner) !== current ||
+          (owner.mainFrame && owner.mainFrame !== frame)
+        )
+          throw new Error("App requester changed; delayed operation discarded");
+      },
+    };
+    requesterEpochs.set(owner, current);
+  }
+  current.check();
+  requestContexts.set(event, current);
+  return current;
+}
+handleAppMessage("ctqa:testFolder", async (_e, source) => {
+  const requester = captureRequester(_e);
+  const binding = sourceBinding(source);
+  await bindingConfig(binding, source);
+  requester.check();
+  const result = await openSourceFolder(source, async (p) => {
+    await fs.promises.readdir(p);
+  });
+  requester.check();
+  await bindingConfig(binding, source, { fresh: true });
+  requester.check();
+  return result;
+});
 handleAppMessage("ctqa:startFolderScan", async (event, source) => {
+  const requester = captureRequester(event);
+  const binding = sourceBinding(source);
+  await bindingConfig(binding, source);
+  requester.check();
   const owner = event.sender;
   const previous = folderScans.get(owner);
-  if (previous?.frame === event.senderFrame) return folderFailure(source, "folder-busy", "Another folder scan is running.");
-  const state = { id: randomUUID(), frame: event.senderFrame, reading: false };
+  if (previous?.frame === event.senderFrame)
+    return folderFailure(source, "folder-busy", "Another folder scan is running.");
+  const state = {
+    id: randomUUID(),
+    frame: event.senderFrame,
+    requester,
+    reading: false,
+    binding,
+    source: { ...source },
+  };
   folderScans.set(owner, state);
+  let delivered = false;
   try {
-    return await openSourceFolder(source, async (p) => {
-      state.scan = await createFolderScan(p, (fingerprint) => catalog.hasSource(fingerprint));
+    const result = await openSourceFolder(source, async (p) => {
+      state.scan = await createFolderScan(
+        p,
+        (fingerprint) => catalog.scopedSourceStatus(fingerprint, binding),
+        (fingerprint, bytes, relativePath) => {
+          if (settingsStore.read() !== state.config.nativeSnapshot)
+            throw new Error("Settings changed while reading this folder");
+          return catalog.linkSavedSource({
+            source: fingerprint,
+            bytes,
+            binding: { ...binding, relativePath },
+            config: state.config,
+            validateEvidence: state.config.validateEvidence,
+          });
+        },
+      );
+      requester.check();
+      // Two scanners must not share a folder. The login above can bring another scanner's folder
+      // back, so wait for a new answer from every folder before any PDF is read.
+      await bindingConfig(binding, source, { fresh: true });
+      requester.check();
       return { id: state.id, total: state.scan.total };
     });
+    requester.check();
+    delivered = result.ok === true;
+    return result;
   } finally {
-    if (!state.scan && folderScans.get(owner) === state) folderScans.delete(owner);
+    if (!delivered && folderScans.get(owner) === state) folderScans.delete(owner);
   }
 });
 handleAppMessage("ctqa:nextFolderBatch", async (event, id) => {
   const state = folderScans.get(event.sender);
-  if (!state?.scan || state.id !== id || state.frame !== event.senderFrame || state.reading) throw new Error("Folder scan is unavailable");
+  if (!state?.scan || state.id !== id || state.frame !== event.senderFrame || state.reading)
+    throw new Error("Folder scan is unavailable");
+  state.requester.check();
   state.reading = true;
   try {
-    return await state.scan.next();
+    state.config = await bindingConfig(state.binding, state.source);
+    state.requester.check();
+    const result = await state.scan.next();
+    state.requester.check();
+    await bindingConfig(state.binding, state.source);
+    state.requester.check();
+    return result;
   } finally {
     state.reading = false;
   }
@@ -257,7 +560,61 @@ const libraryRoot = () => app.isPackaged
   ? path.join(path.dirname(process.execPath), "QA Library")
   : path.join(app.getPath("userData"), "QA Library");
 const catalog = createCatalog(libraryRoot);
-handleAppMessage("ctqa:listCatalog", () => catalog.reports(APP_URL));
+setupStore = require("./setup-store.cjs").createSetupStore({
+  journalPath: qaSetupJournalPath,
+  settings: settingsStore,
+  libraryRoot,
+  appBase: () => path.dirname(libraryRoot()),
+  protectedPaths: () => [app.getPath("userData"), CLIENT_DIR, path.dirname(settingsPath())],
+  schema: () => import("./unit-schema.mjs"),
+  requesterLive: (requester) => {
+    try { requester.check(); return true; } catch { return false; }
+  },
+  picker: async () => {
+    const result = await dialog.showOpenDialog({
+      title: "Choose setup folder",
+      defaultPath: app.getPath("desktop"),
+      properties: ["openDirectory"],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  },
+  drain: async () => {
+    // Maintenance reservation has already drained accepted writers.
+    // Never wait on the maintenance operation itself.
+  },
+  hasLeases: () => folderScans.size > 0,
+});
+handleAppMessage("ctqa:assertSetupAvailable", () => setupStore.availability());
+handleAppMessage("ctqa:setupCapabilities", () => setupStore.capabilities());
+handleAppMessage("ctqa:pickSetupFolder", (e, purpose) => setupStore.pick(captureRequester(e), purpose));
+handleAppMessage("ctqa:previewSetup", (e, request) => setupStore.preview(captureRequester(e), request));
+handleAppMessage("ctqa:beginSetup", (e, token, expected, local, digest, localTarget) =>
+  setupStore.begin(captureRequester(e), token, expected, local, digest, localTarget),
+);
+handleAppMessage("ctqa:commitSetup", (e, id, local) => setupStore.commit(captureRequester(e), id, local));
+handleAppMessage("ctqa:recoverSetup", (e, local, expectedId) =>
+  setupStore.recover(captureRequester(e), local, expectedId),
+);
+handleAppMessage("ctqa:finishSetup", (e, id, local, journalRemoved) =>
+  setupStore.finish(captureRequester(e), id, local, journalRemoved),
+);
+handleAppMessage("ctqa:cancelSetup", (e, token, local) =>
+  setupStore.cancel(captureRequester(e), token, local),
+);
+handleAppMessage("ctqa:listCatalog", (_event, digest) => {
+  catalog.assertReady();
+  return catalog.reports(APP_URL, digest);
+});
+handleAppMessage("ctqa:resolveImport", async (_event, report, _source, binding) => {
+  const config = await bindingConfig(binding);
+  const schema = await import("./unit-schema.mjs");
+  schema.validatePrintedIdentity(report?.identity, report?.scanner, report?.pages);
+  catalog.assertReady();
+  catalog.checkIdentities(schema.validatePrintedIdentity);
+  if (settingsStore.read() !== config.nativeSnapshot)
+    throw new Error("Settings changed before identity decision");
+  return catalog.importCandidate(report,config.assignments,APP_URL,_source);
+});
 
 const offsiteConfig = () => path.join(app.getPath("userData"), "backup-destination.json");
 function savedBackupDestination() {
@@ -343,14 +700,37 @@ function removePreviousCopies(previous, bytes, reportId) {
   }
 }
 
-handleAppMessage("ctqa:saveCopy", (_e, rel, data, previous = [], metadata) => {
+handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata) => {
   try {
+    const config=metadata?.binding?await bindingConfig(metadata.binding):undefined;
+    const schema = await import("./unit-schema.mjs");
+    schema.validatePrintedIdentity(
+      metadata?.report?.identity,
+      metadata?.report?.scanner,
+      metadata?.report?.pages,
+    );
+    catalog.assertReady();
+    catalog.checkIdentities(schema.validatePrintedIdentity);
+    if(config&&settingsStore.read()!==config.nativeSnapshot)throw new Error("Settings changed before archive commit");
+    const buf = Buffer.from(data);
+    if(metadata?.report?.contentDigest && metadata.report.contentDigest!==createHash("sha256").update(buf).digest("hex"))throw new Error("Report digest does not match PDF bytes");
+    const prior=metadata?.reportId&&catalog.fileForReport(metadata.reportId);
+    if(prior) {
+      if(!fs.readFileSync(prior).equals(buf))throw new Error("Different PDF bytes cannot replace an existing report");
+      // Stored native paths are authoritative: identity edits and refresh never relocate them.
+      catalog.save({...metadata,target:prior,bytes:buf});
+      return {ok:true,path:prior,existed:true,originalUrl:`${APP_URL}saved-report/${createHash("sha256").update(metadata.reportId).digest("hex")}.pdf`};
+    }
+    if(config&&metadata?.report?.identity?.state==="assigned") {
+      const unit=config.units.find(u=>u.id===metadata.report.identity.unitId);
+      if(unit&&metadata.report.identity.printed?.some(e=>unit[e.kind]&&unit[e.kind]!==e.value))throw new Error("Printed unit evidence conflicts with current scanner settings");
+      if(!unit||unit.model!==metadata.report.scanner||unit.archiveRoot!==metadata.report.identity.archiveRoot||rel.split("/")[0]!==unit.archiveRoot)throw new Error("Archive identity does not match physical scanner");
+    }
     const destination = archivePath(rel);
     const { dir, name: stem, ext } = path.parse(destination);
     const alternatives = previous.filter((item) => path.dirname(archivePath(item)) !== dir);
     fs.mkdirSync(dir, { recursive: true });
     checkArchiveDirectory(dir);
-    const buf = Buffer.from(data);
     const remember = (target) => {
       if (metadata) {
         try {
@@ -394,71 +774,25 @@ handleAppMessage("ctqa:saveCopy", (_e, rel, data, previous = [], metadata) => {
   } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
 });
 const inbox = () => path.join(libraryRoot(), "Review Inbox");
-const inboxCodes = new Set(["scanner-unrecognized", "invalid-report-date", "pdf-password-required", "invalid-pdf", "pdf-read-failed"]);
-
-function inboxPath(id, extension) {
-  if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) throw new Error("Invalid Review Inbox ID");
-  checkArchiveDirectory(inbox());
-  const file = path.join(inbox(), `${id}.${extension}`);
-  if (fs.existsSync(file) && !fs.lstatSync(file).isFile()) throw new Error("Invalid Review Inbox file");
-  return file;
-}
-
-function writeInboxFile(file, data) {
-  const temporary = `${file}.${randomUUID()}.tmp`;
+const inboxStore = createInboxStore(inbox, checkArchiveDirectory);
+handleAppMessage("ctqa:saveFailedImport", async (_event, name, code, data, binding = {}) => {
   try {
-    fs.writeFileSync(temporary, data, { flag: "wx" });
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
+    await bindingConfig(binding);
+    return inboxStore.save(name, code, data, binding);
+  } catch {
+    throw new Error(
+      "Could not preserve the failed import. Existing Inbox artifacts were retained.",
+    );
   }
-}
-
-function writeInboxRecord(entry) {
-  writeInboxFile(inboxPath(entry.id, "json"), JSON.stringify(entry));
-}
-
-handleAppMessage("ctqa:saveFailedImport", (_event, name, code, data) => {
-  if (typeof name !== "string" || !inboxCodes.has(code)) throw new Error("Invalid failed import");
-  fs.mkdirSync(inbox(), { recursive: true });
-  const bytes = Buffer.from(data);
-  if (!bytes.length) return null;
-  const id = createHash("sha256").update(bytes).digest("hex");
-  const metadata = inboxPath(id, "json");
-  if (fs.existsSync(metadata)) {
-    const entry = JSON.parse(fs.readFileSync(metadata, "utf8"));
-    return entry.reviewed ? null : entry;
+});
+handleAppMessage("ctqa:listFailedImports", () => inboxStore.list());
+handleAppMessage("ctqa:openFailedImport", (_event, id) => inboxStore.open(id));
+handleAppMessage("ctqa:reviewFailedImport", (_event, id, token) => {
+  try {
+    return inboxStore.review(id, token);
+  } catch {
+    throw new Error("Inbox acknowledgement failed; warning retained. Reload if artifacts changed.");
   }
-  const pdf = inboxPath(id, "pdf");
-  if (!fs.existsSync(pdf)) writeInboxFile(pdf, bytes);
-  const entry = { id, fileName: path.basename(name), code, at: new Date().toISOString(), archived: true };
-  writeInboxRecord(entry);
-  return entry;
-});
-
-handleAppMessage("ctqa:listFailedImports", () => {
-  if (!fs.existsSync(inbox())) return [];
-  checkArchiveDirectory(inbox());
-  return fs.readdirSync(inbox(), { withFileTypes: true })
-    .filter((file) => file.isFile() && /^[0-9a-f]{64}\.json$/.test(file.name))
-    .flatMap((file) => {
-      try {
-        const id = file.name.slice(0, -5);
-        const entry = JSON.parse(fs.readFileSync(inboxPath(id, "json"), "utf8"));
-        const pdf = inboxPath(id, "pdf");
-        if (fs.existsSync(pdf) && fs.statSync(pdf).size === 0) return [];
-        return !entry.reviewed && entry.id === id && typeof entry.fileName === "string" &&
-          typeof entry.at === "string" && inboxCodes.has(entry.code) ? [entry] : [];
-      } catch {
-        return [];
-      }
-    });
-});
-
-handleAppMessage("ctqa:openFailedImport", (_event, id) => fs.promises.readFile(inboxPath(id, "pdf")));
-handleAppMessage("ctqa:reviewFailedImport", (_event, id) => {
-  const entry = JSON.parse(fs.readFileSync(inboxPath(id, "json"), "utf8"));
-  writeInboxRecord({ ...entry, id, reviewed: true });
 });
 
 handleAppMessage("ctqa:openLibrary", async () => {
@@ -467,19 +801,151 @@ handleAppMessage("ctqa:openLibrary", async () => {
   return { ok: !err, path: libraryRoot(), error: err || undefined };
 });
 
-app.whenReady().then(() => {
+nativeCapture = require("./portable-snapshot.cjs").createPortableCapture({
+  libraryRoot,
+  settingsPath,
+  barrier: nativeWrites,
+  catalog,
+  inbox: inboxStore,
+  assertAvailable: () => setupStore.availability(),
+  checkRequester: (requester) => requester.check(),
+});
+const captureCodes = new Set(["CAPTURE_FAILED", "CAPTURE_REQUESTER", "CAPTURE_BUSY", "CAPTURE_READ_BUSY", "CAPTURE_TOKEN", "CAPTURE_MEMBER", "CAPTURE_INCOMPLETE", "CAPTURE_CANCELLED", "CAPTURE_TIMEOUT", "CAPTURE_ADMISSION_TIMEOUT", "CAPTURE_UNVERIFIABLE", "CAPTURE_INVENTORY_BLOCKED", "CAPTURE_FINAL_CHANGED", "CAPTURE_GENERATION_CHANGED", "CAPTURE_MEMBER_CHANGED", "CAPTURE_CLEANUP_UNCERTAIN"]);
+async function captureAction(event, kind, action) {
+  let requester;
+  try {
+    requester = captureRequester(event);
+    const value = await action(requester);
+    return { version: 1, ok: true, nativeDrained: kind === "finish" || kind === "cancel", value };
+  } catch (error) {
+    let nativeDrained = false;
+    try {
+      if (requester) { await nativeCapture.revokeRequester(requester); nativeDrained = true; }
+    } catch { /* Uncertain ownership remains blocked; no false terminal tag. */ }
+    const code = nativeDrained && captureCodes.has(error?.code) ? error.code : nativeDrained ? "CAPTURE_FAILED" : "CAPTURE_CLEANUP_UNCERTAIN";
+    return { version: 1, ok: false, nativeDrained, code };
+  }
+}
+// Experimental snapshot capture is not a packaged folder-copy release capability.
+if (!app.isPackaged) {
+handleAppMessage("ctqa:beginCapture", (event) => captureAction(event, "begin", (owner) => nativeCapture.beginCapture(owner)));
+handleAppMessage("ctqa:readCaptureMember", (event, token, epoch, memberId) =>
+  captureAction(event, "read", (owner) => nativeCapture.readCaptureMember(owner, token, epoch, memberId)));
+handleAppMessage("ctqa:finishCapture", (event, token, epoch, digest) =>
+  captureAction(event, "finish", (owner) => nativeCapture.finishCapture(owner, token, epoch, digest)));
+handleAppMessage("ctqa:cancelCapture", (event, token, epoch) =>
+  captureAction(event, "cancel", (owner) => nativeCapture.cancelCapture(owner, token, epoch)));
+}
+
+
+async function qaMessage(event, kind, args) {
+  const frame = event.senderFrame;
+  if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith(APP_URL)) throw new Error("QA_STATE_ORIGIN");
+  const requester = captureRequester(event);
+  return nativeWrites.run(async () => {
+    requester.check();
+    const store = await getQaStore();
+    requester.check();
+    const result = kind === "read" ? store.bootstrap(args[0]) : store.compare(args[0], args[1]);
+    requester.check();
+    return result;
+  });
+}
+for (const [channel, kind] of [["ctqa:readQaState", "read"], ["ctqa:compareQaState", "compare"]]) {
+  handleAppMessage(channel, (event, ...args) => qaMessage(event, kind, args));
+  if (typeof ipcMain.on === "function") ipcMain.on(channel, (event, ...args) => {
+    qaMessage(event, kind, args).then((value) => { event.returnValue = { ok: true, value }; }, (error) => {
+      qaFailure = failureCode(error);
+      event.returnValue = { ok: false, code: /^QA_[A-Z_]+$/.test(error.message) ? error.message : "QA_STATE_IO" };
+    });
+  });
+}
+
+// A freshly extracted copy on a PC that already used the program elsewhere. Nothing in
+// this folder is at risk, so the person decides; the earlier profile stays untouched.
+async function confirmEmptyStart() {
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    title: "CT QA Manager",
+    message: "This copy has no saved reports or settings",
+    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder, or copy QA Library, QA State and Settings.json from it into this folder. If it has no QA State folder, keep using the earlier folder. If it was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
+    buttons: ["Start with an empty library", "Close"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
+}
+
+app.whenReady().then(async () => {
   if (!fs.existsSync(path.join(CLIENT_DIR, "index.html"))) {
     dialog.showErrorBox("CT QA Manager", "The desktop app files are missing. Rebuild the desktop app or re-extract the complete Windows package.");
     app.quit();
     return;
   }
   protocol.handle(APP_SCHEME, serveApp);
-  createWindow();
+  if (app.isPackaged) {
+    const store = await getQaStore();
+    const cache = profileCache();
+    if (!store.read()) {
+      migrationWindow = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.defaultSession } });
+      await migrationWindow.loadURL(`${APP_URL}qa-bootstrap`);
+      const snapshot = await migrationWindow.webContents.executeJavaScript(`(() => { const values = {}; for (const key of ${JSON.stringify(portable.KEYS)}) values[key] = localStorage.getItem(key); return {values, journalPending: Boolean(localStorage.getItem("qa-settings-preimage-v2")), cacheKey: localStorage.getItem("qa-portable-cache-root")}; })()`);
+      // A blank folder at a path used before was replaced, even when its profile still matches.
+      let replaced = store.blank() && fs.existsSync(cache);
+      if (!replaced) {
+        try { store.bootstrap(snapshot); }
+        catch (error) {
+          // Filesystem errors, and any folder holding saved work, still stop here.
+          if (error.code || !store.blank()) throw error;
+          replaced = true;
+        }
+      }
+      if (replaced) {
+        if (!(await confirmEmptyStart())) { migrationWindow.destroy(); migrationWindow = undefined; app.quit(); return; }
+        setAsideCache();
+        store.startEmpty();
+      }
+    }
+    fs.mkdirSync(cache, { recursive: true });
+    appSession = session.fromPath(cache);
+    appSession.protocol.handle(APP_SCHEME, serveApp);
+  }
+  await createWindow();
+  migrationWindow?.destroy(); migrationWindow = undefined;
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow().catch(() => dialog.showErrorBox("CT QA Manager", "Saved QA state could not be opened; original data is retained."));
   });
+}).catch((error) => {
+  migrationWindow?.destroy(); migrationWindow = undefined;
+  mainWindow?.destroy(); mainWindow = undefined;
+  const code = failureCode(error);
+  dialog.showErrorBox("CT QA Manager", `The saved reports and settings in this folder could not be verified, so the program did not open. Your existing files were kept.\n\nReason: ${code === "QA_BOOTSTRAP_FAILED" && qaFailure || code}\n\nKeep this folder as it is and include the reason when you report this.`);
+  app.quit();
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+// Shutdown revokes first and waits for owned IO; no false "stopped" claim.
+let captureShutdownComplete = false, captureShutdownPending = false;
+app.on("before-quit", (event) => {
+  if (captureShutdownComplete) return;
+  event.preventDefault();
+  if (captureShutdownPending) return;
+  captureShutdownPending = true;
+  void nativeCapture.shutdown().then(async () => {
+    if (app.isPackaged && mainWindow && !mainWindow.isDestroyed()) {
+      const flushed = await mainWindow.webContents.executeJavaScript("window.ctqaPrepareShutdown ? window.ctqaPrepareShutdown() : window.ctqaFlushPortableState?.()");
+      if (flushed !== true) throw new Error("QA_STATE_SHUTDOWN_PENDING");
+      await nativeWrites.drain();
+      setupStore.assertAvailable();
+    }
+    captureShutdownComplete = true;
+    app.quit();
+  }).catch(() => {
+    captureShutdownPending = false;
+    dialog.showErrorBox("CT QA Manager", "QA state has not finished saving. The program remains open; resolve the storage/recovery error before copying this folder.");
+  });
 });

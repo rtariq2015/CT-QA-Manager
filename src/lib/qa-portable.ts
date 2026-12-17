@@ -1,4 +1,4 @@
-import { buildSettingsJson, type Config } from "./qa-settings";
+import { buildSettingsJson, normalizeConfig, type Config } from "./qa-settings";
 
 /** Files that go on the USB stick; the launcher needs no install or admin rights. */
 export function usbFiles(cfg: Config, appUrl: string): Record<string, string> {
@@ -17,7 +17,7 @@ PDFs are read only on the PC you are using and are never uploaded.
 If something looks wrong: click Log at the top, then Download log, and send the file.
 `),
   };
-  for (const s of cfg.sources) files[`CTQA/Reports/${s.name.replace(/[\\/:*?"<>|]/g, "_")}/Put PDFs here.txt`] = "Drop this scanner's QA PDFs in this folder.\r\n";
+  for (const unit of normalizeConfig(cfg).units) files[`CTQA/Reports/${unit.archiveRoot}/Put PDFs here.txt`] = `${unit.name} (${unit.model??"unconfirmed model"}) — ${unit.id}\r\nDrop synthetic or authorized QA PDFs here. Folder association still requires explicit selection.\r\n`;
   return files;
 }
 

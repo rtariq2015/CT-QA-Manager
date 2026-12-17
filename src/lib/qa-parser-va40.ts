@@ -1,6 +1,12 @@
+import { headerIdentityEvidence } from "./qa-identity";
 import { printedProgram } from "./qa-filing-evidence";
 import { PdfReadError } from "./qa-read-error";
-import { distinctMeasurements, isReferenceTest, normalizeTestLabel, validReportTimestamp } from "./qa-parser-validation";
+import {
+  distinctMeasurements,
+  isReferenceTest,
+  normalizeTestLabel,
+  validReportTimestamp,
+} from "./qa-parser-validation";
 import { type Measurement, type MetricId, type Report } from "./qa-data";
 import type { PdfTextPage, PrintedSection, PrintedStatus } from "./qa-parser";
 
@@ -12,9 +18,14 @@ const NUM = "[-+]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?(?:[eE][-+]?\\d+)?";
 const RANGE = new RegExp(`(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})`, "g");
 const SLICE_ROW = /^\d+\s+\S/;
 const READING_ROW = new RegExp(`^(\\d+)\\s+((?:(?:${NUM})\\s*)+)`);
-const THICKNESS_ROW = new RegExp(`^(\\d+)\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})`);
+const THICKNESS_ROW = new RegExp(
+  `^(\\d+)\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})`,
+);
+const MARKER_STATUS = /\b(Not OK|Aborted|OK|In Tol\.|Out Tol\.)\s*$/i;
+const firstWord = (s: string) => /^[A-Za-z]+/.exec(s)?.[0].toLowerCase();
 const num = (s: string) => Number(s.replaceAll(",", ""));
-const ranges = (s: string) => [...s.matchAll(RANGE)].map(m => [num(m[1] ?? ""), num(m[2] ?? "")] as [number, number]);
+const ranges = (s: string) =>
+  [...s.matchAll(RANGE)].map((m) => [num(m[1] ?? ""), num(m[2] ?? "")] as [number, number]);
 
 function isIncompleteSliceRow(lines: string[], index: number, rowPattern: RegExp) {
   const line = lines[index] ?? "";
@@ -33,12 +44,16 @@ function isIncompleteSliceRow(lines: string[], index: number, rowPattern: RegExp
   return Number(rowPattern.exec(lines[nextIndex] ?? "")?.[1]) === nextSlice;
 }
 
-export const isVa40 = (all: string) => /\|\s*SOMATOM X\.cite\s*\|/.test(all) || /Product\s+Name\s*:?\s+SOMATOM\s+X\.cite\b/.test(all);
+export const isVa40 = (all: string) =>
+  /\|\s*SOMATOM X\.cite\s*\|/.test(all) || /Product\s+Name\s*:?\s+SOMATOM\s+X\.cite\b/.test(all);
 
-function iso(m: string, d: string, y: string) { return `${y}-${m}-${d}`; }
+function iso(m: string, d: string, y: string) {
+  return `${y}-${m}-${d}`;
+}
 function time24(h: string, mi: string, s: string, ap: string) {
   if (Number(h) < 1 || Number(h) > 12) return "";
-  let n = Number(h) % 12; if (ap.toUpperCase() === "PM") n += 12;
+  let n = Number(h) % 12;
+  if (ap.toUpperCase() === "PM") n += 12;
   return `${String(n).padStart(2, "0")}:${mi}:${s}`;
 }
 
@@ -56,76 +71,282 @@ function metricFor(test: string): MetricId | undefined {
   return undefined;
 }
 
-const UNIT: Record<MetricId, string> = { water: "HU", noise: "HU", homogeneity: "HU", slice: "mm", mtf50: "lp/cm", mtf10: "lp/cm", ctdi: "mGy/100mAs", lightmarker: "mm", externalmarker: "mm", sagcor: "mm", topogram: "mm", table: "mm", lowcontrast: "mm", contrast: "1/HUcm", air: "HU" };
+const UNIT: Record<MetricId, string> = {
+  water: "HU",
+  noise: "HU",
+  homogeneity: "HU",
+  slice: "mm",
+  mtf50: "lp/cm",
+  mtf10: "lp/cm",
+  ctdi: "mGy/100mAs",
+  lightmarker: "mm",
+  externalmarker: "mm",
+  sagcor: "mm",
+  topogram: "mm",
+  table: "mm",
+  lowcontrast: "mm",
+  contrast: "1/HUcm",
+  air: "HU",
+};
 
 export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: number): Report {
-  const all = pages.flatMap(p => p.lines).join("\n").replaceAll("\u00a0", " ");
+  const identityEvidence = headerIdentityEvidence(pages, "va40");
+  if (!identityEvidence.modelEvidence?.some((e) => e.model === "xcite"))
+    throw new PdfReadError(
+      "scanner-unrecognized",
+      "Scanner identity could not be matched. This PDF needs manual review.",
+    );
+  const all = pages
+    .flatMap((p) => p.lines)
+    .join("\n")
+    .replaceAll("\u00a0", " ");
   // Summary rows; the printed result may sit on the following line.
   const sections: PrintedSection[] = [];
+  let summaryIncomplete = false;
   let stamp: { date: string; time: string } | undefined;
-  const summaryPages = pages.filter(p => p.lines.some(l => /^\s*Summary(?:\s*\(continued\))?\s*$/i.test(l)));
+  const summaryPages = pages.filter((p) =>
+    p.lines.some((l) => /^\s*Summary(?:\s*\(continued\))?\s*$/i.test(l)),
+  );
   for (const summaryPage of summaryPages) {
-    const text = summaryPage.lines.map(normalizeTestLabel).join("\n");
-    const row = /([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC Constancy\))?\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)\s*\n?\s*(Not\s+OK|OK|Aborted)\b/gi;
+    const summaryLines = summaryPage.lines.map(normalizeTestLabel);
+    // Validate every recognizable dated row, including rows omitted by the full parser.
+    for (let i = 0; i < summaryLines.length; i++) {
+      // A supported summary label may be followed immediately by its dated row.
+      const line = summaryLines[i]!;
+      const previous = summaryLines[i - 1] ?? "";
+      const logicalRow =
+        /^\d{2}\/\d{2}\/\d{4}\b/.test(line) &&
+        /^[A-Z][A-Za-z/ ]+(?:\(IEC Constancy\))?$/i.test(previous)
+          ? `${previous} ${line}`
+          : line;
+      const candidate =
+        /^[A-Z][A-Za-z/ ]+?(?:\s*\(IEC Constancy\))?\s+\d{2}\/\d{2}\/\d{4}\s+\d{1,2}:\d{2}:\d{2}\s*[AP]M\s*(.*)$/i.exec(
+          logicalRow,
+        );
+      if (!candidate) continue;
+      const tail = candidate[1]!.trim();
+      if (
+        !/^(?:Not\s+OK|OK|Aborted)$/i.test(tail) &&
+        !(tail === "" && /^(?:Not\s+OK|OK|Aborted)$/i.test(summaryLines[i + 1] ?? ""))
+      )
+        summaryIncomplete = true;
+    }
+    const text = summaryLines.join("\n");
+    const row =
+      /([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC Constancy\))?\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)\s*\n?\s*(Not\s+OK|OK|Aborted)\b/gi;
     for (const m of text.matchAll(row)) {
-      const label = normalizeTestLabel((m[1] ?? "").replace(/^(?:Function Start Time Result|Result)\s*/, ""));
+      const label = normalizeTestLabel(
+        (m[1] ?? "").replace(/^(?:Function Start Time Result|Result)\s*/, ""),
+      );
       const result = (m[9] ?? "").toUpperCase();
-      sections.push({ label, status: result === "OK" ? "OK" : result === "ABORTED" ? "Aborted" : "NOT OK", page: summaryPage.page });
-      if (!stamp) stamp = { date: iso(m[2]!, m[3]!, m[4]!), time: time24(m[5]!, m[6]!, m[7]!, m[8]!) };
+      sections.push({
+        label,
+        status: result === "OK" ? "OK" : result === "ABORTED" ? "Aborted" : "NOT OK",
+        page: summaryPage.page,
+      });
+      if (!stamp)
+        stamp = { date: iso(m[2]!, m[3]!, m[4]!), time: time24(m[5]!, m[6]!, m[7]!, m[8]!) };
     }
   }
   if (!stamp) {
     const f = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)/.exec(all);
-    if (!f) throw new PdfReadError("invalid-report-date", "Report date could not be read. This PDF needs manual review.");
+    if (!f)
+      throw new PdfReadError(
+        "invalid-report-date",
+        "Report date could not be read. This PDF needs manual review.",
+      );
     stamp = { date: iso(f[1]!, f[2]!, f[3]!), time: time24(f[4]!, f[5]!, f[6]!, f[7]!) };
   }
 
-  if (!validReportTimestamp(stamp.date, stamp.time)) throw new PdfReadError("invalid-report-date", "Report date or time could not be read. This PDF needs manual review.");
+  if (!validReportTimestamp(stamp.date, stamp.time))
+    throw new PdfReadError(
+      "invalid-report-date",
+      "Report date or time could not be read. This PDF needs manual review.",
+    );
 
   const measurements: Measurement[] = [];
-  let extractionIncomplete = false;
-  let test = ""; let metric: MetricId | undefined; let mode = ""; let kv = 120; let kernel = "";
+  let extractionIncomplete = summaryIncomplete;
+  let markerUnresolved = false;
+  let test = "";
+  let metric: MetricId | undefined;
+  let mode = "";
+  let kv: number | undefined;
+  let kernel = "";
   type Col = { metric: MetricId; band: [number, number]; position?: string; skipRef?: boolean };
-  let cols: Col[] = []; let kind: "rows" | "slice" | "marker" | "table" | "" = "";
-  let pending: MetricId[] = []; let pendingPos: (string | undefined)[] = []; let pendingRef = false; let markerBuf: string[] = [];
-  const push = (m: MetricId, value: number, band: [number, number], page: number, extra: Partial<Measurement> & { where: string }) => {
+  let cols: Col[] = [];
+  let kind: "rows" | "slice" | "marker" | "table" | "" = "";
+  let pending: MetricId[] = [];
+  let pendingPos: (string | undefined)[] = [];
+  let pendingRef = false;
+  let markerBuf: string[] = [];
+  const flushMarker = () => {
+    extractionIncomplete ||= markerUnresolved;
+    markerUnresolved = false;
+    markerBuf = [];
+  };
+  const push = (
+    m: MetricId,
+    value: number,
+    band: [number, number],
+    page: number,
+    extra: Partial<Measurement> & { where: string },
+  ) => {
     if (![value, ...band].every(Number.isFinite) || band[0] > band[1]) {
       extractionIncomplete = true;
       return;
     }
+    if (kv === undefined || !mode) extractionIncomplete = true;
     const { where, ...rest } = extra;
-    measurements.push({ metric: m, context: `${kv} kV · ${mode || test} · Tube A · ${where}${kernel ? ` · ${kernel}` : ""}`, tube: "A", mode: mode || test, kv, kernel, value, unit: UNIT[m], lower: band[0], upper: band[1], baseline: null, page, referenceTest: isReferenceTest(test), limitSource: "printed", ...rest });
+    measurements.push({
+      metric: m,
+      context: `${kv === undefined ? "Voltage unknown" : `${kv} kV`} · ${mode || "Mode unknown"} · Tube A · ${where}${kernel ? ` · ${kernel}` : ""}`,
+      tube: "A",
+      ...(mode ? { mode } : {}),
+      ...(kv === undefined ? {} : { kv }),
+      kernel,
+      value,
+      unit: UNIT[m],
+      lower: band[0],
+      upper: band[1],
+      baseline: null,
+      page,
+      referenceTest: isReferenceTest(test),
+      limitSource: "printed",
+      ...rest,
+    });
   };
 
+  // The page footer starts with the facility name, which can also be printed on other lines.
+  const facility = firstWord(/^[ \t\d]*([A-Za-z][^|\n]*)\|[ \t]*SOMATOM/m.exec(all)?.[1] ?? "");
   for (const p of pages) {
-    if (p.lines.some(l => /Table of Contents/.test(l))) continue;
-    const lines = p.lines.map(l => l.replaceAll("\u00a0", " ").replace(/S_t_a_t_u_s\S*/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (p.lines.some((l) => /Table of Contents/.test(l))) continue;
+    const lines = p.lines
+      .map((l) =>
+        l
+          .replaceAll("\u00a0", " ")
+          .replace(/S_t_a_t_u_s\S*/g, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .filter(Boolean);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";
-      if (/^(?:Maimonides|©)|\| SOMATOM/.test(line)) continue;
+      if (/^©|\| SOMATOM/.test(line)) continue;
       const h = /^(\d{1,2})\s*([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC.*)?$/.exec(line);
-      if (h?.[2] && !/\d+\.\d/.test(line) && metricFor(h[2].trim()) && /\(IEC/.test(line + (lines[i + 1] ?? ""))) {
-        test = h[2].trim(); metric = metricFor(test); mode = ""; kernel = ""; cols = []; kind = ""; pending = [];
+      if (
+        h?.[2] &&
+        !/\d+\.\d/.test(line) &&
+        metricFor(h[2].trim()) &&
+        /\(IEC/.test(line + (lines[i + 1] ?? ""))
+      ) {
+        flushMarker();
+        test = h[2].trim();
+        metric = metricFor(test);
+        mode = "";
+        kv = undefined;
+        kernel = "";
+        cols = [];
+        kind = "";
+        pending = [];
         continue;
       }
-      const sub = /^\d+\.\d+\.\d+(?:\.\d+)?\s+(.+)$/.exec(line); if (sub?.[1] && !/Single Source/.test(sub[1])) { mode = sub[1].replace(/^Typical\s+/, "").replace(/^./, c => c.toUpperCase()); cols = []; kind = ""; }
-      const v = /^Voltage\s+(\d+)\s*kV/.exec(line); if (v?.[1]) kv = Number(v[1]);
-      const k = /^Kernel\s+(\S+)/.exec(line); if (k?.[1]) kernel = k[1];
+      const sub = /^\d+\.\d+\.\d+(?:\.\d+)?\s+(.+)$/.exec(line);
+      if (sub?.[1] && !/Single Source/.test(sub[1])) {
+        flushMarker();
+        kv = undefined;
+        kernel = "";
+        pending = [];
+        mode = sub[1].replace(/^Typical\s+/, "").replace(/^./, (c) => c.toUpperCase());
+        cols = [];
+        kind = "";
+      }
+      const v = /^Voltage\s+(\d+)\s*kV/.exec(line);
+      if (v?.[1]) kv = Number(v[1]);
+      const k = /^Kernel\s+(\S+)/.exec(line);
+      if (k?.[1]) kernel = k[1];
       if (!metric) continue;
 
+      const result = /^(?:Test Parameters )?Test Results (NOT\s+OK|Aborted)$/i.exec(line);
+      if (result) {
+        const status: PrintedStatus = /^Aborted$/i.test(result[1]!) ? "Aborted" : "NOT OK";
+        if (!sections.some((section) => section.label === test && section.status === status)) {
+          sections.push({ label: test, status, page: p.page });
+          extractionIncomplete = true;
+        }
+      }
+      // Persist unfinished marker evidence before any new table discards it.
+      if (/^(?:Slice |Mode Description |Position Continuous Move)/.test(line)) flushMarker();
       // Table headers
-      if (/^Slice Water Value Results for System A/.test(line)) { pending = ["water"]; pendingPos = [undefined]; pendingRef = false; kind = "rows"; cols = []; continue; }
-      if (/^Slice Center \[HU\] Diff\.3/.test(line)) { pending = ["water", "homogeneity", "homogeneity", "homogeneity", "homogeneity"]; pendingPos = [undefined, "3 o'clock", "6 o'clock", "9 o'clock", "12 o'clock"]; pendingRef = false; kind = "rows"; cols = []; continue; }
-      if (/^Slice Results for System A \[HU\]/.test(line) && metric === "noise") { pending = ["noise"]; pendingPos = [undefined]; pendingRef = false; kind = "rows"; cols = []; continue; }
-      if (/^Slice 50% \[lp\/cm\] 10%/.test(line)) { pending = ["mtf50", "mtf10"]; pendingPos = [undefined, undefined]; pendingRef = true; kind = "rows"; cols = []; continue; }
-      if (/^Slice Water \[HU\] CT Air \[HU\] Contrast Scale/.test(line)) { pending = ["water", "air", "contrast"]; pendingPos = [undefined, undefined, undefined]; pendingRef = false; kind = "rows"; cols = []; continue; }
-      if (/^Slice System A \[mm\]/.test(line)) { kind = "slice"; cols = []; continue; }
-      if (/^Mode Description (?:Result \[mm\]|Sagittal Lightmarker)/.test(line)) { pending = metric === "sagcor" ? ["sagcor", "sagcor"] : [metric]; pendingPos = metric === "sagcor" ? ["Sagittal", "Coronal"] : [undefined]; kind = "marker"; cols = []; markerBuf = []; pendingRef = false; continue; }
-      if (/^Position Continuous Move/.test(line)) { kind = "table"; continue; }
+      if (/^Slice Water Value Results for System A/.test(line)) {
+        pending = ["water"];
+        pendingPos = [undefined];
+        pendingRef = false;
+        kind = "rows";
+        cols = [];
+        continue;
+      }
+      if (/^Slice Center \[HU\] Diff\.3/.test(line)) {
+        pending = ["water", "homogeneity", "homogeneity", "homogeneity", "homogeneity"];
+        pendingPos = [undefined, "3 o'clock", "6 o'clock", "9 o'clock", "12 o'clock"];
+        pendingRef = false;
+        kind = "rows";
+        cols = [];
+        continue;
+      }
+      if (/^Slice Results for System A \[HU\]/.test(line) && metric === "noise") {
+        pending = ["noise"];
+        pendingPos = [undefined];
+        pendingRef = false;
+        kind = "rows";
+        cols = [];
+        continue;
+      }
+      if (/^Slice 50% \[lp\/cm\] 10%/.test(line)) {
+        pending = ["mtf50", "mtf10"];
+        pendingPos = [undefined, undefined];
+        pendingRef = true;
+        kind = "rows";
+        cols = [];
+        continue;
+      }
+      if (/^Slice Water \[HU\] CT Air \[HU\] Contrast Scale/.test(line)) {
+        pending = ["water", "air", "contrast"];
+        pendingPos = [undefined, undefined, undefined];
+        pendingRef = false;
+        kind = "rows";
+        cols = [];
+        continue;
+      }
+      if (/^Slice System A \[mm\]/.test(line)) {
+        kind = "slice";
+        cols = [];
+        continue;
+      }
+      if (/^Mode Description (?:Result \[mm\]|Sagittal Lightmarker)/.test(line)) {
+        pending = metric === "sagcor" ? ["sagcor", "sagcor"] : [metric];
+        pendingPos = metric === "sagcor" ? ["Sagittal", "Coronal"] : [undefined];
+        kind = "marker";
+        markerUnresolved = true;
+        cols = [];
+        markerBuf = [];
+        pendingRef = false;
+        continue;
+      }
+      if (/^Position Continuous Move/.test(line)) {
+        kind = "table";
+        continue;
+      }
 
       // Collect tolerance bands for the pending header (may span several lines).
       if (pending.length && cols.length < pending.length) {
-        for (const b of ranges(line)) if (cols.length < pending.length) cols.push({ metric: pending[cols.length]!, band: b, ...(pendingPos[cols.length] ? { position: pendingPos[cols.length]! } : {}), skipRef: pendingRef });
+        for (const b of ranges(line))
+          if (cols.length < pending.length)
+            cols.push({
+              metric: pending[cols.length]!,
+              band: b,
+              ...(pendingPos[cols.length] ? { position: pendingPos[cols.length]! } : {}),
+              skipRef: pendingRef,
+            });
         if (/Tolerance/.test(line) || ranges(line).length) continue;
       }
 
@@ -145,42 +366,121 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
           const value = vals[j * stride];
           const baseline = c.skipRef ? (vals[j * stride + 1] ?? null) : null;
           if (value === undefined) return;
-          push(c.metric, value, c.band, p.page, { slice: Number(r[1]), baseline, where: `Slice ${r[1]}${c.position ? ` · ${c.position}` : ""}` });
+          push(c.metric, value, c.band, p.page, {
+            slice: Number(r[1]),
+            baseline,
+            where: `Slice ${r[1]}${c.position ? ` · ${c.position}` : ""}`,
+          });
         });
       } else if (kind === "slice") {
         const r = THICKNESS_ROW.exec(line);
-        if (r) push("slice", num(r[2]!), [num(r[4]!), num(r[5]!)], p.page, { slice: Number(r[1]), baseline: num(r[3]!), where: `Slice ${r[1]}` });
+        if (r)
+          push("slice", num(r[2]!), [num(r[4]!), num(r[5]!)], p.page, {
+            slice: Number(r[1]),
+            baseline: num(r[3]!),
+            where: `Slice ${r[1]}`,
+          });
         else if (isIncompleteSliceRow(lines, i, THICKNESS_ROW)) extractionIncomplete = true;
-      } else if (kind === "marker" && cols.length === pending.length) {
+      } else if (kind === "marker") {
         // Values precede OK / Out Tol. / In Tol. on the mode description line(s).
+        // Explanatory prose is never a marker result or a result continuation.
+        if (/[=:]/.test(line) || /^(?:Legend|Note|Status|Result)\b/i.test(line)) continue;
+        const describesMode =
+          /^(?:[-+\d.—]|(?:Typical |Adult |Child )?(?:Body|Head)\b|Aa\b)/i.test(line) ||
+          line.toLowerCase().startsWith(mode.replace(/ mode$/i, "").toLowerCase() || "\0");
+        if (!markerBuf.length && !describesMode) continue;
+        // A facility name between a value and its status may carry a street number.
+        if (facility && firstWord(line) === facility && !describesMode && !MARKER_STATUS.test(line))
+          continue;
         markerBuf.push(line);
         const block = markerBuf.join(" ");
-        if (!/\b(?:OK|In Tol\.|Out Tol\.|Not OK)/.test(block)) continue;
-        markerBuf = [];
-        const head = block.split(/\b(?:OK|In Tol\.|Out Tol\.|Not OK)/)[0] ?? "";
-        const vals = (head.replace(/\d+kV|\d+x\d+(?:\.\d+)?mm|FFS\d+x\d+/g, "").match(new RegExp(`(?:^|\\s)(${NUM})(?=\\s|$)`, "g")) ?? []).map(s => num(s.trim()));
-        const tail = vals.slice(-cols.length);
-        if (tail.length === cols.length) { cols.forEach((c, j) => push(c.metric, tail[j]!, c.band, p.page, { where: c.position ?? "Result" })); kind = ""; }
-      } else if (kind === "table") {
-        const r = new RegExp(`^Position (\\d)\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})`).exec(line);
-        if (r) {
-          push("table", num(r[2]!), [num(r[3]!), num(r[4]!)], p.page, { where: `Position ${r[1]} · Continuous` });
-          push("table", num(r[5]!), [num(r[6]!), num(r[7]!)], p.page, { where: `Position ${r[1]} · Stepwise` });
+        const markerStatus = MARKER_STATUS.exec(block);
+        if (!markerStatus) continue;
+        if (/^(?:Not OK|Aborted)$/i.test(markerStatus[1]!)) {
+          const status: PrintedStatus = /^Aborted$/i.test(markerStatus[1]!) ? "Aborted" : "NOT OK";
+          if (!sections.some((section) => section.label === test && section.status === status)) {
+            sections.push({ label: test, status, page: p.page });
+            extractionIncomplete = true;
+          }
         }
+        markerBuf = [];
+        const head = block.slice(0, markerStatus.index) ?? "";
+        const vals = (
+          head
+            .replace(/\d+kV|\d+x\d+(?:\.\d+)?mm|FFS\d+x\d+/g, "")
+            .match(new RegExp(`(?:^|\\s)(${NUM})(?=\\s|$)`, "g")) ?? []
+        ).map((s) => num(s.trim()));
+        const tail = vals.slice(-cols.length);
+        if (cols.length === pending.length && tail.length === cols.length) {
+          cols.forEach((c, j) =>
+            push(c.metric, tail[j]!, c.band, p.page, { where: c.position ?? "Result" }),
+          );
+          kind = "";
+          markerUnresolved = false;
+        } else extractionIncomplete = true;
+      } else if (kind === "table") {
+        const r = new RegExp(
+          `^Position (\\d)\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})`,
+        ).exec(line);
+        if (r) {
+          push("table", num(r[2]!), [num(r[3]!), num(r[4]!)], p.page, {
+            where: `Position ${r[1]} · Continuous`,
+          });
+          push("table", num(r[5]!), [num(r[6]!), num(r[7]!)], p.page, {
+            where: `Position ${r[1]} · Stepwise`,
+          });
+        } else if (/^Position \d\b/.test(line)) extractionIncomplete = true;
       }
     }
   }
   // Centre water values repeat in the homogeneity table: keep one per mode/slice.
+  extractionIncomplete ||= markerUnresolved;
   const unique = distinctMeasurements(measurements, true);
-  const printedStatus: PrintedStatus = sections.some(s => s.status === "NOT OK") ? "NOT OK" : sections.some(s => s.status === "Aborted") ? "Aborted" : sections.length ? "OK" : "Not available";
-  const labels = sections.map(s => s.label);
+  const printedStatus: PrintedStatus = sections.some((s) => s.status === "NOT OK")
+    ? "NOT OK"
+    : sections.some((s) => s.status === "Aborted")
+      ? "Aborted"
+      : sections.length
+        ? "OK"
+        : "Not available";
+  const labels = sections.map((s) => s.label);
   const daily = sections.length === 2 && labels.includes("Noise") && labels.includes("Homogeneity");
-  const suggested = /Acceptance/.test(all.slice(0, 400)) ? "Other" : daily ? "Daily" : sections.length > 2 && /IEC Constancy/.test(all.slice(0, 400)) ? "Monthly" : "Other";
+  const suggested = /Acceptance/.test(all.slice(0, 400))
+    ? "Other"
+    : daily
+      ? "Daily"
+      : sections.length > 2 && /IEC Constancy/.test(all.slice(0, 400))
+        ? "Monthly"
+        : "Other";
   return {
-    id: `local-${filename}-${stamp.date}-${stamp.time}`, scanner: "xcite", date: stamp.date, time: stamp.time, fileName: filename, sizeKb,
-    type: "Other", suggested, program: printedProgram(all), confidence: "uncertain", needsReview: true, measurements: unique, pages: pages.length, source: "uploaded",
-    printedStatus, printedSections: sections, software: /Software\s+Version\s+(\S+)/.exec(all)?.[1] ?? "Not available",
+    identity: { state: "unassigned", ...identityEvidence },
+    id: `local-${filename}-${stamp.date}-${stamp.time}`,
+    scanner: "xcite",
+    date: stamp.date,
+    time: stamp.time,
+    fileName: filename,
+    sizeKb,
+    type: "Other",
+    suggested,
+    program: printedProgram(all),
+    confidence: "uncertain",
+    needsReview: true,
+    measurements: unique,
+    pages: pages.length,
+    source: "uploaded",
+    printedStatus,
+    printedSections: sections,
+    software: /Software\s+Version\s+(\S+)/.exec(all)?.[1] ?? "Not available",
     extractionIncomplete,
-    extractionNotes: ["Partial extraction: tables with printed limits only. Check the original PDF for other tests.", ...(sections.length ? [] : ["Printed summary not available; no QA result inferred."]), ...(unique.length ? [] : ["No supported measurement tables found."]), ...(extractionIncomplete ? ["Some rows do not have readable measurements and matching printed limits."] : [])],
+    extractionNotes: [
+      "Partial extraction: tables with printed limits only. Check the original PDF for other tests.",
+      ...(sections.length ? [] : ["Printed summary not available; no QA result inferred."]),
+      ...(unique.length ? [] : ["No supported measurement tables found."]),
+      ...(extractionIncomplete
+        ? [
+            "Some printed results, measurements, limits or acquisition context are incomplete or unresolved. Check the original PDF.",
+          ]
+        : []),
+    ],
   };
 }

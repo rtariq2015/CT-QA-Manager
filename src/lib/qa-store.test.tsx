@@ -1,45 +1,55 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { type ReactNode } from "react";
+import { newUnit } from "./qa-identity";
+import { normalizeConfig } from "./qa-settings";
 import { QaProvider, useQa } from "./qa-store";
 import { parseSiemensPages } from "./qa-parser";
 import { matchingReviewReports, reviewMatchKey } from "./qa-review-matching";
+import { buildCsv } from "./qa-library";
+import { reportResult } from "./qa-report-status";
 import { DEFAULT, SETTINGS_KEY } from "./qa-settings";
 
 const wrapper = ({ children }: { children: ReactNode }) => <QaProvider>{children}</QaProvider>;
 
-it("filing and undo change classification without clearing printed NOT OK", () => {
+it("filing and undo change classification without clearing printed NOT OK", async () => {
   const { result } = renderHook(() => useQa(), { wrapper });
+  await waitFor(()=>expect(result.current.settingsReady).toBe(true));
   const addReport = result.current.addReport;
   const report = parseSiemensPages([
     { page: 1, lines: ["Product Name SOMATOM Drive", "2026-11-02 07:49:14"] },
-    { page: 2, lines: ["5. Quality IEC Constancy Homogeneity / Water NOT OK................7"] },
+    { page: 2, lines: ["1. Quality IEC Constancy Noise OK....3", "5. Quality IEC Constancy Homogeneity / Water NOT OK"] },
   ], "filing-check.pdf", 98);
   act(() => result.current.addReport(report));
-  act(() => { void result.current.file(report.id, "Monthly"); });
+  const initialType = result.current.reports.find(r => r.id === report.id)!.type;
+  await act(async () => { await result.current.file(report.id, "Monthly"); });
   expect(result.current.reports.find(r => r.id === report.id)).toMatchObject({ type: "Monthly", needsReview: false, printedStatus: "NOT OK" });
   expect(result.current.pending.some(r => r.id === report.id)).toBe(false);
+  const restored = JSON.parse(JSON.stringify(result.current.reports.find(r => r.id === report.id)));
+  expect(reportResult(restored).label).toBe("Printed NOT OK");
+  expect(buildCsv([restored])).toContain("NOT OK");
   act(() => {
     expect(addReport(report)).toMatchObject({ type: "Monthly", needsReview: false, printedStatus: "NOT OK" });
   });
-  act(() => { result.current.undo(); });
-  expect(result.current.reports.find(r => r.id === report.id)).toMatchObject({ type: "Other", needsReview: true, printedStatus: "NOT OK" });
+  await act(async () => { await result.current.undo(); });
+  expect(result.current.reports.find(r => r.id === report.id)).toMatchObject({ type: initialType, needsReview: true, printedStatus: "NOT OK" });
   expect(result.current.pending.some(r => r.id === report.id)).toBe(true);
 });
 
-it("starts with an empty library and preserves real filings from older backups", () => {
+it("starts with an empty library and preserves real filings from older backups", async () => {
   const { result } = renderHook(() => useQa(), { wrapper });
+  await waitFor(()=>expect(result.current.settingsReady).toBe(true));
   expect(result.current.reports).toEqual([]);
 
   const report = parseSiemensPages([
     { page: 1, lines: ["Product Name SOMATOM Drive", "2026-11-02 07:49:14"] },
   ], "backup-check.pdf", 98);
-  act(() => result.current.restoreFilings({ r42: "Daily", [report.id]: "Monthly" }));
+  await act(async () => { await result.current.restoreFilings({ r42: "Daily", [report.id]: "Monthly" }); });
   act(() => { result.current.addReport(report); });
   expect(result.current.reports).toHaveLength(1);
   expect(result.current.reports[0]).toMatchObject({ id: report.id, type: "Monthly" });
-  expect(result.current.overrides).toEqual({ [report.id]: "Monthly" });
-  act(() => result.current.restoreFilings({}));
+  expect(result.current.overrides).toEqual({ r42:"Daily", [report.id]: "Monthly" });
+  await act(async () => { await result.current.restoreFilings({}); });
 });
 
 it("uses the current local day and saved QA schedule in live mode", () => {
@@ -76,13 +86,16 @@ it("keeps failed imports in their own inbox and suppresses repeats after review"
 });
 
 it("only files confirmed matching reports and undoes the group without losing flags", async () => {
+  const unit=newUnit("Synthetic Drive","drive");
+  localStorage.setItem(SETTINGS_KEY,JSON.stringify(normalizeConfig({...DEFAULT,schemaVersion:2,units:[unit],sources:[],assignments:{}})));
   const { result } = renderHook(() => useQa(), { wrapper });
+  await waitFor(()=>expect(result.current.settingsReady).toBe(true));
   const report = {
     ...parseSiemensPages([
       { page: 1, lines: ["Product Name SOMATOM Drive", "Software Version syngo CT VB30A", "2026-11-02 07:49:14"] },
       { page: 2, lines: ["1. Quality IEC Constancy Noise OK........3"] },
-      { page: 3, lines: ["1. Quality IEC Constancy Noise", "Voltage 120 kV", "Results for System A", "Slice 1 3.8 HU", "Tolerance 2.5 ... 4.4 HU"] },
-    ], "batch-a.pdf", 20), originalUrl: "blob:batch",
+      { page: 3, lines: ["1. Quality IEC Constancy Noise", "Test: Body mode", "Voltage 120 kV", "Results for System A", "Slice 1 3.8 HU", "Tolerance 2.5 ... 4.4 HU"] },
+    ], "batch-a.pdf", 20), originalUrl: "blob:batch",identity:{state:"assigned" as const,unitId:unit.id,archiveRoot:unit.archiveRoot,printed:[]},
   };
   const copy = { ...report, id: "batch-copy", fileName: "batch-b.pdf" };
   const otherScanner = { ...report, id: "batch-edge", scanner: "edge" as const };
@@ -110,4 +123,56 @@ it("only files confirmed matching reports and undoes the group without losing fl
   await act(async () => { await result.current.undo(); });
   expect(result.current.pending).toHaveLength(7);
   expect(result.current.overrides).toEqual({});
+});
+
+it("clears only the rescanned folder's resolved warnings", () => {
+  const { result } = renderHook(() => useQa(), { wrapper });
+  const issue = (id: string, sourceId: string, extra = {}) => ({
+    id,
+    fileName: `${id}.pdf`,
+    at: "2026-12-16T12:00:00Z",
+    code: "archive-integrity" as const,
+    archived: false,
+    binding: { sourceId },
+    ...extra,
+  });
+  const all = [
+    issue("resolved", "source-a"),
+    issue("still-there", "source-a"),
+    issue("other-folder", "source-b"),
+    issue("preserved-pdf", "source-a", { archived: true }),
+    issue("session-pdf", "source-a", { original: new File(["x"], "x.pdf") }),
+  ];
+  act(() => all.forEach((entry) => result.current.addFailedImport(entry)));
+  act(() => result.current.keepSourceIssues("source-a", new Set(["still-there"]), []));
+  expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual([
+    "other-folder",
+    "preserved-pdf",
+    "session-pdf",
+    "still-there",
+  ]);
+});
+
+it("keeps warnings from a subfolder the scan could not read", () => {
+  const { result } = renderHook(() => useQa(), { wrapper });
+  const files = [
+    "2026/June/held.pdf",
+    "2026\\June\\held.pdf",
+    "2026/June 2/resolved.pdf",
+    "2026/resolved.pdf",
+  ];
+  act(() =>
+    files.forEach((relativePath) =>
+      result.current.addFailedImport({
+        id: relativePath,
+        fileName: "synthetic.pdf",
+        at: "2026-12-16T12:00:00Z",
+        code: "archive-integrity",
+        archived: false,
+        binding: { sourceId: "source-a", relativePath },
+      }),
+    ),
+  );
+  act(() => result.current.keepSourceIssues("source-a", new Set(), ["2026/June", "2026\\June"]));
+  expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual(files.slice(0, 2).sort());
 });

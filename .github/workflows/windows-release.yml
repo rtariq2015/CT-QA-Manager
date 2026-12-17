@@ -7,21 +7,45 @@ on:
         description: Draft release tag to receive the Windows ZIP
         required: true
         type: string
+      diagnostics_only:
+        description: Run only the bounded synthetic filesystem compatibility probe
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  package:
-    runs-on: windows-latest
+  verify:
+    if: ${{ !inputs.diagnostics_only }}
+    runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ inputs.release }}
+      CTQA_RELEASE_SCOPE: folder-copy
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: npm test
+
+  package:
+    needs: verify
+    if: ${{ always() && (inputs.diagnostics_only || needs.verify.result == 'success') }}
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release }}
+      CTQA_RELEASE_SCOPE: folder-copy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Use canonical runner temp for synthetic fixtures
+        shell: pwsh
+        run: |
+          node -e 'const fs=require("node:fs");const p=fs.realpathSync(process.env.RUNNER_TEMP);fs.appendFileSync(process.env.GITHUB_ENV,"TEMP="+p+"\nTMP="+p+"\n");'
       - name: Check draft matches source
         shell: pwsh
         run: |
@@ -29,10 +53,99 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !$release.isDraft -or $release.targetCommitish -ne $env:GITHUB_SHA) {
             throw "Select a draft release targeting this commit."
           }
-      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
-      - run: npm test
-      - run: npm run package:windows
+      - name: Observe synthetic Windows filesystem identities
+        run: node scripts/check-windows-filesystem.mjs
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm test
+      - if: ${{ !inputs.diagnostics_only }}
+        run: npm run package:windows
+      - name: Check packaged launch and clean-folder relocation
+        if: ${{ !inputs.diagnostics_only }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace CtqaCheck -Name Win32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
+          function Open-And-Close($folder, $profile, [switch]$StartEmpty) {
+            $exe = Join-Path $folder 'CT QA Manager.exe'
+            $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
+            $expectedTitle = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
+            if (!$expectedTitle) { throw 'Packaged document title is missing.' }
+            $process = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`"" -PassThru
+            try {
+              $ready = $false
+              $asked = $false
+              for ($i = 0; $i -lt 45; $i++) {
+                Start-Sleep -Seconds 1
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged app exited during startup.' }
+                if ($StartEmpty -and !$asked) {
+                  if ($process.MainWindowHandle -eq 0) { continue }
+                  if ($process.MainWindowTitle -eq 'Error') { throw 'A fresh copy was refused instead of offering an empty library.' }
+                  $name = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Start with an empty library')
+                  $choices = @([System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).FindAll([System.Windows.Automation.TreeScope]::Descendants, $name))
+                  if (!$choices.Count) { continue }
+                  if (Test-Path (Join-Path $folder 'QA State')) { throw 'A fresh copy wrote state before the choice was made.' }
+                  foreach ($button in $choices) {
+                    Write-Host "Choice: $($button.Current.ControlType.ProgrammaticName) class '$($button.Current.ClassName)' window $($button.Current.NativeWindowHandle)"
+                    $pattern = $null
+                    if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); $asked = $true; break }
+                    # Without a UI Automation pattern, send the native button its click message.
+                    if ($button.Current.NativeWindowHandle -ne 0) {
+                      $asked = [CtqaCheck.Win32]::PostMessage([IntPtr]$button.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+                      if ($asked) { break }
+                    }
+                  }
+                  if (!$asked) { throw 'The empty library button could not be pressed.' }
+                  continue
+                }
+                if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
+                  $ready = $true
+                  break
+                }
+              }
+              if (!$ready) { throw "Packaged app did not create its window and portable state. Window: '$($process.MainWindowTitle)'. Empty start chosen: $asked." }
+              if (!$process.CloseMainWindow()) { throw 'Packaged app did not accept normal close.' }
+              if (!$process.WaitForExit(30000)) { throw 'Packaged app did not finish clean shutdown.' }
+              if ($process.ExitCode -ne 0) { throw 'Packaged app exited with an error.' }
+              $state = Get-Content -LiteralPath (Join-Path $folder 'QA State/qa-state.json') -Raw | ConvertFrom-Json
+              if (!$state.rootId) { throw 'Portable state has no document identity.' }
+              return $state.rootId
+            } finally {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            }
+          }
+          $folder = (Resolve-Path 'electron-release/CT QA Manager-win32-x64').Path
+          $first = Open-And-Close $folder (Join-Path $env:RUNNER_TEMP 'CTQA machine one')
+          $copy = Join-Path $env:RUNNER_TEMP 'CTQA moved outer/program'
+          New-Item -ItemType Directory -Path (Split-Path $copy) -Force | Out-Null
+          Copy-Item -LiteralPath $folder -Destination $copy -Recurse
+          $second = Open-And-Close $copy (Join-Path $env:RUNNER_TEMP 'CTQA machine two')
+          if ($first -ne $second) { throw 'Copied workspace document identity changed.' }
+          # The downloadable package must start empty; smoke-test state stays on the runner.
+          Remove-Item -LiteralPath (Join-Path $folder 'QA State') -Recurse -Force
+          foreach ($name in @('Settings.json', 'QA Library')) {
+            $generated = Join-Path $folder $name
+            if (Test-Path -LiteralPath $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
+          }
+          # A new download on a PC whose earlier program folder was used, then deleted.
+          $fresh = Join-Path $env:RUNNER_TEMP 'CTQA new download/program'
+          New-Item -ItemType Directory -Path (Split-Path $fresh) -Force | Out-Null
+          Copy-Item -LiteralPath $folder -Destination $fresh -Recurse
+          $third = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one') -StartEmpty
+          if ($third -eq $first) { throw 'An empty library reused the earlier workspace identity.' }
+          $reopened = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one')
+          if ($reopened -ne $third) { throw 'The empty library did not reopen as the same workspace.' }
+          # The same folder deleted and downloaded again to the same location.
+          Remove-Item -LiteralPath $fresh -Recurse -Force
+          Copy-Item -LiteralPath $folder -Destination $fresh -Recurse
+          $fourth = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one') -StartEmpty
+          if ($fourth -eq $third) { throw 'A replaced folder reused the deleted workspace identity.' }
+          if (@(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'CTQA machine one/QA Profiles') -Filter '*.previous-*').Count -ne 1) { throw 'The deleted folder cache was not kept aside.' }
       - name: Zip and upload the Windows folder
+        if: ${{ !inputs.diagnostics_only }}
         shell: pwsh
         run: |
           $folder = "electron-release/CT QA Manager-win32-x64"
@@ -50,7 +163,7 @@ jobs:
           $app = Get-Content "$folder/resources/app/package.json" -Raw | ConvertFrom-Json
           @{ electronVersion = $runtime; appVersion = $app.version } | ConvertTo-Json | Set-Content -Encoding ascii "$staging/update.json"
           $testRoot = Join-Path $env:RUNNER_TEMP "CTQA update test"
-          New-Item -ItemType Directory -Path "$testRoot/resources", "$testRoot/QA Library" | Out-Null
+          New-Item -ItemType Directory -Path "$testRoot/resources", "$testRoot/QA Library", "$testRoot/QA State" | Out-Null
           Copy-Item "$folder/CT QA Manager.exe","$folder/version" -Destination $testRoot
           Copy-Item "$folder/resources/app" -Recurse -Destination "$testRoot/resources/app"
           $oldPath = "$testRoot/resources/app/package.json"
@@ -59,15 +172,17 @@ jobs:
           $old | ConvertTo-Json -Depth 20 | Set-Content -Encoding ascii $oldPath
           Set-Content "$testRoot/Settings.json" "test settings"
           Set-Content "$testRoot/QA Library/keep.txt" "test archive"
+          Set-Content "$testRoot/QA State/keep.txt" "test portable state"
           & "$staging/Update-CT-QA-Manager.ps1" -ProgramFolder $testRoot
           $installed = Get-Content $oldPath -Raw | ConvertFrom-Json
           if ($installed.version -ne $app.version -or (Get-Content "$testRoot/Settings.json") -ne "test settings" -or
-              (Get-Content "$testRoot/QA Library/keep.txt") -ne "test archive" -or !(Get-ChildItem "$testRoot/resources" -Filter "app-backup-*")) {
+              (Get-Content "$testRoot/QA Library/keep.txt") -ne "test archive" -or
+              (Get-Content "$testRoot/QA State/keep.txt") -ne "test portable state" -or !(Get-ChildItem "$testRoot/resources" -Filter "app-backup-*")) {
             throw "The Windows updater did not preserve the app backup or local files."
           }
           Compress-Archive -LiteralPath $staging -DestinationPath $patch
           foreach ($asset in @($zip, $patch)) {
             "$((Get-FileHash -Algorithm SHA256 $asset).Hash.ToLowerInvariant())  $asset" | Add-Content -Encoding ascii SHA256SUMS.txt
           }
-          gh release upload $env:RELEASE_TAG $zip $patch SHA256SUMS.txt
+          gh release upload $env:RELEASE_TAG $zip $patch SHA256SUMS.txt --clobber
           if ($LASTEXITCODE -ne 0) { throw "Upload failed." }

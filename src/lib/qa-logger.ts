@@ -6,7 +6,7 @@ import { kindOf, type FolderKind, type OpenedFolder, type Source } from "./qa-se
 export type LogLevel = "info" | "success" | "warning" | "error";
 export type LogArea = "folder" | "file" | "filing" | "settings" | "app";
 export interface LogEntry { id: number; at: string; level: LogLevel; area: LogArea; message: string }
-interface FolderCheck { ok: boolean; at: string; successfulAt?: string }
+interface FolderCheck { ok: boolean | undefined; at: string; successfulAt?: string }
 export interface Connection {
   state: "idle" | "reading" | "ready";
   kind: FolderKind;
@@ -66,14 +66,14 @@ export function getConnection() {
     checksLoaded = true;
     try {
       const checks: unknown = JSON.parse(localStorage.getItem(CHECKS_KEY) ?? "{}");
-      if (checks && typeof checks === "object" && !Array.isArray(checks)) connection = { ...connection, checks: checks as Connection["checks"] };
+      if (checks && typeof checks === "object" && !Array.isArray(checks)) connection = { ...connection, checks: Object.fromEntries(Object.entries(checks).map(([key,value])=>[key,{...(value as FolderCheck),ok:undefined}])) as Connection["checks"] };
     } catch { /* the next check replaces invalid history */ }
   }
   return connection;
 }
 export function setConnection(c: Partial<Connection>) { connection = { ...connection, ...c }; emit(); }
 
-const folderKey = (source: Source) => JSON.stringify([source.name.trim(), source.path.trim(), kindOf(source)]);
+const folderKey = (source: Source) => JSON.stringify([source.id??null, source.bindingRevision??null, source.unitId??null, source.path.trim(), kindOf(source)]);
 export const folderCheck = (state: Connection, source: Source) => state.checks[folderKey(source)];
 
 export function recordFolderCheck(source: Source, ok: boolean) {
@@ -88,9 +88,9 @@ export function recordFolderCheck(source: Source, ok: boolean) {
 }
 
 /** Records that a folder was opened, so the status can say which ones are connected. */
-export function markFolderOpened(name: string, kind: FolderKind, count: number) {
+export function markFolderOpened(name: string, kind: FolderKind, count: number, source?: Source) {
   const at = new Date().toISOString();
-  const opened = [...connection.opened.filter((o) => o.name !== name), { name, kind, count, at }];
+  const opened = [...connection.opened.filter((o) => !source?.id || o.sourceId !== source.id), { name, kind, count, at, ...(source?.id?{sourceId:source.id,bindingRevision:source.bindingRevision}: {}) }];
   connection = { ...connection, state: "ready", kind, folder: name, opened };
   emit();
 }

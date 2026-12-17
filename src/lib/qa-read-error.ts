@@ -1,10 +1,23 @@
 export class PdfReadError extends Error {
-  constructor(readonly code: "scanner-unrecognized" | "invalid-report-date" | "empty-pdf", message: string) {
+  constructor(
+    readonly code:
+      | "scanner-unrecognized"
+      | "invalid-report-date"
+      | "empty-pdf"
+      | "source-unsafe"
+      | "archive-integrity",
+    message: string,
+  ) {
     super(message);
   }
 }
 
-export type PdfFailureCode = PdfReadError["code"] | "pdf-password-required" | "invalid-pdf" | "pdf-read-failed";
+export type PdfFailureCode =
+  | PdfReadError["code"]
+  | "pdf-password-required"
+  | "invalid-pdf"
+  | "pdf-read-failed"
+  | "inbox-recovery";
 
 export function pdfReadErrorCode(error: unknown): PdfFailureCode {
   if (error instanceof PdfReadError) return error.code;

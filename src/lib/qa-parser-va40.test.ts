@@ -50,27 +50,26 @@ describe("SOMATOM X.cite (VA40A) reports", () => {
     expect(r.measurements).toHaveLength(1);
     expect(r.measurements[0]).toMatchObject({ value: 1500, lower: 1000, upper: 2000 });
   });
-  it("retains readable X.cite rows and flags a numbered row with a missing value", () => {
-    const page: PdfTextPage = { page: 4, lines: [
-      "2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
-      "6 8.21 In Tol.", "7 — In Tol.", "8 8.29 In Tol.", footer,
-    ] };
-    const report = parseSiemensPages([cover, dailySummary, page], "partial.pdf", 10);
-    expect(report.measurements.map(({ slice, value }) => [slice, value])).toEqual([[6, 8.21], [8, 8.29]]);
-    expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: true });
-    expect(triage(report)).toMatchObject({ type: "Daily", needsReview: true });
-  });
   it.each([
-    { metric: "noise", lastSlice: 8, table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7", "8 8.29 In Tol."] },
-    { metric: "slice", lastSlice: 9, table: ["2 Slice (IEC Constancy)", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol.", "7", "8", "9 1.1 1.0 0.8 … 1.2 In Tol."] },
-  ])("flags bare slice numbers between readable $metric rows", ({ metric, lastSlice, table }) => {
-    const report = parseSiemensPages([cover, dailySummary, { page: 4, lines: [...table, footer] }], "partial.pdf", 10);
-    expect(report.measurements.map((m) => [m.metric, m.slice])).toEqual([[metric, 6], [metric, lastSlice]]);
-    expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: true });
+    { metric: "noise", table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7 — In Tol.", "8 8.29 In Tol."], completeValues: [8.21, 8.25, 8.29] },
+    { metric: "noise", table: ["2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7", "8 8.29 In Tol."], completeValues: [8.21, 8.25, 8.29] },
+    { metric: "slice", table: ["2 Slice (IEC Constancy)", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol.", "7", "8", "9 1.1 1.0 0.8 … 1.2 In Tol."], completeValues: [0.9, 1, 1, 1.1] },
+  ])("discriminates missing $metric slices from a complete table", ({ metric, table, completeValues }) => {
+    for (const damaged of [false, true]) {
+      const rows = table.map(line => !damaged && /^7(?: — In Tol\.)?$|^8$/.test(line)
+        ? `${line[0]} ${metric === "noise" ? "8.25" : "1.0 1.0 0.8 … 1.2"} In Tol.` : line);
+      rows.splice(1, 0, "2.1.1 Body mode", "Voltage 100 kV");
+      const report = parseSiemensPages([cover, dailySummary, { page: 4, lines: [...rows, footer] }], "controlled.pdf", 10);
+      expect(report.measurements.map(m => m.metric)).toEqual(Array(damaged ? 2 : completeValues.length).fill(metric));
+      expect(report.measurements.map(m => m.value)).toEqual(damaged ? [completeValues[0], completeValues.at(-1)] : completeValues);
+      expect(report.measurements.map(m => m.slice)).toEqual(damaged ? [6, metric === "noise" ? 8 : 9] : completeValues.map((_, i) => 6 + i));
+      expect(report).toMatchObject({ printedStatus: "OK", extractionIncomplete: damaged });
+      expect(triage(report)).toMatchObject({ type: "Daily", needsReview: damaged });
+    }
   });
   it("keeps a readable table complete when a bare page number follows the last row", () => {
     const page: PdfTextPage = { page: 7, lines: [
-      "2 Noise (IEC Constancy)", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
+      "2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
       "6 8.21 In Tol.", "7", footer,
     ] };
     const report = parseSiemensPages([cover, dailySummary, page], "complete.pdf", 10);
@@ -123,3 +122,38 @@ it("keeps an aborted X.cite Daily report in the exception queue", () => {
   expect(triage(result)).toMatchObject({ type: "Daily", autoFiled: true, needsReview: true, printedStatus: "Aborted" });
   expect(result.printedSections).toEqual([{ label: "Phantom Position Check", status: "Aborted", page: 2 }]);
 });
+
+it("reads the same results when a facility name is printed between any two lines", () => {
+  const pages: string[][] = [
+    ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Kernel Br40d", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7 8.29 In Tol."],
+    ["3 MTF (IEC Constancy)", "3.1.1 Body mode", "Voltage 100 kV", "Slice 50% [lp/cm] 10% [lp/cm]", "Tolerance: 10 … 20 Tolerance: 20 … 30", "6 12.9 12.2 24.5 24.7 In Tol."],
+    ["4 Slice (IEC Constancy)", "4.1.1 Body mode", "Voltage 100 kV", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol."],
+    ["5 Sagittal/Coronal Lightmarker (IEC Constancy)", "5.1.1 Body mode", "Voltage 120 kV", "Mode Description Sagittal Lightmarker[mm] Coronal Lightmarker[mm] Status", "Tolerance: -2.00 … 2.00 Tolerance: -2.00 … 2.00", "120kV; FFS2x2;", "32x0.6mm; Adult Body;", "4.00 -1.00", "Out Tol."],
+  ];
+  const read = (body: string[][]) => parseSiemensPages([cover, dailySummary, ...body.map((lines, i) => ({ page: i + 4, lines: [...lines, footer] }))], "facility.pdf", 10);
+  const expected = read(pages);
+  expect(expected.measurements.map(m => m.value)).toEqual([8.21, 8.29, 12.9, 24.5, 0.9, 4, -1]);
+  expect(expected.extractionIncomplete).toBe(false);
+  for (const facility of ["Example Imaging Center", "Example\u00a0Imaging Center 100 Synthetic St 11111", "EXAMPLE 100 Synthetic St"])
+    for (const [p, lines] of pages.entries())
+      for (let at = 0; at <= lines.length; at++)
+        expect(read(pages.map((page, i) => i === p ? [...page.slice(0, at), facility, ...page.slice(at)] : page))).toEqual(expected);
+});
+
+it.each(["Test", "Mode", "Slice", "Position", "Kern", "Voltage", "Tolerance", "Not OK", "Out Tol", "Body Imaging", ""])(
+  "keeps every printed result when the facility is called %j",
+  (facility) => {
+    const read = (end: string) => parseSiemensPages([
+      { page: 1, lines: ["SOMATOM X.cite", end] },
+      { ...dailySummary, lines: dailySummary.lines.map(l => l === footer ? end : l) },
+      { page: 4, lines: ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Kernel Br40d", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", end] },
+      { page: 5, lines: ["3 Lightmarker (IEC Constancy)", "3.1.1 Body mode", "Voltage 120 kV", "Mode Description Result [mm] Status", "Tolerance: -2.00 … 2.00", "120kV; FFS2x2;", "Body;", "4.00", "Out Tol.", end] },
+      { page: 6, lines: ["4 Slice (IEC Constancy)", "Test Results NOT OK", end] },
+    ], "label.pdf", 10);
+    const report = read(footer.replace("Example Imaging Center", facility));
+    expect(report.measurements.map(m => m.value)).toEqual([8.21, 4]);
+    expect(report.printedStatus).toBe("NOT OK");
+    // Only the copied identity text may differ: it quotes the footer.
+    expect({ ...report, identity: null }).toEqual({ ...read(footer), identity: null });
+  },
+);
