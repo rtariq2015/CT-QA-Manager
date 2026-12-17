@@ -31,7 +31,7 @@ use the editor.
 
 ## Project rules
 - The report library starts empty. Use synthetic fixtures only in tests.
-- Record shapes mirror the Windows CT QA Manager (rtariq2015/QA-Manger) so designs can be ported back; filing state is in-memory in src/lib/qa-store.tsx (no backend).
+- Record shapes mirror the Windows CT QA Manager (rtariq2015/QA-Manger) so designs can be ported back; filing state is in-memory in src/lib/qa-store.tsx and qa-store-filing.ts (no backend).
 
 - Keep uploaded QA PDFs browser-local and in-memory; load PDF.js only inside the file-reader action so private reports are never sent to a server or bundled.
 - Parse printed QA status independently of filing, and retain tube, mode, slice, kernel, reference and per-reading limits; classification must never erase a printed exception.

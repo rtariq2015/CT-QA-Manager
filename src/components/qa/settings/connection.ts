@@ -1,0 +1,50 @@
+import { kindOf, type Source } from "@/lib/qa-settings";
+import type { FolderDiagnostic } from "@/lib/qa-desktop";
+
+export const loginKey = (source: Source) =>
+  JSON.stringify([source.name, source.path, source.user ?? "", kindOf(source)]);
+
+export const passwordKey = (source: Source) => source.id ?? loginKey(source);
+export const connectionKey = (source: Source) =>
+  JSON.stringify([
+    source.id,
+    source.unitId,
+    source.bindingRevision,
+    source.path.trim(),
+    kindOf(source),
+    source.user ?? "",
+  ]);
+export function connectionReason(diagnostic?: FolderDiagnostic) {
+  const reasons: Record<string, string> = {
+    "network-login-failed": "Windows could not sign in with the saved network login.",
+    "network-login-approval": "Approve the existing login or enter a login for this share.",
+    "credential-conflict":
+      "Windows already has a connection using a different account. No connections were removed.",
+    "folder-access-denied": "Access to the folder was denied.",
+    "folder-not-found": "The folder or drive could not be found.",
+    "folder-unavailable": "The folder could not be opened.",
+    "source-unsafe": "The folder identity or containment could not be verified.",
+    "folder-limit": "The folder exceeds the supported reading limits.",
+  };
+  const reason =
+    diagnostic && Object.hasOwn(reasons, diagnostic.code)
+      ? reasons[diagnostic.code]!
+      : "The connection could not be verified.";
+  const code = diagnostic?.nativeCode;
+  return (
+    reason +
+    (typeof code === "number" && Number.isSafeInteger(code) && Math.abs(code) <= 2147483647
+      ? ` (${code >= 0 ? "Windows error" : "System error"} ${code})`
+      : "")
+  );
+}
+export function thrownConnectionReason(error: unknown) {
+  if (
+    error instanceof Error &&
+    /^(Source (binding|folder) changed; operation discarded|Settings changed during binding validation|Physical scanner is unavailable)$/.test(
+      error.message,
+    )
+  )
+    return "Scanner settings changed; save the current folder binding before connecting again.";
+  return "The connection check could not be completed. Settings and Windows access may need checking.";
+}
