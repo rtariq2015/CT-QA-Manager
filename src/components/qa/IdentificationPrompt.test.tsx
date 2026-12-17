@@ -4,11 +4,12 @@ import type { ReactNode } from "react";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import "pdfjs-dist/legacy/build/pdf.mjs";
-import { syntheticPdf } from "@/test/synthetic-pdf";
+import { placedPdf, syntheticPdf } from "@/test/synthetic-pdf";
 import { setupDesktop } from "@/test/setup-desktop";
 import { QaProvider, useQa } from "@/lib/qa-store";
 import { SETTINGS_KEY, normalizeConfig } from "@/lib/qa-settings";
 import { newSource, newUnit } from "@/lib/qa-identity";
+import type { DesktopBridge } from "@/lib/qa-desktop";
 import { pauseImports } from "@/lib/qa-import-gate";
 import { AppShell } from "./AppShell";
 
@@ -63,7 +64,7 @@ const pdf = (serial: string, minute: number) =>
     "6 7.5 In Tol.",
   ]);
 /** No serial number is saved for Room 1. Room 2's is. */
-async function open(room1: Uint8Array[]) {
+async function open(room1: Uint8Array[], change: Partial<DesktopBridge> = {}) {
   const f = await setupDesktop((folders) => {
     const a = newUnit("Room 1", "xcite"),
       b = newUnit("Room 2", "xcite");
@@ -113,7 +114,7 @@ async function open(room1: Uint8Array[]) {
     unchanged: 0,
     done: true,
   });
-  Object.assign(window, { ctqaDesktop: f.bridge });
+  Object.assign(window, { ctqaDesktop: Object.assign(f.bridge, change) });
   let qa!: ReturnType<typeof useQa>;
   function Probe() {
     qa = useQa();
@@ -168,6 +169,40 @@ it("lists a report from another scanner model and keeps reading the folder", asy
   ]);
   expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
 });
+it("lists another misplaced report that replaces the first one under the same name", async () => {
+  const drive = (day: number) =>
+    syntheticPdf([
+      "Product Name SOMATOM Drive",
+      `Report Date 2026-07-0${day} 07:05:14`,
+      "Quality Daily Noise",
+      "Test Results NOT OK",
+    ]);
+  const ids = async (data: Uint8Array) => {
+    const f = await open([data]);
+    await waitFor(() => expect(f.qa.failedImports).toHaveLength(1));
+    return f.qa.failedImports[0]!.id.split(",").slice(2).join();
+  };
+  const first = await ids(drive(1));
+  cleanup();
+  expect(await ids(drive(2))).not.toBe(first);
+});
+it("checks the stored unreadable PDFs again once the folders are read", async () => {
+  const stored = {
+      id: "c".repeat(64),
+      fileName: "earlier.pdf",
+      at: "2026-07-01T06:00:00Z",
+      code: "scanner-unrecognized" as const,
+      archived: true,
+    },
+    settledFailedImports = vi.fn(async (ids: string[]) => ids);
+  const f = await open([pdf("EXAMPLE-NEW", 11)], {
+    listFailedImports: async () => [stored],
+    settledFailedImports,
+  });
+  await waitFor(() => expect(f.qa.reports).toHaveLength(2));
+  await waitFor(() => expect(f.qa.failedImports).toEqual([]));
+  expect(settledFailedImports).toHaveBeenCalledWith([stored.id]);
+});
 it("asks on any page when the automatic scan meets an unknown scanner, and reads on after the answer", async () => {
   const f = await start(),
     [a, b] = f.initial.units;
@@ -193,4 +228,25 @@ it("'Not now' puts that scanner off without holding up the other folders", async
   expect(scanners(f.qa)).toEqual(f.initial.units.map((unit) => unit.id).sort());
   expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
   expect(f.qa.config).toEqual(f.initial);
+});
+it("'Not now' covers a report of another length from the same scanner", async () => {
+  const long = (pages: number, minute: number) =>
+    placedPdf(
+      Array.from({ length: pages }, () =>
+        [
+          "Example Imaging Center | SOMATOM X.cite | Serial Number: EXAMPLE-OTHER",
+          "Summary",
+          `Noise (IEC Constancy) 08/01/2025 6:${minute}:02 AM OK`,
+          "Text",
+          "Text",
+          "Text",
+          "Text",
+        ].map((text, i) => ({ x: 60, y: 750 - i * 20, text })),
+      ),
+    );
+  const f = await open([pdf("EXAMPLE-NEW", 11), long(1, 14), long(2, 15)]);
+  await screen.findByText("Which scanner is this PDF from?");
+  await click("Not now");
+  await waitFor(() => expect(f.qa.reports).toHaveLength(2));
+  expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
 });

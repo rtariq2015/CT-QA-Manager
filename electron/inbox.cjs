@@ -345,6 +345,24 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
       .filter((i) => !i.digest || !isSaved(i.digest))
       .map((i) => i.entry);
   }
+  /** Which of these stored PDFs are verified and in the library. One it cannot check is left out. */
+  async function settled(ids) {
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !hex.test(id)))
+      throw Error("Invalid Inbox entries");
+    const found = [];
+    let ctx;
+    try {
+      ctx = context();
+    } catch {}
+    if (!ctx) return found;
+    for (const id of ids) {
+      const { digest } = inspect(ctx, id);
+      if (digest && isSaved(digest)) found.push(id);
+      // Reading every stored PDF in one go would freeze the window.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return found;
+  }
   function exclusive(ctx, file, data, keepOpen = false) {
     const fd = fs.openSync(file, "wx", 0o600);
     let retained = false;
@@ -575,6 +593,6 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
     }
     return { entries, acknowledgements, blockers };
   }
-  return { list, save, review, open, strictInventory };
+  return { list, settled, save, review, open, strictInventory };
 }
 module.exports = { createInboxStore };

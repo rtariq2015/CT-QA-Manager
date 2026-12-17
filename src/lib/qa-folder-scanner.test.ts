@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { folderSettlesScanner, identityReport, newSource, newUnit } from "./qa-identity";
+import {
+  assignment,
+  folderSettlesScanner,
+  identityReport,
+  newSource,
+  newUnit,
+} from "./qa-identity";
 import { parseSiemensPages } from "./qa-parser";
 import { normalizeConfig, type UnitConfig } from "./qa-settings";
 
@@ -53,6 +59,15 @@ it("lets the folder answer for a number nobody has seen", () => {
 it("asks when the same folder already holds another machine's number", () => {
   expect(folderSettlesScanner(from(a, serial("1")), base, [from(a, serial("2"))])).toBe(false);
 });
+it("an answer for one report does not cover the next report with that number", () => {
+  const first = from(a, serial("1")),
+    answered = from(a, serial("2")),
+    settings = normalizeConfig(assignment(base, answered, a.id));
+  expect(folderSettlesScanner(from(a, serial("2")), settings, [first, answered])).toBe(false);
+  // The folder's own number keeps reading, and a number that is the only one is no doubt either.
+  expect(folderSettlesScanner(from(a, serial("1")), settings, [first, answered])).toBe(true);
+  expect(folderSettlesScanner(from(a, serial("2")), settings, [answered])).toBe(true);
+});
 it("asks when the number is on another scanner's saved reports", () => {
   expect(folderSettlesScanner(from(a, serial("2")), base, [from(b, serial("2"))])).toBe(false);
 });
@@ -66,6 +81,9 @@ it("ignores a removed scanner, so a scanner that was added again keeps reading",
 });
 it("never answers for a PDF opened by hand or one that contradicts the saved number", () => {
   expect(folderSettlesScanner(from(undefined, serial("1")), base, [])).toBe(false);
+  const opened = from(a, serial("1"));
+  opened.identity = { ...opened.identity!, basis: "operator" };
+  expect(folderSettlesScanner(opened, base, [])).toBe(false);
   const known = config({
     identifierMappings: [
       {

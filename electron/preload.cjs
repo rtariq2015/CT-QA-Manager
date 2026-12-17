@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   cancelSetup: (token, local) => ipcRenderer.invoke("ctqa:cancelSetup", token, local),
   saveFailedImport: (name, code, bytes, binding) => ipcRenderer.invoke("ctqa:saveFailedImport", name, code, bytes, binding),
   listFailedImports: () => ipcRenderer.invoke("ctqa:listFailedImports"),
+  settledFailedImports: (ids) => ipcRenderer.invoke("ctqa:settledFailedImports", ids),
   openFailedImport: (id) => ipcRenderer.invoke("ctqa:openFailedImport", id),
   reviewFailedImport: (id, token) => ipcRenderer.invoke("ctqa:reviewFailedImport", id, token),
   resolveImport: (report, source, binding) => ipcRenderer.invoke("ctqa:resolveImport", report, source, binding),

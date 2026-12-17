@@ -239,6 +239,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                   binding.bindingRevision ?? null,
                   relativePath,
                   error.code,
+                  error.digest,
                 ]);
               issueIds.add(id);
               addFailedImport({

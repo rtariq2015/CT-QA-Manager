@@ -786,6 +786,7 @@ handleAppMessage("ctqa:saveFailedImport", async (_event, name, code, data, bindi
   }
 });
 handleAppMessage("ctqa:listFailedImports", () => inboxStore.list());
+handleAppMessage("ctqa:settledFailedImports", (_event, ids) => inboxStore.settled(ids));
 handleAppMessage("ctqa:openFailedImport", (_event, id) => inboxStore.open(id));
 handleAppMessage("ctqa:reviewFailedImport", (_event, id, token) => {
   try {

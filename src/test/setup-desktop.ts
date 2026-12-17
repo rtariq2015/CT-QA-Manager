@@ -49,6 +49,7 @@ export async function setupDesktop(
     saveSettings: unsupported,
     listCatalog: async () => [],
     listFailedImports: async () => [],
+    settledFailedImports: async () => [],
     saveFailedImport: unsupported,
     openFailedImport: unsupported,
     reviewFailedImport: unsupported,

@@ -253,6 +253,23 @@ it("migrates a supported whitelist once and a clean copied outer folder reopens 
   expect(JSON.stringify(legacy)).toBe(original);
 });
 
+it("counts a report as saved only while its exact PDF is still in the library", () => {
+  const library = root(),
+    pdf = path.join(library, "Unit", "original.pdf"),
+    bytes = Buffer.from("%PDF-1.4\nsynthetic saved copy\n%%EOF\n"),
+    r = { ...report(newUnit("Room 1", "drive")), contentDigest: hash(bytes) };
+  fs.mkdirSync(path.dirname(pdf), { recursive: true });
+  fs.writeFileSync(pdf, bytes);
+  const catalog = createCatalog(() => library);
+  expect(catalog.hasSavedCopy(hash(bytes))).toBe(false);
+  catalog.save({ reportId: r.id, report: r, target: pdf, bytes });
+  expect(catalog.hasSavedCopy(hash(bytes))).toBe(true);
+  expect(createCatalog(() => library).hasSavedCopy(hash(bytes))).toBe(true);
+  expect(catalog.hasSavedCopy(hash("other bytes"))).toBe(false);
+  fs.rmSync(pdf);
+  expect(catalog.hasSavedCopy(hash(bytes))).toBe(false);
+});
+
 it("pending/conflicting migration and a failed destination write preserve original data instead of initializing empty state", () => {
   const base = root(),
     program = path.join(base, "program");

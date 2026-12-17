@@ -98,6 +98,18 @@ export function headerUnitEvidence(
 ): PrintedUnitEvidence[] {
   return headerIdentityEvidence(pages, "vb").printed;
 }
+/** A second table beside the scanner's can share a row. Only the first two cells are its own. */
+function ownCells(line: string, [first = "", second = ""]: string[] = []) {
+  const label =
+    /^(?:Product[ \t\u00a0]+Name|(Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID))[ \t\u00a0]*(:?)(.*)$/i.exec(
+      first,
+    );
+  if (!label || (label[1] && line.includes("|"))) return line;
+  // "Serial Number: 1" is complete. A label alone has its value in the next cell, unless that
+  // cell starts the other table.
+  if (label[3] || /[^\s:]\s*:(?:\s|$)/.test(second)) return label[1] && !label[2] ? line : first;
+  return `${first} ${second}`.trim();
+}
 /** Supported leading product-header blocks and VA40 scanner bands at a page's top or bottom only. */
 export function headerIdentityEvidence(
   pages: { page: number; lines: string[]; cells?: string[][] }[],
@@ -160,7 +172,7 @@ export function headerIdentityEvidence(
     if (printed.length === 64) {
       // A long report repeats its scanner line on every page. Only a new value is lost evidence.
       incomplete ||= !printed.some(
-        (e) => e.kind === kind && e.value === value && e.model === model && e.ruleId === ruleId,
+        (e) => e.kind === kind && e.value === value && e.model === model,
       );
       return;
     }
@@ -181,13 +193,7 @@ export function headerIdentityEvidence(
         current = undefined;
       }
       if (closed) continue;
-      // A second table beside this one can share the row. Only the first two cells are its own.
-      const cells = p.cells?.[i] ?? [];
-      const row = /^Product[ \t\u00a0]+Name[ \t\u00a0]*:?$/.test(cells[0] ?? "")
-        ? cells.slice(0, 2).join(" ")
-        : /^Product[ \t\u00a0]+Name\b/.test(cells[0] ?? "")
-          ? cells[0]!
-          : raw;
+      const row = ownCells(raw, p.cells?.[i]);
       const product =
         /^Product[ \t\u00a0]+Name(?:[ \t\u00a0]*:[ \t\u00a0]*|[ \t\u00a0]+|$)(.*)$/.exec(row);
       const standalone = i < 5 && readHeaderModel(raw) === "xcite";
@@ -208,7 +214,7 @@ export function headerIdentityEvidence(
         current = undefined;
         continue;
       }
-      const parts = raw.split("|").map((v) => v.trim());
+      const parts = row.split("|").map((v) => v.trim());
       if (
         parts.some(
           (part) =>
@@ -223,11 +229,11 @@ export function headerIdentityEvidence(
       }
       if (
         parts.length === 1 &&
-        /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)\s*:\s*$/i.test(raw)
+        /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)\s*:\s*$/i.test(row)
       ) {
-        const value = p.lines[i + 1]?.trim() ?? "";
+        const value = (p.cells?.[i + 1]?.[0] ?? p.lines[i + 1])?.trim() ?? "";
         if (/^[A-Za-z0-9_][A-Za-z0-9._:/+-]{0,199}$/.test(value)) {
-          addIdentifier(raw + " " + value, current, p.page, "header");
+          addIdentifier(row + " " + value, current, p.page, "header");
           i++;
         } else incomplete = true;
       } else for (const part of parts) addIdentifier(part, current, p.page, "header");
@@ -480,6 +486,7 @@ export function identitySetupCandidate(
  * A configured folder already says which scanner its PDFs are from, so a number the program has
  * not seen before is no reason to stop. It is when saved reports show that number on another
  * scanner, or a different number on this one: then the folder may hold another machine's PDFs.
+ * An answer given for one report covers that report only, not later PDFs with the same number.
  */
 export function folderSettlesScanner(
   report: Report,
@@ -502,17 +509,22 @@ export function folderSettlesScanner(
   );
   if (!unknown.length) return true;
   const retired = new Set(config.units.filter((u) => u.retired).map((u) => u.id));
-  const own = { serial: new Set<string>(), systemId: new Set<string>() };
+  const own = { serial: new Set<string>(), systemId: new Set<string>() },
+    settled = { serial: new Set<string>(), systemId: new Set<string>() };
   for (const saved of reports) {
     if (saved.scanner !== report.scanner || !saved.identity?.printed.length) continue;
-    const other = unitScope(saved, config);
-    if (!other || retired.has(other)) continue;
+    const { state, unitId: other, basis } = effectiveIdentity(saved, config);
+    if (state !== "assigned" || !other || retired.has(other)) continue;
     for (const e of saved.identity.printed) {
-      if (other === unitId) own[e.kind].add(e.value);
-      else if (unknown.some((u) => u.kind === e.kind && u.value === e.value)) return false;
+      if (other === unitId) {
+        own[e.kind].add(e.value);
+        if (basis !== "operator") settled[e.kind].add(e.value);
+      } else if (unknown.some((u) => u.kind === e.kind && u.value === e.value)) return false;
     }
   }
-  return unknown.every((e) => !own[e.kind].size || own[e.kind].has(e.value));
+  return unknown.every(
+    (e) => settled[e.kind].has(e.value) || [...own[e.kind]].every((value) => value === e.value),
+  );
 }
 /** Explicit future association; report-only decisions remain assignment(). Never called by import. */
 export function rememberPrintedIdentifier(
