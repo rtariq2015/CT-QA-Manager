@@ -32,12 +32,6 @@ export function UnitFilter({
           </option>
         ))}
       </select>
-      {required && !value && (
-        <span className="text-muted-foreground">
-          Legacy or combined model history cannot establish a physical scanner's completion or
-          trend.
-        </span>
-      )}
     </label>
   );
 }

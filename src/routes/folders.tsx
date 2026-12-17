@@ -25,13 +25,13 @@ export const Route = createFileRoute("/folders")({
   validateSearch: (search): { unit?: string | undefined } => ({ unit: unitFilter(search["unit"]) }),
   head: () => ({
     meta: [
-      { title: "Folders — CT QA Manager Companion" },
+      { title: "Folders — CT QA Manager" },
       {
         name: "description",
         content:
           "Open a folder of CT QA reports and see them sorted by scanner, year, month and report type.",
       },
-      { property: "og:title", content: "Folders — CT QA Manager Companion" },
+      { property: "og:title", content: "Folders — CT QA Manager" },
       {
         property: "og:description",
         content: "Organized QA report library by scanner, year and month.",

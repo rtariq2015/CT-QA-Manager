@@ -235,7 +235,7 @@ it("keeps provisional source associations unassigned and rejects stale source re
   ).toMatchObject({ state: "conflict" });
 });
 
-import { reportsForUnit, unitFilter } from "./qa-unit-views";
+import { modelFilter, reportsForUnit, unitFilter } from "./qa-unit-views";
 import { buildCsv, savedPaths } from "./qa-library";
 import { reviewMatchKey } from "./qa-review-matching";
 it("keeps unit-specific views and export paths disjoint despite identical names", () => {
@@ -275,6 +275,11 @@ it("keeps unit-specific views and export paths disjoint despite identical names"
   expect(csv).toContain(c.units[1]!.id);
   expect(csv).toContain("same.pdf");
   expect(reviewMatchKey(base)).toBeNull();
+});
+it("ignores a leftover model filter once a physical scanner is chosen", () => {
+  expect(modelFilter(undefined, "flash")).toBe("flash");
+  expect(modelFilter("legacy", "flash")).toBe("flash");
+  expect(modelFilter("unit-any", "flash")).toBeUndefined();
 });
 it("reuses a scanner's report list only while the reports and settings are unchanged", () => {
   const config = registry(),

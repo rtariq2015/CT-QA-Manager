@@ -13,6 +13,8 @@ import { isVa40, parseVa40Pages } from "./qa-parser-va40";
 export interface PdfTextPage {
   page: number;
   lines: string[];
+  /** Each line split where the page leaves a wide gap, such as between two tables side by side. */
+  cells?: string[][];
 }
 export type PrintedStatus = "OK" | "NOT OK" | "Aborted" | "Not available";
 export interface PrintedSection {

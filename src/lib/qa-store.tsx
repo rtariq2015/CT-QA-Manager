@@ -87,6 +87,8 @@ interface Store {
   today: string;
   schedule: Schedule;
   reports: Report[];
+  /** Every report read so far. During a folder scan `reports` follows up to half a second later. */
+  latestReports: () => Report[];
   classifyReport: (report: Report) => Report;
   addReport: (report: Report) => Report;
   pending: Report[];
@@ -101,6 +103,8 @@ interface Store {
     current: ReadonlySet<string>,
     unread: readonly string[],
   ) => void;
+  /** Drops stored unreadable PDFs that have since been read and saved. */
+  refreshStoredFailures: () => Promise<void>;
   markFailedImportReviewed: (failure: FailedImport) => Promise<void>;
   file: (id: string, type: ReportType) => Promise<boolean>;
   catalogReadyForScan: boolean;
@@ -240,11 +244,19 @@ export function QaProvider({ children }: { children: ReactNode }) {
   const addFailedImport = useCallback(
     (failure: FailedImport) => {
       if (reviewedIds.current.has(failureKey(failure))) return;
-      setFailedImports((current) =>
-        current.some(({ id }) => id === failure.id)
-          ? current.map((entry) => (entry.id === failure.id ? failure : entry))
-          : [failure, ...current],
-      );
+      // Once its model can be read, an earlier "not matched" entry for the same file is out of date.
+      const outdated = (entry: FailedImport) =>
+        failure.code === "wrong-scanner" &&
+        entry.archived &&
+        entry.code === "scanner-unrecognized" &&
+        entry.binding?.sourceId === failure.binding?.sourceId &&
+        entry.binding?.relativePath === failure.binding?.relativePath;
+      setFailedImports((current) => {
+        const kept = current.filter((entry) => !outdated(entry));
+        return kept.some(({ id }) => id === failure.id)
+          ? kept.map((entry) => (entry.id === failure.id ? failure : entry))
+          : [failure, ...kept];
+      });
     },
     [setFailedImports],
   );
@@ -265,6 +277,17 @@ export function QaProvider({ children }: { children: ReactNode }) {
     },
     [setFailedImports],
   );
+  const refreshStoredFailures = useCallback(async () => {
+    const bridge = desktop(),
+      before = new Set(failuresRef.current.filter((e) => e.archived).map((e) => e.id));
+    if (!bridge || !before.size) return;
+    await withQaWriteAdmission(async () => {
+      const stored = new Set((await bridge.listFailedImports()).map((e) => e.id));
+      const settled = (e: FailedImport) => e.archived && before.has(e.id) && !stored.has(e.id);
+      if (failuresRef.current.some(settled))
+        setFailedImports((entries) => entries.filter((e) => !settled(e)));
+    });
+  }, [setFailedImports]);
   const markFailedImportReviewed = async (failure: FailedImport) =>
     withQaWriteAdmission(async () => {
       if (failure.archived || failure.recovery) {
@@ -1063,12 +1086,14 @@ export function QaProvider({ children }: { children: ReactNode }) {
     today: clockDay,
     schedule,
     reports,
+    latestReports: currentReports,
     classifyReport,
     addReport,
     pending,
     failedImports,
     addFailedImport,
     keepSourceIssues,
+    refreshStoredFailures,
     markFailedImportReviewed,
     file,
     catalogReadyForScan:

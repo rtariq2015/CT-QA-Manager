@@ -15,12 +15,12 @@ export const Route = createFileRoute("/exports")({
   validateSearch: (search): { unit?: string | undefined } => ({ unit: unitFilter(search["unit"]) }),
   head: () => ({
     meta: [
-      { title: "Exports — CT QA Manager Companion" },
+      { title: "Exports — CT QA Manager" },
       {
         name: "description",
         content: "Export filtered CT QA reports as a ZIP with a spreadsheet and printable summary.",
       },
-      { property: "og:title", content: "Exports — CT QA Manager Companion" },
+      { property: "og:title", content: "Exports — CT QA Manager" },
       {
         property: "og:description",
         content: "Build QA export packages by scanner, year, month and type.",

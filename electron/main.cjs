@@ -774,7 +774,7 @@ handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata)
   } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
 });
 const inbox = () => path.join(libraryRoot(), "Review Inbox");
-const inboxStore = createInboxStore(inbox, checkArchiveDirectory);
+const inboxStore = createInboxStore(inbox, checkArchiveDirectory, (digest) => catalog.hasSavedCopy(digest));
 handleAppMessage("ctqa:saveFailedImport", async (_event, name, code, data, binding = {}) => {
   try {
     await bindingConfig(binding);

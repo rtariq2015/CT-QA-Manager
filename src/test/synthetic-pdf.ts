@@ -53,3 +53,34 @@ export function syntheticXrefStreamPdf(): Uint8Array<ArrayBuffer> {
   bytes.set(tail, head.length + entries.length);
   return bytes;
 }
+
+/** Fabricated pages with text placed by hand, for layouts a plain list of lines cannot show. */
+export function placedPdf(
+  pages: { x: number; y: number; text: string }[][],
+): Uint8Array<ArrayBuffer> {
+  const escape = (line: string) => line.replace(/[\\()]/g, "\\$&");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ")}] >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...pages.flatMap((items, i) => {
+      const stream = items
+        .map(({ x, y, text }) => `BT /F1 10 Tf ${x} ${y} Td (${escape(text)}) Tj ET\n`)
+        .join("");
+      return [
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+        `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
+      ];
+    }),
+  ];
+  let text = "%PDF-1.4\n",
+    xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  objects.forEach((object, i) => {
+    xref += `${String(text.length).padStart(10, "0")} 00000 n \n`;
+    text += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const offset = text.length;
+  return new TextEncoder().encode(
+    `${text}${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`,
+  );
+}

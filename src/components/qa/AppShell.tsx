@@ -43,7 +43,8 @@ const SHORTCUTS: [string, string][] = [
 
 export function AppShell() {
   const { today, pending, failedImports, theme, toggleTheme } = useQa();
-  useFolderReader(undefined, true);
+  // The automatic scan stops to ask about an unknown scanner, so the question must be on every page.
+  const { identification } = useFolderReader(undefined, true);
   const [isDesktop, setIsDesktop] = useState(false);
   useEffect(() => setIsDesktop(!!desktop()), []);
   const [keys, setKeys] = useState(false);
@@ -123,6 +124,7 @@ export function AppShell() {
           </div>
         </header>
         <main className="min-w-0 flex-1 px-4 pb-24 pt-6 md:px-8 md:pb-10 md:pt-8">
+          {identification}
           {today && <Outlet />}
         </main>
       </div>

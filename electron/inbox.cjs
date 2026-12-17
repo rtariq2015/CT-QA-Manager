@@ -73,7 +73,8 @@ function validEntry(v, id) {
     new Date(v.at).toISOString().replace(".000Z", "Z") === v.at.replace(".000Z", "Z")
   );
 }
-function createInboxStore(rootPath, guard = () => {}) {
+/** `isSaved(digest)` says whether the QA Library holds a report read from exactly these bytes. */
+function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
   function context() {
     const root = rootPath();
     let stat;
@@ -217,6 +218,37 @@ function createInboxStore(rootPath, guard = () => {}) {
       return false;
     }
   }
+  /** One stored PDF and its description, or a recovery warning when they cannot be trusted. */
+  function inspect(ctx, id) {
+    const metadata = artifact(ctx, id + ".json", "metadata"),
+      pdf = artifact(ctx, id + ".pdf", "pdf");
+    let entry;
+    try {
+      if (metadata.safe && metadata.bytes) entry = JSON.parse(metadata.bytes);
+    } catch {}
+    const trusted = validEntry(entry, id) ? entry : undefined;
+    if (!trusted) return { entry: warning(id, "metadata-unreadable", [metadata, pdf]) };
+    if (!pdf.safe || !pdf.bytes?.length)
+      return { entry: warning(id, "pdf-unavailable", [metadata, pdf], trusted) };
+    const digest = hash(pdf.bytes),
+      scoped = createHash("sha256")
+        .update(
+          JSON.stringify([
+            trusted.binding?.sourceId ?? null,
+            trusted.binding?.unitId ?? null,
+            trusted.binding?.bindingRevision ?? null,
+          ]),
+        )
+        .update(pdf.bytes)
+        .digest("hex");
+    if (id !== digest && id !== scoped)
+      return { entry: warning(id, "pdf-inconsistent", [metadata, pdf], trusted) };
+    return {
+      entry: { ...trusted, inboxToken: hash(JSON.stringify([metadata.stamp, pdf.stamp])) },
+      reviewed: trusted.reviewed === true,
+      digest,
+    };
+  }
   function collect() {
     let ctx;
     try {
@@ -260,42 +292,7 @@ function createInboxStore(rootPath, guard = () => {}) {
           entry: warning("recovery-" + hash(name), "orphan-artifact", [artifact(ctx, name)]),
         });
     }
-    for (const id of ids) {
-      const metadata = artifact(ctx, id + ".json", "metadata"),
-        pdf = artifact(ctx, id + ".pdf", "pdf");
-      let entry;
-      try {
-        if (metadata.safe && metadata.bytes) entry = JSON.parse(metadata.bytes);
-      } catch {}
-      const trusted = validEntry(entry, id) ? entry : undefined;
-      if (!trusted) {
-        items.push({ entry: warning(id, "metadata-unreadable", [metadata, pdf]) });
-        continue;
-      }
-      if (!pdf.safe || !pdf.bytes?.length) {
-        items.push({ entry: warning(id, "pdf-unavailable", [metadata, pdf], trusted) });
-        continue;
-      }
-      const legacy = hash(pdf.bytes),
-        scoped = createHash("sha256")
-          .update(
-            JSON.stringify([
-              trusted.binding?.sourceId ?? null,
-              trusted.binding?.unitId ?? null,
-              trusted.binding?.bindingRevision ?? null,
-            ]),
-          )
-          .update(pdf.bytes)
-          .digest("hex");
-      if (id !== legacy && id !== scoped) {
-        items.push({ entry: warning(id, "pdf-inconsistent", [metadata, pdf], trusted) });
-        continue;
-      }
-      items.push({
-        entry: { ...trusted, inboxToken: hash(JSON.stringify([metadata.stamp, pdf.stamp])) },
-        reviewed: trusted.reviewed === true,
-      });
-    }
+    for (const id of ids) items.push(inspect(ctx, id));
     if (names.includes(".recovery-acks")) {
       const dir = path.join(ctx.root, ".recovery-acks");
       try {
@@ -340,10 +337,12 @@ function createInboxStore(rootPath, guard = () => {}) {
     }
     return { ctx, items };
   }
+  /** A PDF that could not be read at first is settled once the library holds a report from it. */
   function list() {
     const { ctx, items } = collect();
     return items
       .filter((i) => !i.reviewed && (!ctx || !acknowledged(ctx, i.entry)))
+      .filter((i) => !i.digest || !isSaved(i.digest))
       .map((i) => i.entry);
   }
   function exclusive(ctx, file, data, keepOpen = false) {
@@ -388,15 +387,28 @@ function createInboxStore(rootPath, guard = () => {}) {
       .update(bytes)
       .digest("hex");
     fs.mkdirSync(rootPath(), { recursive: true });
-    const found = collect(),
-      existing = found.items.find((i) => i.entry.id === id);
-    if (!found.ctx) throw Error("Review Inbox needs recovery; no existing files replaced");
-    if (existing)
+    let ctx;
+    try {
+      ctx = context();
+    } catch {}
+    if (!ctx) throw Error("Review Inbox needs recovery; no existing files replaced");
+    // Only this PDF is checked. Checking every stored PDF made each new one slower than the last.
+    const stored = [".json", ".pdf"].some((ext) => {
+      try {
+        return Boolean(fsIdentity.lstatSync(path.join(ctx.root, id + ext)));
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      }
+    });
+    if (stored) {
+      const existing = inspect(ctx, id);
       return existing.entry.recovery
         ? existing.entry
-        : existing.reviewed || acknowledged(found.ctx, existing.entry)
+        : existing.reviewed || acknowledged(ctx, existing.entry)
           ? null
           : existing.entry;
+    }
     const fileName = name.split(/[\\/]/).at(-1),
       entry = {
         id,
@@ -410,11 +422,11 @@ function createInboxStore(rootPath, guard = () => {}) {
     const metadata = JSON.stringify(entry);
     if (Buffer.byteLength(metadata) > JSON_LIMITS.metadata)
       throw Error("Failed import metadata exceeds verification policy");
-    check(found.ctx);
-    exclusive(found.ctx, path.join(found.ctx.root, id + ".pdf"), bytes);
-    check(found.ctx);
-    exclusive(found.ctx, path.join(found.ctx.root, id + ".json"), metadata);
-    return collect().items.find((i) => i.entry.id === id)?.entry ?? entry;
+    check(ctx);
+    exclusive(ctx, path.join(ctx.root, id + ".pdf"), bytes);
+    check(ctx);
+    exclusive(ctx, path.join(ctx.root, id + ".json"), metadata);
+    return inspect(ctx, id).entry;
   }
   function review(id, token) {
     if (typeof id !== "string" || !/^(?:recovery-)?[a-f0-9]{64}$/.test(id))

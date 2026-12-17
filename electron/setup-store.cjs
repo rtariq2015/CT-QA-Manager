@@ -38,6 +38,12 @@ function directory(file) {
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw expired();
   return { path: full, ...identity(stat) };
 }
+/** A network share has no local path to walk. Every scan verifies the folder again before reading. */
+async function networkFolder(file) {
+  const full = path.resolve(file);
+  await fs.promises.readdir(full);
+  return { path: full };
+}
 function comparison(file) {
   let current = path.resolve(file),
     suffix = [];
@@ -420,9 +426,16 @@ function createSetupStore({
       checkOwner(owner);
       assertAvailable();
       if (!selected) return null;
-      const base = directory(selected);
-      fs.accessSync(base.path, fs.constants.R_OK);
-      fs.readdirSync(base.path);
+      let base;
+      if (purpose === "existing" && selected.startsWith("\\\\")) {
+        base = await networkFolder(selected);
+        checkOwner(owner);
+        assertAvailable();
+      } else {
+        base = directory(selected);
+        fs.accessSync(base.path, fs.constants.R_OK);
+        fs.readdirSync(base.path);
+      }
       const token = randomUUID();
       selections.set(token, { owner, base, purpose, expires: Date.now() + 10 * 60 * 1000 });
       return { token, path: base.path };

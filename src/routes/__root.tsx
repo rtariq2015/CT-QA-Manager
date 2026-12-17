@@ -96,9 +96,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "CT QA Manager Companion" },
+      { title: "CT QA Manager" },
       { name: "description", content: "Siemens CT QA report tracking, filing and trends." },
-      { property: "og:title", content: "CT QA Manager Companion" },
+      { property: "og:title", content: "CT QA Manager" },
       { property: "og:description", content: "Siemens CT QA report tracking, filing and trends." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

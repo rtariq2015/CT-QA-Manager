@@ -4,7 +4,10 @@ import type { FailedImport } from "@/lib/qa-import-failure";
 const require = createRequire(import.meta.url),
   fs: typeof import("node:fs") = require("node:fs"),
   path: typeof import("node:path") = require("node:path");
-export function nativeInboxHarness(root: string) {
+export function nativeInboxHarness(
+  root: string,
+  hasSavedCopy: (digest: string) => boolean = () => false,
+) {
   const handlers = new Map<string, unknown>(),
     main = fs.readFileSync("electron/main.cjs", "utf8");
   const code = main.slice(
@@ -24,6 +27,7 @@ export function nativeInboxHarness(root: string) {
     randomUUID,
     libraryRoot: () => root,
     checkArchiveDirectory: guard,
+    catalog: { hasSavedCopy },
     bindingConfig: async () => {},
     handleAppMessage: (name: string, handler: unknown) => handlers.set(name, handler),
     createInboxStore: fs.existsSync(helper) ? require(helper).createInboxStore : undefined,
