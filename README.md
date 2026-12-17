@@ -1,94 +1,87 @@
 # CT QA Manager
 
-**An offline Windows workspace for Siemens CT quality assurance.** Open scanner QA PDFs, track daily receipt and monthly checks, and file reports into a local QA Library.
+**A Windows program that keeps track of Siemens CT quality assurance reports.** It reads the QA PDFs your scanners produce, shows which Daily and Monthly checks are in, and files a copy of each report in a library on your own computer. It works without the internet.
 
-[**Download for Windows x64**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [Release notes](https://github.com/rtariq2015/CT-QA-Manager/releases/latest) · [CT QA Manager Pro](https://github.com/rtariq2015/QA-Manger)
+[**Download for Windows**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [**Update an existing copy**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Update-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
 
-![CT QA Manager Today view with example scanner statuses](docs/images/today.png)
+![Today page with four example scanners](docs/images/today.png)
 
-## Start on Windows
+*All pictures use made-up reports.*
 
-1. Download the Windows ZIP and extract the full folder to a writable location.
-2. Double-click **CT QA Manager.exe**. The app opens in its own window.
-3. Choose **Folders → Import from folder** for local PDFs, or save scanner locations under **Settings**. Network shares require access to the network that hosts them.
+## Start
 
-Use **Open saved PDFs** to open the **QA Library** next to the program. Before upgrading, keep a copy of your complete program folder and export a settings and filing backup.
+1. Download the Windows ZIP and extract the whole folder to a place you can save files to.
+2. Open **CT QA Manager.exe**.
+3. In **Settings**, choose **Add scanner**, pick the model and the folder that holds its PDFs, then choose **Save & connect**.
 
-## Move the program and saved records
+To read PDFs once without adding a scanner, use **Folders → Import from folder**.
 
-On the original PC, open this version once so it can migrate the available QA settings and decisions from the old app profile. Close the program normally and wait for it to finish saving. Copy the entire outer folder, including the program, **QA Library**, **Settings.json**, **QA State**, and any local scanner input folders. Open the copied program on the new PC. Saved library records and filing decisions should not require reimport or repeat QA.
+## Update
 
-The new **QA State/qa-state.json** holds portable application state and available filing history. History already lost by an older version cannot be reconstructed. Network passwords stay on the original PC. Source folders may need to be reselected or reconnected for new intake after moving; this does not require reimporting saved library records. Do not copy the folder while the program is running.
+**Do not delete your program folder.** Your reports, filing decisions and settings are inside it, in **QA Library**, **QA State** and **Settings.json**.
 
-## Update an existing Windows copy
+1. Close CT QA Manager and back up the whole program folder.
+2. Extract the Update ZIP and run **Apply-Update.cmd**.
+3. Paste the path of the folder that contains **CT QA Manager.exe**.
 
-1. Close CT QA Manager and extract the [smaller Windows Update ZIP](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Update-x64.zip).
-2. Double-click **Apply-Update.cmd** and paste the path of the folder containing **CT QA Manager.exe**.
-3. Open the program again. The update replaces the app files and keeps the previous app files as a backup.
+The update keeps the earlier app files as a backup. If it says the Electron version is different, use the full Windows ZIP instead: extract it to a new folder, then copy **QA Library**, **QA State** and **Settings.json** into it before you open it. If your earlier folder has no **QA State**, keep using that folder and update it.
 
-The updater checks the installed Electron version. Use the full Windows ZIP if the runtime changes.
+## What each page does
 
-**Do not delete the earlier program folder when you download the full ZIP.** Your **QA Library**, **QA State** and **Settings.json** are inside it. Close the program, then copy those three items into the new folder before you open it. If the earlier folder has no **QA State**, keep using that folder and update it with the Update ZIP. If a new folder has no saved reports and the program was used on this PC before, it asks whether to start with an empty library.
-
-## Copy scanner settings
-
-Click **Save** in Windows Settings to write **Settings.json** beside the executable. To move your existing workspace, copy the complete folder as described above, including **QA State**. Importing Settings.json alone transfers configuration, not the saved library and filing history. Passwords stay encrypted on the original PC and may need to be entered again on another Windows account or computer.
-
-## Workspaces
-
-| Workspace | What you can do |
+| Page | What you can do |
 | --- | --- |
-| **Today** | See one row per scanner with Daily receipt, the printed result, and Monthly progress. Open the report or Review queue directly. |
-| **Reports** | Open the calendar first, switch to List, or search the library. Each date shows the latest Daily result with a separate alert icon for Monthly, Other, or earlier Daily reports with exceptions. |
-| **Review** | See QA exceptions first, acknowledge a filed report, change its filing, or open an import issue. |
-| **Monthly and Trends** | See the latest result for each Monthly test, open its history, and chart readings against their printed limits. |
-| **Folders and Exports** | Browse the organized library and export PDFs with a CSV and HTML summary. |
-| **Settings** | Test scanner folder connections, see the last successful check, set the QA schedule, and back up settings and filing decisions. |
+| **Today** | See each scanner's Daily report, its printed result and its Monthly progress. |
+| **Review** | Check QA exceptions, decide how unclear reports are filed, and open import issues. |
+| **Reports** | Find a report by calendar, list or search, and open its PDF. |
+| **Monthly** | See the latest result for each Monthly test and open its history. |
+| **Trends** | Chart a reading over time against its printed limits. |
+| **Folders** | Browse the saved library or import from a folder. |
+| **Exports** | Save PDFs as a ZIP with a CSV and an HTML summary. |
+| **Settings** | Add scanners, check their folders, set the QA schedule and make a backup. |
 
-## How reports are handled
+![Monthly checklist with example results](docs/images/monthly-results.png)
 
-The parser supports older Siemens syngo VB PDFs and syngo VA40A reports, including SOMATOM Drive, Flash, Edge, and X.cite. It retains printed results and supported readings with their printed tolerances. Incomplete extractions and exceptions stay visible for review. Filing is a document classification step and leaves the scanner’s printed result intact.
+## Supported reports
 
-The desktop app works offline with local PDFs. Windows protects saved network credentials, and backups include filing decisions and settings. The report library starts empty until you import PDFs or connect a scanner folder.
+Siemens SOMATOM Drive, Definition Edge and Definition Flash (syngo VB), and SOMATOM X.cite (syngo VA40A).
 
-## Reopen saved reports
+- The program shows the results and limits printed in the PDF. It does not make up missing limits.
+- A printed NOT OK, an aborted test, a reading outside its limit or an incomplete read stays in **Review** until you check it.
+- Daily, Monthly or Other is decided from the words printed in the PDF, not the file name.
+- Filing a report is not a clinical sign-off.
 
-The Windows app stores a local report catalog with the PDFs in **QA Library**. At startup, Reports, Review and Trends can reopen saved records without reading the scanner PDFs again. Configured folders are checked in the background and unchanged, indexed PDFs are skipped.
+## Your data
 
-The first scan after upgrading from an earlier version builds the catalog. Older PDFs whose source folders are unavailable can be imported from a saved copy.
+- PDFs are read on your computer and are not uploaded. Original scanner files are never changed.
+- Saved copies go into **QA Library**, next to the program. **Open saved PDFs** opens it.
+- Windows encrypts saved network passwords, and they stay on that PC and Windows account.
+- **Settings → Backup & help** saves your settings and filing decisions. That file does not contain PDFs or passwords.
+- The optional Google Drive backup (beta) copies your library, including its PDFs, to a folder you choose. Use it only with an account approved for these reports.
 
-## Review by scanner
+## Move to another PC
 
-In **Review**, select a scanner to see its pending reports. When the selected PDF has matching reports, choose **Review matching reports**, inspect the list, and confirm **Daily**, **Monthly**, or **Other** once. Matches require the same scanner, software, printed tests, and measurement layout. Printed exceptions and incomplete reports stay available for individual review. Available filing history is retained across restarts in the portable workspace.
+1. Open the program once on the old PC, then close it normally.
+2. Copy the entire program folder to the new PC. Do not copy it while the program is open.
+3. Open it on the new PC. Enter network passwords again, and reselect any folder that has moved.
 
-## Organize Daily and Monthly reports
+Copying **Settings.json** alone moves the settings, not the saved reports or filing decisions.
 
-Classification uses the printed procedure. An explicit Daily or Monthly title can identify the category. A Siemens IEC Constancy summary with only noise and homogeneity/water can classify as Daily. Advanced IEC Constancy tests such as MTF, light markers, and table position can classify as Monthly, including standalone checks. Identifiable acceptance and reference-only reports can file under Other. Ambiguous documents stay available for a filing decision.
+## If something goes wrong
 
-A classified PDF can still need review because it printed NOT OK or Aborted, contains an out-of-limit measurement, or has incomplete extraction. On Windows, the update checks affected saved PDFs once in the background and keeps manual filings. Use **Acknowledge** after checking a filed exception. Zero-byte files, verified blank pages, and verified contents-only PDFs are skipped. Source files stay available in their original folders.
+- **A PDF was not accepted:** open **Review → Import issues** to see the reason. Windows keeps a copy of PDFs it could not read in **QA Library → Review Inbox**.
+- **Older reports show as Legacy / unassigned:** reports saved by version 5.8 have no scanner on record. Check the serial number printed in the PDF before you assign the report to a scanner.
+- **A folder does not connect:** use **Test connection** for that scanner in Settings.
+- **You need to share details:** use **Log → Download diagnostic file**. It leaves out file names, folder paths and PDF contents.
 
-Today and Monthly show the number of tests with a recorded result and the number whose latest routine result printed OK. Each Monthly row opens the original page for its latest result. Earlier results and reference checks stay available in **Test history**. Aborted runs and out-of-limit readings have their own statuses.
+The [release notes](https://github.com/rtariq2015/CT-QA-Manager/releases/latest) list known issues.
 
-[View the Monthly checklist example](docs/images/monthly-results.png)
-
-## Review import issues
-
-If a PDF cannot be parsed, open **Review → Import issues** to see the reason and original PDF. Windows keeps a copy in **QA Library → Review Inbox**, so you can reopen it after restarting. **Mark reviewed** clears the item from the inbox while retaining the copy. The web workspace keeps originals for the current session.
-
-PDFs saved by a 5.8 version have no record of their scanner folder. On the next scan, the program accepts one when its original and saved copy are identical and nothing on record points to another scanner. Otherwise the import issue says why it was refused. Issues that a later complete folder scan no longer finds are removed from the list. Accepting an older PDF does not assign its report to a scanner.
-
-## Share a diagnostic
-
-Open **Log → Download diagnostic file** to share scan totals, read timings, cache hits, review reasons, and connection error codes. The diagnostic keeps the last 60 scans separately from the detailed activity log and omits file names, folder paths, and PDF contents. Use **Download log** for the detailed local history.
-
-## Build from source
+## For developers
 
 ```sh
 npm install
 npm test
 npm run dev
-npm run build
 npm run package:windows
 ```
 
-The package command creates `electron-release/CT QA Manager-win32-x64`. The desktop renderer uses a stable local address for settings and filing decisions across restarts. The web build processes PDFs locally after you select a folder or files using the browser.
+The package command creates `electron-release/CT QA Manager-win32-x64`.
