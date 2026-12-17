@@ -1,4 +1,8 @@
-import { usePdfIdentification, pendingIdentification } from "./usePdfIdentification";
+import {
+  pendingIdentification,
+  skippedIdentification,
+  usePdfIdentification,
+} from "./usePdfIdentification";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { importsReady } from "@/lib/qa-import-gate";
 import { bindingIsCurrent, type ImportBinding } from "@/lib/qa-identity";
@@ -86,7 +90,8 @@ async function* walk(dir: DirHandle, prefix = ""): AsyncGenerator<SourcePdf> {
  */
 export function useFolderReader(onDone?: () => void, autoConnect = false) {
   const { addFailedImport, keepSourceIssues, catalogReadyForScan, config, settingsReady } = useQa();
-  const identification = usePdfIdentification();
+  const [rescan, setRescan] = useState(false);
+  const identification = usePdfIdentification(autoConnect ? () => setRescan(true) : undefined);
   const [sourceChoice, setSourceChoice] = useState("");
   const bindingFor = (s?: Source): ImportBinding =>
     s?.id ? { sourceId: s.id, unitId: s.unitId!, bindingRevision: s.bindingRevision! } : {};
@@ -115,12 +120,14 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     let ok = 0,
       bad = 0,
       skipped = 0,
+      unidentified = 0,
       saved = 0,
       unsaved = 0,
       unchanged = 0;
     const issueIds = new Set<string>(),
       issuePaths: string[] = [];
-    const progress = () => setConnection({ done: ok + bad + skipped + unchanged, failed: bad });
+    const progress = () =>
+      setConnection({ done: ok + bad + skipped + unidentified + unchanged, failed: bad });
     log("info", "folder", `Opened folder "${folder}" (${kind}): ${total} PDFs found`);
     setConnection({
       state: "reading",
@@ -196,13 +203,18 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                 ...(beforeDecision ? { beforeDecision } : {}),
               },
             );
+            if (result === skippedIdentification) {
+              unidentified++;
+              progress();
+              continue;
+            }
             if (result === pendingIdentification || result === null) {
               scan.finish(total, {
                 code: result === pendingIdentification ? "identity-pending" : "identity-cancelled",
               });
               toast.warning(
                 result === pendingIdentification
-                  ? "One PDF needs scanner identification. Remaining files were not read; identify it, then scan again."
+                  ? "A PDF prints a scanner the program does not know. Choose its scanner to continue reading."
                   : "Identification cancelled. Remaining files were not read.",
               );
               return true;
@@ -231,12 +243,12 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     if (beforeDecision && source?.id) keepSourceIssues(source.id, issueIds, issuePaths);
     if (currentBinding(binding)) markFolderOpened(folder, kind, ok + unchanged, source);
     log(
-      bad || unsaved ? "warning" : "success",
+      bad || unsaved || unidentified ? "warning" : "success",
       "folder",
-      `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
+      `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${unidentified} without a chosen scanner, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
     );
-    const message = `${ok} reports read${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
-    if (bad || unsaved) toast.warning(message);
+    const message = `${ok} reports read${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unidentified ? ` · ${unidentified} not read: scanner not chosen` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
+    if (bad || unsaved || unidentified) toast.warning(message);
     else if (ok || !unchanged) toast.success(message);
     onDone?.();
     return false;
@@ -382,6 +394,14 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoConnect, catalogReadyForScan]);
 
+  // Saving the chosen scanner pauses reading for a moment, so this waits until it may resume.
+  useEffect(() => {
+    if (!rescan || !catalogReadyForScan || !settingsReady) return;
+    setRescan(false);
+    void connectAll().catch((error) => toast.error(String(error)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rescan, catalogReadyForScan, settingsReady]);
+
   async function openFolder() {
     if (!settingsReady || !catalogReadyForScan) {
       toast.error("Settings recovery is not complete");
@@ -474,5 +494,12 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     </>
   );
 
-  return { busy, setBusy, openFolder, inputEl, connectAll };
+  return {
+    busy,
+    setBusy,
+    openFolder,
+    inputEl,
+    connectAll,
+    identification: identification.identification,
+  };
 }

@@ -32,7 +32,7 @@ import { PageHeader, Pill, ScannerDot, ScannerLabel, fmtDate } from "@/component
 import { ReportPreview } from "@/components/qa/ReportPreview";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { usePdfIdentification, pendingIdentification } from "@/components/qa/usePdfIdentification";
+import { usePdfIdentification } from "@/components/qa/usePdfIdentification";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { calendarDayResults, QA_ALERTS, reportAlert, reportResult } from "@/lib/qa-report-status";
 import { dateFilter, monthFilter, scannerFilter } from "@/lib/qa-route-filters";
@@ -126,7 +126,7 @@ function Reports() {
           undefined,
           importUnit ? { unitId: importUnit } : {},
         );
-        if (result === null || result === pendingIdentification) {
+        if (result === null || typeof result === "symbol") {
           errors.push("Import cancelled; no further selected PDFs were read.");
           break;
         }

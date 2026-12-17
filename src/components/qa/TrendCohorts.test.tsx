@@ -468,8 +468,8 @@ it("limits ranges using the selected cohort dates and keeps physical-unit select
   expect(screen.getByRole("table")).toHaveTextContent(f.other[0]!.id);
   expect(screen.getByRole("table")).not.toHaveTextContent(f.raw[0]!.id);
   switchUnit("");
-  expect(screen.getByText("0 readings from 0 reports")).toBeInTheDocument();
-  expect(screen.getByRole("table")).not.toHaveTextContent(f.other[0]!.id);
+  expect(screen.getByText("Choose a physical scanner to see its trends.")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).toBeNull();
 });
 it("does not show a Today four-report warning for only two reports with routine/reference pairs", async () => {
   const f = await mount({

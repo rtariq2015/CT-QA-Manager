@@ -215,179 +215,183 @@ function Trends() {
                 : "Choose a physical scanner to see its trends."}
           </p>
         )}
-        {selected && <p>{selected.label}</p>}
-        <p>
-          {points.length} readings from {evidence?.reportCount ?? 0} reports
-        </p>
-        <p role="status">
-          {evidence?.sufficient
-            ? "Enough comparable reports to show a direction. This is not a clinical assessment."
-            : "Not enough comparable reports to show a direction. At least 4 are needed."}
-        </p>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
-          <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />
-          <Card
-            label="Out of limit"
-            value={String(out.length)}
-            tone={out.length ? "bad" : undefined}
-          />
-          <Card
-            label="Distance from baseline (last 10)"
-            value={
-              evidence?.offset !== undefined
-                ? `${Math.round(evidence.offset * 100)}% of half the limit range · ${evidence.contributors} reports`
-                : "Not shown: baseline unclear"
-            }
-            tone={evidence?.offset !== undefined && evidence.offset > 0.5 ? "warn" : undefined}
-          />
-        </div>
-        <div className="h-[380px] rounded-lg border bg-card p-3">
-          {points.length === 0 ? (
-            <div className="grid h-full place-items-center text-muted-foreground">
-              No readings for this test on this scanner
+        {selected && (
+          <>
+            <p>{selected.label}</p>
+            <p>
+              {points.length} readings from {evidence?.reportCount ?? 0} reports
+            </p>
+            <p role="status">
+              {evidence?.sufficient
+                ? "Enough comparable reports to show a direction. This is not a clinical assessment."
+                : "Not enough comparable reports to show a direction. At least 4 are needed."}
+            </p>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
+              <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />
+              <Card
+                label="Out of limit"
+                value={String(out.length)}
+                tone={out.length ? "bad" : undefined}
+              />
+              <Card
+                label="Distance from baseline (last 10)"
+                value={
+                  evidence?.offset !== undefined
+                    ? `${Math.round(evidence.offset * 100)}% of half the limit range · ${evidence.contributors} reports`
+                    : "Not shown: baseline unclear"
+                }
+                tone={evidence?.offset !== undefined && evidence.offset > 0.5 ? "warn" : undefined}
+              />
             </div>
-          ) : (
-            <ResponsiveContainer>
-              <LineChart
-                data={chartPoints}
-                onClick={(e) => {
-                  const p = points[e?.activeTooltipIndex ?? -1];
-                  if (p) pickReading(p);
-                }}
-              >
-                <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="date"
-                  tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                  minTickGap={40}
-                />
-                <YAxis
-                  tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                  domain={["auto", "auto"]}
-                  width={56}
-                />
-                {selected?.comparable && last && last.baseline !== null && (
-                  <ReferenceLine
-                    y={last.baseline}
-                    stroke="var(--muted-foreground)"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: "baseline",
-                      fill: "var(--muted-foreground)",
-                      fontSize: 11,
-                      position: "insideTopRight",
+            <div className="h-[380px] rounded-lg border bg-card p-3">
+              {points.length === 0 ? (
+                <div className="grid h-full place-items-center text-muted-foreground">
+                  No readings in this period
+                </div>
+              ) : (
+                <ResponsiveContainer>
+                  <LineChart
+                    data={chartPoints}
+                    onClick={(e) => {
+                      const p = points[e?.activeTooltipIndex ?? -1];
+                      if (p) pickReading(p);
                     }}
-                  />
-                )}
-                <Line
-                  dataKey="upper"
-                  name="Upper limit"
-                  stroke="var(--destructive)"
-                  strokeDasharray="4 4"
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  dataKey="lower"
-                  name="Lower limit"
-                  stroke="var(--destructive)"
-                  strokeDasharray="4 4"
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: "var(--popover)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 6,
-                  }}
-                  formatter={(v: number) => [`${v} ${last?.unit ?? info.unit}`, info.label]}
-                />
-                <Line
-                  type="linear"
-                  dataKey="value"
-                  stroke="var(--primary)"
-                  strokeWidth={evidence?.sufficient ? 1.5 : 0}
-                  isAnimationActive={false}
-                  dot={(p: {
-                    cx?: number;
-                    cy?: number;
-                    index?: number;
-                    payload?: { value: number; lower: number; upper: number };
-                  }) => {
-                    const bad = p.payload && isOutOfLimit(p.payload);
-                    return (
-                      <circle
-                        key={p.index}
-                        cx={p.cx}
-                        cy={p.cy}
-                        r={bad ? 5 : points.length > 120 ? 0 : 2.5}
-                        fill={bad ? "var(--destructive)" : "var(--primary)"}
-                      />
-                    );
-                  }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          )}
-        </div>
-        <p className="text-sm text-muted-foreground">{info.note}.</p>
-        <table aria-label="Original trend readings" className="w-full text-sm">
-          <caption>All readings in this selection, as printed in the reports.</caption>
-          <thead>
-            <tr>
-              <th>Report</th>
-              <th>Printed date/time</th>
-              <th>Page / reading</th>
-              <th>Value / limits</th>
-              <th>Printed result</th>
-              <th>Source</th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.map((p) => (
-              <tr key={JSON.stringify([p.input, p.r.id, p.ordinal])}>
-                <td>{p.r.id}</td>
-                <td>
-                  {p.r.date} {p.r.time}
-                </td>
-                <td>
-                  {p.m.page} / {p.ordinal + 1}
-                </td>
-                <td>
-                  {p.m.value} {p.m.unit} / {p.m.lower} … {p.m.upper}
-                  {isOutOfLimit(p.m) ? " · Out of limit" : ""}
-                </td>
-                <td>
-                  {p.r.printedStatus ?? "Unknown"}
-                  {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
-                </td>
-                <td>
-                  <Button
-                    variant="outline"
-                    aria-label={`Open ${p.r.id} reading ${p.ordinal + 1}`}
-                    onClick={() => pickReading(p)}
                   >
-                    Open
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {pickedPoint && (
-          <div>
-            <div className="mb-2 flex items-center gap-2">
-              <Pill tone="muted">{pickedPoint.r.fileName}</Pill>
-              <span className="text-sm text-muted-foreground">page {pickedPoint.m.page}</span>
+                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+                      minTickGap={40}
+                    />
+                    <YAxis
+                      tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+                      domain={["auto", "auto"]}
+                      width={56}
+                    />
+                    {selected?.comparable && last && last.baseline !== null && (
+                      <ReferenceLine
+                        y={last.baseline}
+                        stroke="var(--muted-foreground)"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: "baseline",
+                          fill: "var(--muted-foreground)",
+                          fontSize: 11,
+                          position: "insideTopRight",
+                        }}
+                      />
+                    )}
+                    <Line
+                      dataKey="upper"
+                      name="Upper limit"
+                      stroke="var(--destructive)"
+                      strokeDasharray="4 4"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      dataKey="lower"
+                      name="Lower limit"
+                      stroke="var(--destructive)"
+                      strokeDasharray="4 4"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        background: "var(--popover)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 6,
+                      }}
+                      formatter={(v: number) => [`${v} ${last?.unit ?? info.unit}`, info.label]}
+                    />
+                    <Line
+                      type="linear"
+                      dataKey="value"
+                      stroke="var(--primary)"
+                      strokeWidth={evidence?.sufficient ? 1.5 : 0}
+                      isAnimationActive={false}
+                      dot={(p: {
+                        cx?: number;
+                        cy?: number;
+                        index?: number;
+                        payload?: { value: number; lower: number; upper: number };
+                      }) => {
+                        const bad = p.payload && isOutOfLimit(p.payload);
+                        return (
+                          <circle
+                            key={p.index}
+                            cx={p.cx}
+                            cy={p.cy}
+                            r={bad ? 5 : points.length > 120 ? 0 : 2.5}
+                            fill={bad ? "var(--destructive)" : "var(--primary)"}
+                          />
+                        );
+                      }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
             </div>
-            <ReportPreview
-              key={pickedPoint.r.id}
-              report={pickedPoint.r}
-              highlightPage={pickedPoint.m.page}
-            />
-          </div>
+            <p className="text-sm text-muted-foreground">{info.note}.</p>
+            <table aria-label="Original trend readings" className="w-full text-sm">
+              <caption>All readings in this selection, as printed in the reports.</caption>
+              <thead>
+                <tr>
+                  <th>Report</th>
+                  <th>Printed date/time</th>
+                  <th>Page / reading</th>
+                  <th>Value / limits</th>
+                  <th>Printed result</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {points.map((p) => (
+                  <tr key={JSON.stringify([p.input, p.r.id, p.ordinal])}>
+                    <td>{p.r.id}</td>
+                    <td>
+                      {p.r.date} {p.r.time}
+                    </td>
+                    <td>
+                      {p.m.page} / {p.ordinal + 1}
+                    </td>
+                    <td>
+                      {p.m.value} {p.m.unit} / {p.m.lower} … {p.m.upper}
+                      {isOutOfLimit(p.m) ? " · Out of limit" : ""}
+                    </td>
+                    <td>
+                      {p.r.printedStatus ?? "Unknown"}
+                      {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
+                    </td>
+                    <td>
+                      <Button
+                        variant="outline"
+                        aria-label={`Open ${p.r.id} reading ${p.ordinal + 1}`}
+                        onClick={() => pickReading(p)}
+                      >
+                        Open
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pickedPoint && (
+              <div>
+                <div className="mb-2 flex items-center gap-2">
+                  <Pill tone="muted">{pickedPoint.r.fileName}</Pill>
+                  <span className="text-sm text-muted-foreground">page {pickedPoint.m.page}</span>
+                </div>
+                <ReportPreview
+                  key={pickedPoint.r.id}
+                  report={pickedPoint.r}
+                  highlightPage={pickedPoint.m.page}
+                />
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

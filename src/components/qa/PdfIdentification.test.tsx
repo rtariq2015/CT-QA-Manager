@@ -13,9 +13,8 @@ import { SETTINGS_KEY, normalizeConfig, parseSettingsJson } from "@/lib/qa-setti
 import { newUnit, newSource } from "@/lib/qa-identity";
 import { parseSiemensPages } from "@/lib/qa-parser";
 import { waitForImports, pauseImports } from "@/lib/qa-import-gate";
-import { usePdfIdentification, pendingIdentification } from "./usePdfIdentification";
+import { usePdfIdentification } from "./usePdfIdentification";
 import { useFolderReader } from "./useFolderReader";
-import type { PdfImportResult } from "@/lib/qa-pdf";
 
 vi.mock("@/lib/qa-pdf-worker", () => ({
   default: pathToFileURL(
@@ -164,7 +163,7 @@ async function start(native = false, empty = false, strict = false, protectedHis
   };
 }
 async function pending(f: Awaited<ReturnType<typeof start>>, pdf: File) {
-  let result!: Promise<PdfImportResult | null | typeof pendingIdentification>;
+  let result!: ReturnType<typeof f.reader.read>;
   act(() => {
     result = f.reader.read(pdf);
   });
@@ -179,7 +178,6 @@ it("report-only keeps future mappings untouched; cancel/unmount retain no report
     unit = f.initial.units[0]!;
   const p = await pending(f, input.f);
   expect(screen.getByText(/Serial number: 000-NEW/)).toHaveTextContent(/page 1/);
-  expect(screen.getByText(/does not print a scanner name or location/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Physical scanner"), { target: { value: unit.id } });
   await act(async () => {
     screen.getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" }).click();
@@ -191,7 +189,7 @@ it("report-only keeps future mappings untouched; cancel/unmount retain no report
   expect(f.qa.reports[0]?.needsReview).toBe(true);
   expect(f.qa.config.assignments[f.qa.reports[0]!.id]?.unitId).toBe(unit.id);
   const second = await pending(f, file("000-NEW", "6:18:02").f);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await second.result;
   expect(f.qa.reports).toHaveLength(1);
   expect(f.qa.config.units).toHaveLength(2);
@@ -245,9 +243,9 @@ it("saves a new scanner and reads its PDF on Windows, where folders cannot be sy
   fireEvent.click(screen.getByRole("button", { name: "Add as a new scanner" }));
   expect(screen.getByLabelText("Location (optional)")).toHaveValue("");
   fireEvent.change(screen.getByLabelText("Scanner name"), { target: { value: "Bay Ridge" } });
-  fireEvent.click(
+  expect(
     screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
-  );
+  ).toBeChecked();
   f.queue.push(f.folders.extra);
   await act(async () =>
     screen.getByRole<HTMLButtonElement>("button", { name: "Choose report folder" }).click(),
@@ -258,7 +256,7 @@ it("saves a new scanner and reads its PDF on Windows, where folders cannot be sy
   });
   expect(screen.queryByRole("alert")).toBeNull();
   const result = await p.result;
-  if (result === null || result === pendingIdentification)
+  if (result === null || typeof result === "symbol")
     throw Error("Synthetic native import did not finish");
   expect(result.archiveError).toMatch(/does not run imports/);
   expect(f.bridge.beginSetup).not.toHaveBeenCalled();
@@ -320,10 +318,10 @@ it("native scan stops and closes lease before pending identity; no old batch con
     expect(end).toHaveBeenCalledExactlyOnceWith("native-lease");
     expect(next).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Identify pending PDF" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose scanner" })).toBeInTheDocument();
     expect(f.qa.reports).toHaveLength(0);
     expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Identify pending PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose scanner" }));
     fireEvent.change(screen.getByLabelText("Physical scanner"), {
       target: { value: f.initial.units[0]!.id },
     });
@@ -382,7 +380,7 @@ it("StrictMode and failed durable settings write retain the pending PDF/draft wi
     expect(f.qa.config.assignments).toEqual({});
     expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
     expect(URL.createObjectURL).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await p.result).toBeNull();
   } finally {
     spy.mockRestore();
@@ -415,22 +413,22 @@ for (const native of [false, true]) {
     fireEvent.click(screen.getByRole("button", { name: "Add as a new scanner" }));
     const abandoned = physicalChoice().value;
     expect(oldUnits.some((u) => u.id === abandoned)).toBe(false);
-    fireEvent.click(
+    expect(
       screen.getByRole("checkbox", {
         name: "Remember this printed identifier for future reports",
       }),
-    );
+    ).toBeChecked();
     const prior = native ? await chooseDraftFolder(f) : undefined;
     choosePhysical(oldUnits[0]!.id);
     expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
     if (prior) expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.token);
     // This confirmation is report-only. The earlier opt-in for the abandoned unit
     // must not leave a mapping behind, and committed history remains immutable.
-    fireEvent.click(
+    expect(
       screen.getByRole("checkbox", {
         name: "Remember this printed identifier for future reports",
       }),
-    );
+    ).not.toBeChecked();
     await act(async () => {
       screen
         .getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" })
@@ -491,7 +489,7 @@ for (const native of [false, true]) {
       ),
     ).toHaveLength(1);
     const prior = native ? await chooseDraftFolder(f) : undefined;
-    fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await p.result).toBeNull();
     expect(f.qa.config).toEqual(f.initial);
     expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
@@ -517,7 +515,7 @@ it("external settings refresh conflicts before abandoned-draft cleanup and never
   expect(screen.getByRole("alert")).toHaveTextContent(/Settings changed elsewhere/);
   expect(physicalChoice()).toHaveValue(pendingId);
   expect(screen.getByRole("button", { name: "Use scanner for this report" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel identification" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await p.result;
   expect(f.qa.config.dueDay).toBe(22);
   expect(f.qa.config.units).toEqual(f.initial.units);
