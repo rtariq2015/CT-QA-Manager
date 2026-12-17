@@ -190,6 +190,9 @@ const setupGuarded = new Set([
   "ctqa:writeOffsiteBackup", "ctqa:openLibrary", "ctqa:saveLogin",
   "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
 ]);
+// Opening a scanner folder writes nothing and can wait for a network folder to time out. The
+// window saves its state through the same queue, so it would freeze behind these.
+const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder"]);
 const archiveWrites = new Set(["ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport"]);
 function handleAppMessage(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -227,7 +230,9 @@ function handleAppMessage(channel, handler) {
       const result = await handler(event, ...args);
       requester.check();
       return result;
-    });
+      },
+      { alongside: folderOpening.has(channel) },
+    );
   });
 }
 
@@ -363,7 +368,7 @@ async function openSourceFolder(source, open) {
   }
 }
 
-async function bindingConfig(binding = {}, suppliedSource, { starting = false } = {}) {
+async function bindingConfig(binding = {}, suppliedSource, { fresh = false } = {}) {
   if (suppliedSource && (!binding.sourceId || !binding.unitId || !binding.bindingRevision))
     throw new Error(
       "A persisted source ID, unit and revision are required before native folder access",
@@ -404,8 +409,7 @@ async function bindingConfig(binding = {}, suppliedSource, { starting = false } 
     const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
     const [actual, ...otherPaths] = await Promise.all([
       realFolder(source.path, { fresh: true }),
-      // Before a folder is opened, wait for every other folder: two scanners must not share one.
-      ...others.map((other) => realFolder(other.path, { fresh: starting })),
+      ...others.map((other) => realFolder(other.path, { fresh })),
     ]);
     if (settingsStore.read() !== text)
       throw new Error("Settings changed during binding validation");
@@ -468,20 +472,20 @@ function captureRequester(event) {
 handleAppMessage("ctqa:testFolder", async (_e, source) => {
   const requester = captureRequester(_e);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source, { starting: true });
+  await bindingConfig(binding, source);
   requester.check();
   const result = await openSourceFolder(source, async (p) => {
     await fs.promises.readdir(p);
   });
   requester.check();
-  await bindingConfig(binding, source);
+  await bindingConfig(binding, source, { fresh: true });
   requester.check();
   return result;
 });
 handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   const requester = captureRequester(event);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source, { starting: true });
+  await bindingConfig(binding, source);
   requester.check();
   const owner = event.sender;
   const previous = folderScans.get(owner);
@@ -515,7 +519,9 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
         },
       );
       requester.check();
-      await bindingConfig(binding, source);
+      // Two scanners must not share a folder. The login above can bring another scanner's folder
+      // back, so wait for a new answer from every folder before any PDF is read.
+      await bindingConfig(binding, source, { fresh: true });
       requester.check();
       return { id: state.id, total: state.scan.total };
     });

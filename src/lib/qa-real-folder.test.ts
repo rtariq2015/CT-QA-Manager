@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 const { createRealFolder } = createRequire(import.meta.url)("../../electron/real-folder.cjs") as {
   createRealFolder(options?: {
     realpath?: (folder: string) => string | Promise<string>;
+    now?: () => number;
   }): (folder: string, options?: { fresh?: boolean }) => Promise<string | undefined>;
 };
 const offline = () => Promise.reject(new Error("SYNTHETIC_OFFLINE"));
@@ -100,4 +101,32 @@ it("asks two unreachable folders at a time, and each one gets its turn", async (
     await check();
   }
   expect(asked()).toEqual(folders);
+});
+it("waits for a new answer on the first check after a pause", async () => {
+  let time = 0;
+  const realpath = vi.fn<(folder: string) => Promise<string>>(offline);
+  const realFolder = createRealFolder({ realpath, now: () => time });
+  await realFolder("/synthetic/off");
+  // Checks that keep coming never wait, however long the folder stays away.
+  for (let check = 0; check < 5; check++) {
+    time += 50_000;
+    expect(await realFolder("/synthetic/off")).toBeUndefined();
+    await settle();
+  }
+  realpath.mockImplementation(
+    () => new Promise((resolve) => setTimeout(() => resolve("/synthetic/real"), 20)),
+  );
+  time += 60_001;
+  expect(await realFolder("/synthetic/off")).toBe("/synthetic/real");
+});
+it("does not count its own slow answer as a pause", async () => {
+  let time = 0;
+  const realpath = vi.fn<(folder: string) => Promise<string>>(() => {
+    time += 90_000;
+    return offline();
+  });
+  const realFolder = createRealFolder({ realpath, now: () => time });
+  await realFolder("/synthetic/off");
+  realpath.mockImplementation(() => new Promise(() => {}));
+  expect(await realFolder("/synthetic/off")).toBeUndefined();
 });

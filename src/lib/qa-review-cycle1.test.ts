@@ -82,6 +82,7 @@ function nativeHandlers(
   options: {
     enumerate?: () => Promise<EnumeratedScan>;
     realpath?: (p: string) => string | Promise<string>;
+    login?: () => void;
   } = {},
 ) {
   let text = buildSettingsJson(config);
@@ -106,10 +107,10 @@ function nativeHandlers(
       ok: false,
       diagnostic: { code },
     }),
-    openSourceFolder: async (s: Source, read: (p: string) => Promise<Record<string, unknown>>) => ({
-      ok: true,
-      ...(await read(s.path)),
-    }),
+    openSourceFolder: async (s: Source, read: (p: string) => Promise<Record<string, unknown>>) => {
+      options.login?.();
+      return { ok: true, ...(await read(s.path)) };
+    },
     createFolderScan:
       options.enumerate ?? (async () => ({ total: 0, next: async () => ({ done: true }) })),
     catalog: { hasScopedSource: () => false },
@@ -188,18 +189,14 @@ it("retains provisional overlaps but blocks native scans including canonical ali
 it("refuses a shared folder as soon as the other scanner's path can be reached again", async () => {
   const c = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
   const source = c.sources[0]!;
-  let online = false,
-    opened = 0;
+  let online = false;
   const native = nativeHandlers(c, {
     // Both scanners lead to one real folder, which is visible only while B can be reached.
     realpath: async (p) => {
       if (p === "/synthetic/b" && !online) throw new Error("SYNTHETIC_OFFLINE");
       return "/synthetic/shared";
     },
-    enumerate: async () => {
-      opened++;
-      return { total: 100, next: async () => ({ done: false }) };
-    },
+    enumerate: async () => ({ total: 100, next: async () => ({ done: false }) }),
   });
   const call = (name: string, argument: Source | string) =>
     native.handlers[name]!(native.event, argument);
@@ -215,13 +212,37 @@ it("refuses a shared folder as soon as the other scanner's path can be reached a
   await expect(call("ctqa:nextFolderBatch", scan.id!)).rejects.toThrow(/ownership/i);
   await call("ctqa:endFolderScan", scan.id!);
 
-  // B returns between two scans: the next one is refused before it opens the folder.
+  // B returns between two scans: the next one is refused before it reads any PDF.
   online = false;
   await call("ctqa:testFolder", source).catch(() => {});
   await call("ctqa:testFolder", source);
   await settle();
   online = true;
-  opened = 0;
   await expect(call("ctqa:startFolderScan", source)).rejects.toThrow(/ownership/i);
-  expect(opened).toBe(0);
 });
+it.each(["ctqa:startFolderScan", "ctqa:testFolder"])(
+  "%s refuses a shared folder that only the login makes reachable",
+  async (action) => {
+    const units = ["A", "C", "D", "E", "B"].map((name) => newUnit(name, "xcite"));
+    const c = normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 2,
+      units,
+      sources: units.map((unit) => newSource(unit, `/synthetic/${unit.name.toLowerCase()}`)),
+      assignments: {},
+    });
+    let online = false;
+    const native = nativeHandlers(c, {
+      // C, D and E stay offline and are slow to say so. They are listed before B.
+      realpath: async (p) => {
+        if (p === "/synthetic/a" || (p === "/synthetic/b" && online)) return "/synthetic/shared";
+        if (p !== "/synthetic/b") await new Promise((resolve) => setTimeout(resolve, 20));
+        throw new Error("SYNTHETIC_OFFLINE");
+      },
+      login: () => (online = true),
+    });
+    await expect(native.handlers[action]!(native.event, c.sources[0]!)).rejects.toThrow(
+      /ownership/i,
+    );
+  },
+);

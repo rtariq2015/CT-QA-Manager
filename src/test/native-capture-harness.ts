@@ -14,7 +14,7 @@ interface Barrier {
   readonly generation: number;
 }
 /** Executes actual main registration/handlers, never Electron runtime or a real picker. */
-export function nativeCaptureHarness() {
+export function nativeCaptureHarness(folders?: { realpath(folder: string): Promise<string> }) {
   const root = fs.mkdtempSync(path.join(tmpdir(), "ctqa-admission-"));
   const profile = path.join(root, "profile");
   fs.mkdirSync(profile);
@@ -47,6 +47,10 @@ export function nativeCaptureHarness() {
   const require = (name: string) => {
     if (name === "electron") return fakeElectron;
     if (name === "child_process") return { execFile: forbidden };
+    if (name === "./real-folder.cjs" && folders) {
+      const { createRealFolder } = requireMain(name);
+      return { createRealFolder: () => createRealFolder(folders) };
+    }
     if (name === "./write-barrier.cjs")
       return {
         createWriteBarrier: (options: unknown) => {

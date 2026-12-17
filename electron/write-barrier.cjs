@@ -8,11 +8,13 @@ function createWriteBarrier({ hasLeases = () => false, available = () => {} } = 
   function busy() {
     throw new Error("WRITE_BUSY: native work is reserved");
   }
-  function accept(action) {
+  // `alongside` is for work that writes nothing but may wait a long time for a network folder.
+  // A reservation still waits for it, but saves do not queue behind it.
+  function accept(action, { alongside = false } = {}) {
     if (reservation) return Promise.reject(new Error("WRITE_BUSY: native work is reserved"));
-    const run = tail.then(action);
+    const run = (alongside ? Promise.resolve() : tail).then(action);
     pending.add(run); // Synchronous acceptance, including work not yet started.
-    tail = run.catch(() => {});
+    if (!alongside) tail = run.catch(() => {});
     return run.finally(() => {
       pending.delete(run);
       generation++;

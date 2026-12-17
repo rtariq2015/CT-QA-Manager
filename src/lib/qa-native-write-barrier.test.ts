@@ -137,3 +137,64 @@ it("queued actual native handler rechecks requester revocation before any write"
     h.cleanup();
   }
 });
+it("runs alongside work outside the queue, but a reservation waits for it", async () => {
+  const barrier = createWriteBarrier(),
+    gate = deferred(),
+    order: string[] = [];
+  const opening = barrier.run(
+    async () => {
+      await gate.promise;
+      order.push("opened");
+    },
+    { alongside: true },
+  );
+  await barrier.run(async () => void order.push("saved"));
+  const reservation = barrier.reserve().then((held: { release(): void }) => {
+    order.push("reserved");
+    held.release();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(order).toEqual(["saved"]);
+  gate.release();
+  await Promise.all([opening, reservation]);
+  expect(order).toEqual(["saved", "opened", "reserved"]);
+});
+it("keeps saving while a scan start waits for another scanner's unreachable folder", async () => {
+  const offline = deferred();
+  let waiting = false;
+  const h = nativeCaptureHarness({
+    realpath: async (folder) => {
+      if (folder !== "/synthetic/offline") return fs.realpathSync(folder);
+      if (waiting) await offline.promise;
+      throw new Error("SYNTHETIC_OFFLINE");
+    },
+  });
+  try {
+    const folder = path.join(h.root, "intake");
+    fs.mkdirSync(folder);
+    const units = [newUnit("Synthetic A", "drive"), newUnit("Synthetic B", "edge")],
+      source = newSource(units[0]!, folder);
+    const config = normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 2,
+      units,
+      sources: [source, newSource(units[1]!, "/synthetic/offline")],
+      assignments: {},
+    });
+    await h.call("ctqa:compareSettings", null, buildSettingsJson(config));
+    waiting = true;
+    let started = false;
+    const start = h.call("ctqa:startFolderScan", source).finally(() => (started = true));
+    await h.call("ctqa:saveFailedImport", "synthetic.pdf", "pdf-read-failed", new Uint8Array([1]));
+    expect(started).toBe(false);
+    // A copy of the whole workspace still waits for the scan start, then refuses.
+    const reservation = h.barrier.reserve();
+    await expect(h.call("ctqa:startFolderScan", source)).rejects.toThrow("WRITE_BUSY");
+    offline.release();
+    expect(await start).toMatchObject({ ok: true });
+    await expect(reservation).rejects.toThrow("folder scan active");
+  } finally {
+    offline.release();
+    h.cleanup();
+  }
+});
