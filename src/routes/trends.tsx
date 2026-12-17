@@ -15,42 +15,36 @@ import {
 } from "recharts";
 import {
   METRICS,
-  SCANNERS,
   trendCohorts,
   trendEvidence,
   trendRange,
   isOutOfLimit,
   type MetricId,
-  type ScannerId,
 } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
 import { PageHeader, Pill } from "@/components/qa/ui";
-import { scannerFilter } from "@/lib/qa-route-filters";
 import { ReportPreview } from "@/components/qa/ReportPreview";
-import { unitDisplayName } from "@/lib/qa-unit-name";
 import { cn } from "@/lib/utils";
 
 type TrendSearch = {
   unit?: string | undefined;
-  scanner?: ScannerId | undefined;
   metric?: MetricId | undefined;
 };
 
 export const Route = createFileRoute("/trends")({
   validateSearch: (search): TrendSearch => ({
     unit: unitFilter(search["unit"]),
-    scanner: scannerFilter(search["scanner"]),
     metric: METRICS.find(({ id }) => id === search["metric"])?.id,
   }),
   head: () => ({
     meta: [
-      { title: "Trends — CT QA Manager Companion" },
+      { title: "Trends — CT QA Manager" },
       {
         name: "description",
         content:
           "Chart water CT value, noise, MTF, CTDI Air and every Siemens constancy test with limits and baseline drift.",
       },
-      { property: "og:title", content: "Trends — CT QA Manager Companion" },
+      { property: "og:title", content: "Trends — CT QA Manager" },
       {
         property: "og:description",
         content: "Every Siemens CT constancy measurement charted with limits.",
@@ -74,7 +68,7 @@ function Trends() {
   const reports = reportsForUnit(allReports, config, unit, true);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const scanner = config.units.find((u) => u.id === unit)?.model ?? search.scanner ?? "flash";
+  const scanner = config.units.find((u) => u.id === unit)?.model ?? "flash";
   const metric = search.metric ?? "noise";
   const linked = useLocation({ select: ({ state }) => state });
   const [range, setRange] = useState(365);
@@ -137,7 +131,6 @@ function Trends() {
   };
   const last = points.at(-1)?.m;
   const out = points.filter((p) => isOutOfLimit(p.m));
-  const unitRecord = config.units.find((u) => u.id === unit);
   const choose = (next: TrendSearch) => {
     setChoice(undefined);
     setPicked(null);
@@ -153,11 +146,6 @@ function Trends() {
         value={unit}
         onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
       />
-      {unitRecord && (
-        <p>
-          {unitDisplayName(unitRecord, config.units)} · Saved root: {unitRecord.archiveRoot}
-        </p>
-      )}
       <PageHeader eyebrow={`Trends · ${info.frequency}`} title={info.label}>
         <div className="flex gap-1">
           {RANGES.map((x) => (
@@ -181,19 +169,7 @@ function Trends() {
       </PageHeader>
 
       <section className="min-w-0 space-y-4">
-        <div className="grid gap-2 sm:grid-cols-[minmax(6rem,1fr)_minmax(8rem,1.5fr)_minmax(10rem,2fr)]">
-          <select
-            aria-label="Scanner"
-            value={scanner}
-            onChange={(e) => choose({ scanner: scannerFilter(e.target.value) })}
-            className="h-10 min-w-0 rounded-md border bg-card px-2 text-sm"
-          >
-            {SCANNERS.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
+        <div className="grid gap-2 sm:grid-cols-[minmax(8rem,1fr)_minmax(10rem,2fr)]">
           <select
             aria-label="Measurement"
             value={metric}
@@ -213,7 +189,7 @@ function Trends() {
             ))}
           </select>
           <select
-            aria-label="Comparable cohort and reference episode"
+            aria-label="Comparable readings"
             value={selected ? keyFor(selected) : ""}
             onChange={(e) => {
               setChoice({ scope, key: e.target.value });
@@ -221,12 +197,11 @@ function Trends() {
             }}
             className="h-10 min-w-0 rounded-md border bg-card px-2 text-sm"
           >
-            <option value="">Choose comparable evidence</option>
+            <option value="">Choose which readings to compare</option>
             {cohorts.map((c) => (
               <option key={keyFor(c)} value={keyFor(c)}>
-                {c.label} · episode {c.points[0]?.r.date} {c.points[0]?.r.time} ·{" "}
-                {c.points[0]?.r.id}
-                {c.comparable ? "" : " · Unconnected evidence"}
+                {c.label} · from {c.points[0]?.r.date} {c.points[0]?.r.time}
+                {c.comparable ? "" : " · Cannot be compared"}
               </option>
             ))}
           </select>
@@ -234,18 +209,20 @@ function Trends() {
         {!selected && (
           <p role="status">
             {cohorts.length
-              ? "Choose a cohort and episode; context alone may match several series."
-              : "No comparable evidence for this physical scanner and test."}
+              ? "These readings differ in scan mode, limits or reference, so they are kept apart. Choose which to compare."
+              : unit
+                ? "No readings of this test for this scanner."
+                : "Choose a physical scanner to see its trends."}
           </p>
         )}
         {selected && <p>{selected.label}</p>}
         <p>
-          {points.length} readings · {evidence?.reportCount ?? 0} distinct reports
+          {points.length} readings from {evidence?.reportCount ?? 0} reports
         </p>
         <p role="status">
           {evidence?.sufficient
-            ? "Four or more distinct, comparable reports available; directional evidence is not a clinical assessment."
-            : "Insufficient comparable evidence for a directional summary."}
+            ? "Enough comparable reports to show a direction. This is not a clinical assessment."
+            : "Not enough comparable reports to show a direction. At least 4 are needed."}
         </p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
@@ -256,11 +233,11 @@ function Trends() {
             tone={out.length ? "bad" : undefined}
           />
           <Card
-            label="Reference offset (reading-weighted, last 10)"
+            label="Distance from baseline (last 10)"
             value={
               evidence?.offset !== undefined
-                ? `${Math.round(evidence.offset * 100)}% of band · ${evidence.contributors} readings / ${evidence.contributors} reports`
-                : "Withheld: reference or multiplicity uncertain"
+                ? `${Math.round(evidence.offset * 100)}% of half the limit range · ${evidence.contributors} reports`
+                : "Not shown: baseline unclear"
             }
             tone={evidence?.offset !== undefined && evidence.offset > 0.5 ? "warn" : undefined}
           />
@@ -357,9 +334,7 @@ function Trends() {
         </div>
         <p className="text-sm text-muted-foreground">{info.note}.</p>
         <table aria-label="Original trend readings" className="w-full text-sm">
-          <caption>
-            All readings in this selection; original report evidence remains unchanged.
-          </caption>
+          <caption>All readings in this selection, as printed in the reports.</caption>
           <thead>
             <tr>
               <th>Report</th>
@@ -389,8 +364,12 @@ function Trends() {
                   {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
                 </td>
                 <td>
-                  <Button variant="outline" onClick={() => pickReading(p)}>
-                    Open {p.r.id} reading {p.ordinal + 1}
+                  <Button
+                    variant="outline"
+                    aria-label={`Open ${p.r.id} reading ${p.ordinal + 1}`}
+                    onClick={() => pickReading(p)}
+                  >
+                    Open
                   </Button>
                 </td>
               </tr>

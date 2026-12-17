@@ -5,9 +5,9 @@ import { PageHeader } from "@/components/qa/ui";
 export const Route = createFileRoute("/help")({
   head: () => ({
     meta: [
-      { title: "Help & Siemens QA guide — CT QA Manager Companion" },
+      { title: "Help & Siemens QA guide — CT QA Manager" },
       { name: "description", content: "Plain-language guide to Siemens SOMATOM daily and monthly QA tests and how the companion files reports." },
-      { property: "og:title", content: "Help & Siemens QA guide — CT QA Manager Companion" },
+      { property: "og:title", content: "Help & Siemens QA guide — CT QA Manager" },
       { property: "og:description", content: "What each Siemens CT QA test checks and how reports are filed." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

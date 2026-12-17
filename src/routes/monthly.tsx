@@ -1,27 +1,26 @@
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter,reportsForUnit } from "@/lib/qa-unit-views";
-import { Button } from "@/components/ui/button";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ChevronRight, CircleDashed, FileText } from "lucide-react";
 import { useMemo } from "react";
-import { MONTHLY_CHECKLIST, SCANNERS, addDays, isScheduledQaDay, scannerById, type ScannerId } from "@/lib/qa-data";
+import { MONTHLY_CHECKLIST, addDays, isScheduledQaDay, scannerById } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
-import { PageHeader, Pill, ScannerDot, fmtDate } from "@/components/qa/ui";
+import { PageHeader, Pill, fmtDate } from "@/components/qa/ui";
 import { cn } from "@/lib/utils";
 import { MONTHLY_RESULTS, monthlyCoverage, monthlyResultAlert, monthlyWaiting } from "@/lib/qa-monthly-status";
 import { QA_ALERTS, reportAlert } from "@/lib/qa-report-status";
-import { monthFilter, scannerFilter } from "@/lib/qa-route-filters";
+import { monthFilter } from "@/lib/qa-route-filters";
 
-type MonthlySearch = { unit?: string | undefined; scanner?: ScannerId | undefined; month?: string | undefined };
+type MonthlySearch = { unit?: string | undefined; month?: string | undefined };
 
 export const Route = createFileRoute("/monthly")({
-  validateSearch: (search): MonthlySearch => ({ unit:unitFilter(search["unit"]),scanner: scannerFilter(search["scanner"]), month: monthFilter(search["month"]) }),
+  validateSearch: (search): MonthlySearch => ({ unit:unitFilter(search["unit"]), month: monthFilter(search["month"]) }),
   head: () => ({
     meta: [
-      { title: "Monthly checklist — CT QA Manager Companion" },
+      { title: "Monthly checklist — CT QA Manager" },
       { name: "description", content: "See which monthly constancy tests were found for each CT scanner and what is still missing." },
-      { property: "og:title", content: "Monthly checklist — CT QA Manager Companion" },
+      { property: "og:title", content: "Monthly checklist — CT QA Manager" },
       { property: "og:description", content: "Monthly constancy test coverage per scanner." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -42,9 +41,10 @@ function Monthly() {
   const unit=Route.useSearch().unit;
   const selectedUnit=config.units.find(u=>u.id===unit&&u.model&&!u.provisional);
   const reports=reportsForUnit(allReports,config,selectedUnit?.id,true);
-  const { scanner: scannerPick, month: monthPick } = Route.useSearch();
+  const { month: monthPick } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const scanner = config.units.find(u=>u.id===unit)?.model ?? scannerPick ?? "flash";
+  // Without a chosen scanner there are no reports below, and the checklist is not shown.
+  const scanner = selectedUnit?.model ?? "flash";
   const currentMonth = today.slice(0, 7);
   const months = useMemo(() => monthOptions(today, reports.map((r) => r.date.slice(0, 7)).filter((m) => m <= currentMonth)), [today, currentMonth, reports]);
   const month = monthPick && months.includes(monthPick) ? monthPick : currentMonth;
@@ -115,21 +115,17 @@ function Monthly() {
           {months.map((m) => <option key={m} value={m}>{new Date(m + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })}</option>)}
         </select>
       </PageHeader>
+      {!selectedUnit ? <p role="status" className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">
+        {config.units.some((u) => u.id === unit) ? "Confirm this scanner's model in Settings to see its monthly checklist." : "Choose a physical scanner above to see its monthly checklist."}
+      </p> : <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        {SCANNERS.map((s) => (
-          <Button variant="outline" size="sm" key={s.id} aria-pressed={scanner === s.id} onClick={() => void navigate({ search: (search) => ({ ...search, scanner: s.id }), replace: true })} className={cn("flex items-center gap-2", scanner === s.id && "border-primary bg-accent font-medium")}>
-            <ScannerDot id={s.id} />{s.name}
-          </Button>
-        ))}
-        <span className="ml-auto text-sm text-muted-foreground">{done} of {items.length} tests recorded · {scannerById(scanner).name}</span>
-      </div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted-foreground">{done} of {items.length} tests recorded</span>
         <Pill tone={passed > 0 ? "ok" : "muted"}>{passed} latest OK</Pill>
         {coverage.exceptions > 0 && <Pill tone="warn">{coverage.exceptions} latest {coverage.exceptions === 1 ? "result" : "results"} flagged</Pill>}
         {noResult > 0 && <Pill tone="warn">{noResult} with no result found</Pill>}
       </div>
       {(filedForReview > 0 || unfiled > 0) && <p className="mb-4 rounded-md border border-warn/50 bg-warn/15 px-4 py-3 text-sm">
-        <Link to="/review" search={{ scanner, month, lane: "exceptions" }} className="font-medium underline underline-offset-2">{filedForReview + unfiled} Monthly {filedForReview + unfiled === 1 ? "report needs" : "reports need"} review</Link>
+        <Link to="/review" search={{ unit, month, lane: "exceptions" }} className="font-medium underline underline-offset-2">{filedForReview + unfiled} Monthly {filedForReview + unfiled === 1 ? "report needs" : "reports need"} review</Link>
         {unfiled > 0 && <span className="text-muted-foreground"> · {unfiled} awaiting filing</span>}
       </p>}
       <h2 className="mb-2 text-sm font-medium text-muted-foreground">Latest Monthly results</h2>
@@ -146,7 +142,7 @@ function Monthly() {
               <>
                 <Pill tone={current.reference && current.status === "ok" ? "muted" : status.tone}>{current.reference ? "Reference · " : reference ? "Routine · " : ""}{status.label}</Pill>
                 {current.outside > 0 && <span className="text-xs text-muted-foreground">{current.outside} {current.outside === 1 ? "reading" : "readings"} out of limit</span>}
-                <Link to="/reports" search={{ scanner, month, type: "Monthly" }} state={{ qaReportId: current.report.id, qaReportPage: current.page }}
+                <Link to="/reports" search={{ unit, month, type: "Monthly" }} state={{ qaReportId: current.report.id, qaReportPage: current.page }}
                   className="flex items-center gap-1 text-sm text-primary hover:underline" aria-label={`Open ${item.label} report from ${fmtDate(current.report.date)} at ${current.report.time}`}>
                   {fmtDate(current.report.date)}{item.history.some((run) => run.report.date === current.report.date) ? ` · ${current.report.time.slice(0, 5)}` : ""} <ChevronRight className="size-4" aria-hidden />
                 </Link>
@@ -155,7 +151,7 @@ function Monthly() {
             </div>
             {reference && <div className="mt-2 flex flex-wrap items-center gap-2 pl-6" aria-label="Latest reference result">
               <Pill tone={MONTHLY_RESULTS[reference.status].tone}>Reference · {MONTHLY_RESULTS[reference.status].label}</Pill>
-              <Link to="/reports" search={{ scanner, month, type: reference.report.type }} state={{ qaReportId: reference.report.id, qaReportPage: reference.page }}
+              <Link to="/reports" search={{ unit, month, type: reference.report.type }} state={{ qaReportId: reference.report.id, qaReportPage: reference.page }}
                 className="flex items-center gap-1 text-sm text-primary hover:underline" aria-label={`Open ${item.label} reference from ${fmtDate(reference.report.date)} at ${reference.report.time}`}>
                 {fmtDate(reference.report.date)} · {reference.report.time.slice(0, 5)} <ChevronRight className="size-4" aria-hidden />
               </Link>
@@ -165,7 +161,7 @@ function Monthly() {
               <ul className="mt-1 space-y-2 border-l pl-3">
                 {item.history.map((run) => <li key={`${run.report.id}:${run.reference}`} className="flex flex-wrap items-center gap-2 py-1">
                   <Pill tone={MONTHLY_RESULTS[run.status].tone}>{run.reference ? "Reference · " : ""}{MONTHLY_RESULTS[run.status].label}</Pill>
-                  <Link to="/reports" search={{ scanner, month, type: run.report.type }} state={{ qaReportId: run.report.id, qaReportPage: run.page }}
+                  <Link to="/reports" search={{ unit, month, type: run.report.type }} state={{ qaReportId: run.report.id, qaReportPage: run.page }}
                     className="text-primary underline-offset-2 hover:underline" aria-label={`Open ${item.label} history from ${fmtDate(run.report.date)} at ${run.report.time}`}>
                     {fmtDate(run.report.date)} · {run.report.time.slice(0, 5)}
                   </Link>
@@ -180,10 +176,11 @@ function Monthly() {
         <ul className="mt-2 divide-y">
           {exceptions.map(({ report, alert }) => <li key={report.id} className="flex flex-wrap items-center gap-2 py-2">
             <Pill tone={QA_ALERTS[alert].tone}>{QA_ALERTS[alert].label}</Pill>
-            <Link to="/reports" search={{ scanner, month, type: "Monthly" }} state={{ qaReportId: report.id }} className="break-all text-sm text-primary hover:underline">{fmtDate(report.date)} · {report.fileName}</Link>
+            <Link to="/reports" search={{ unit, month, type: "Monthly" }} state={{ qaReportId: report.id }} className="break-all text-sm text-primary hover:underline">{fmtDate(report.date)} · {report.fileName}</Link>
           </li>)}
         </ul>
       </details>}
+      </>}
       </div>
     </div>
   );

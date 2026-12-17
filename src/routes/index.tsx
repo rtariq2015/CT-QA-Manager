@@ -255,7 +255,7 @@ function Today() {
                 {target ? (
                   <Link
                     to="/reports"
-                    search={{ unit: unitId, scanner, date: today, type: "Daily" }}
+                    search={{ unit: unitId, date: today, type: "Daily" }}
                     state={{ qaReportId: target.id }}
                     className="group flex w-fit items-center gap-1 text-sm"
                     aria-label={`${name} Daily report · ${statusLabel}`}
@@ -276,7 +276,7 @@ function Today() {
                 ) : (
                   <Link
                     to="/reports"
-                    search={{ unit: unitId, scanner, view: "calendar", month }}
+                    search={{ unit: unitId, view: "calendar", month }}
                     className="w-fit hover:underline"
                     aria-label={`${name} calendar · ${dailyExpected ? "Daily missing" : "Not scheduled"}`}
                   >
@@ -287,7 +287,7 @@ function Today() {
                 )}
                 <Link
                   to="/monthly"
-                  search={{ unit: unitId, scanner, month }}
+                  search={{ unit: unitId, month }}
                   className="group flex w-fit items-center gap-2 text-sm hover:text-primary"
                   aria-label={`${name} Monthly · ${monthly.passed} of ${MONTHLY_CHECKLIST.length} latest results printed OK · ${monthly.done} tests recorded${monthly.exceptions ? ` · ${monthly.exceptions} latest results flagged` : ""}${monthlyFlags ? ` · ${monthlyFlags} reports in exception history` : ""}`}
                 >
@@ -364,7 +364,6 @@ function Today() {
                   to="/trends"
                   search={{
                     unit: warning.unitId,
-                    scanner: warning.scanner,
                     metric: warning.metric,
                   }}
                   state={{ qaTrendCohort: warning.cohort, qaTrendEpisode: warning.episode }}

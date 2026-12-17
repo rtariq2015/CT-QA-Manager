@@ -1,6 +1,6 @@
 import { unitLabel } from "@/lib/qa-identity";
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { FailedImports } from "@/components/qa/FailedImports";
 import {
   Dialog,
@@ -53,12 +53,12 @@ export const Route = createFileRoute("/review")({
   }),
   head: () => ({
     meta: [
-      { title: "Review queue — CT QA Manager Companion" },
+      { title: "Review queue — CT QA Manager" },
       {
         name: "description",
         content: "File QA reports as Daily, Monthly or Other with one key press and instant undo.",
       },
-      { property: "og:title", content: "Review queue — CT QA Manager Companion" },
+      { property: "og:title", content: "Review queue — CT QA Manager" },
       { property: "og:description", content: "Keyboard-first filing of Siemens CT QA reports." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -93,7 +93,8 @@ function Review() {
         ? allFailed.filter((f) => f.binding?.unitId === unit)
         : []
     : allFailed;
-  const { scanner, month, lane: view } = Route.useSearch();
+  const { scanner: model, month, lane: view } = Route.useSearch();
+  const scanner = modelFilter(unit, model);
   const navigate = Route.useNavigate();
   const lanes = useMemo(() => {
     const filing: typeof pending = [];
@@ -187,9 +188,9 @@ function Review() {
   );
   const filter = active !== "failed" && (
     <div className="flex flex-wrap items-center gap-2">
-      {lane.length > 0 && (
+      {lane.length > 0 && (!unit || unit === "legacy") && (
         <label className="flex w-fit items-center gap-2 text-sm font-medium">
-          <span className="sr-only">Scanner</span>
+          <span className="sr-only">Scanner model</span>
           <select
             value={scanner ?? "all"}
             className="h-9 rounded-md border bg-card px-3 text-sm"
@@ -203,7 +204,7 @@ function Review() {
               });
             }}
           >
-            <option value="all">All scanners ({lane.length})</option>
+            <option value="all">All models ({lane.length})</option>
             {SCANNERS.map((s) => (
               <option value={s.id} key={s.id}>
                 {s.name} ({counts[s.id] ?? 0})

@@ -1,4 +1,4 @@
-import type { Report } from "./qa-data";
+import type { Report, ScannerId } from "./qa-data";
 import type { Config } from "./qa-settings";
 import { unitScope } from "./qa-identity";
 export function unitFilter(value: unknown): string | undefined {
@@ -7,6 +7,10 @@ export function unitFilter(value: unknown): string | undefined {
     : typeof value === "string" && value.trim()
       ? value
       : "__invalid__";
+}
+/** A chosen physical scanner already has one model, so the model filter applies only without one. */
+export function modelFilter(unit: string | undefined, model: ScannerId | undefined) {
+  return unit && unit !== "legacy" ? undefined : model;
 }
 const none: Report[] = [];
 const scoped = new WeakMap<Report[], { config: Config; units: Map<string, Report[]> }>();

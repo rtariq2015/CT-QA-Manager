@@ -44,20 +44,20 @@ import {
   setConnection,
 } from "@/lib/qa-logger";
 import { buildUsbPackage } from "@/lib/qa-portable";
-import { download as requestDownload } from "@/lib/qa-library";
+import { download } from "@/lib/qa-library";
 import { desktop, type LoginStatus, type FolderDiagnostic } from "@/lib/qa-desktop";
 import { DriveBackup } from "@/components/qa/DriveBackup";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
-      { title: "Settings — CT QA Manager Companion" },
+      { title: "Settings — CT QA Manager" },
       {
         name: "description",
         content:
           "Set the scanner folders (local or network), monthly due day and sync schedule for CT QA reports.",
       },
-      { property: "og:title", content: "Settings — CT QA Manager Companion" },
+      { property: "og:title", content: "Settings — CT QA Manager" },
       {
         property: "og:description",
         content: "Scanner folders, local or network, and QA schedule.",
@@ -122,15 +122,6 @@ function thrownConnectionReason(error: unknown) {
   )
     return "Scanner settings changed; save the current folder binding before connecting again.";
   return "The connection check could not be completed. Settings and Windows access may need checking.";
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function Settings() {
@@ -217,7 +208,7 @@ function Settings() {
     setUsbBusy(true);
     try {
       const zip = await buildUsbPackage(cfg, window.location.origin);
-      requestDownload("CTQA-USB.zip", zip as BlobPart, "application/zip");
+      download("CTQA-USB.zip", zip as BlobPart, "application/zip");
       log(
         "info",
         "settings",
@@ -364,6 +355,13 @@ function Settings() {
       latestConfig.current = actual;
       installDraft(createSetupDraft(actual));
       if (!selected) {
+        // A plain Save does not sign in, so a typed password would be lost without a word.
+        if (
+          actual.sources.some((source) => kindOf(source) === "network" && pw[passwordKey(source)])
+        )
+          toast.warning(
+            "The network password is not saved yet. Press Save & connect on that folder to save it.",
+          );
         toast.success(
           desktop()
             ? "Settings saved. Folder reachability and QA health were not checked."
@@ -471,21 +469,16 @@ function Settings() {
     }
   };
 
-  const exportJson = () => {
-    const url = URL.createObjectURL(
-      new Blob([buildSettingsJson(cfg)], { type: "application/json" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "Settings.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const downloadJson = (name: string, text: string) => download(name, text, "application/json");
+  const exportJson = () => downloadJson("Settings.json", buildSettingsJson(cfg));
 
   const backup = () => {
     try {
       const data = makeBackup(qa.overrides, cfg);
-      download(`CTQA-backup-${data.createdAt.slice(0, 10)}.json`, JSON.stringify(data, null, 2));
+      downloadJson(
+        `CTQA-backup-${data.createdAt.slice(0, 10)}.json`,
+        JSON.stringify(data, null, 2),
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create backup");
     }
@@ -523,7 +516,7 @@ function Settings() {
     }
   };
   const problemReport = () =>
-    download(
+    downloadJson(
       "CTQA-problem-report.json",
       exportDiagnostic({
         app: desktop() ? "desktop" : "web",
@@ -653,7 +646,7 @@ function Settings() {
               Username
               <input
                 className={`${inp} mt-1`}
-                placeholder="HOSPITAL\\username"
+                placeholder={String.raw`HOSPITAL\username`}
                 autoComplete="off"
                 value={s.user ?? ""}
                 onChange={(e) => setSrc(i, { user: e.target.value })}
@@ -749,13 +742,9 @@ function Settings() {
         </PageHeader>
       </div>
       <p className="mb-3 text-sm">
-        Scanner, folder, username and schedule edits stay pending until either Save action. Choose
-        an existing folder; no folders are created.
-      </p>
-      <p className="mb-3 text-sm">
-        Save &amp; connect saves all pending settings, saves an entered login and checks only the
-        chosen folder in one action. No separate Save is needed. Use Save all settings for offline
-        changes. Passwords stay on this computer.
+        Changes stay pending until you save. Choose existing folders; no folders are created. Save
+        &amp; connect saves everything, including an entered password, and checks that folder; no
+        separate Save is needed. Passwords stay on this computer.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">

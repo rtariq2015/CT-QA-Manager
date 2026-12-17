@@ -1,6 +1,6 @@
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { pdfReadErrorCode } from "@/lib/qa-read-error";
 import { filingLabel, reportReviewLane } from "@/lib/qa-triage";
 import { startScan } from "@/lib/qa-scan-log";
@@ -63,13 +63,13 @@ export const Route = createFileRoute("/reports")({
   }),
   head: () => ({
     meta: [
-      { title: "Reports library — CT QA Manager Companion" },
+      { title: "Reports library — CT QA Manager" },
       {
         name: "description",
         content:
           "Search thousands of CT QA reports instantly and see Daily receipt per scanner on a calendar.",
       },
-      { property: "og:title", content: "Reports library — CT QA Manager Companion" },
+      { property: "og:title", content: "Reports library — CT QA Manager" },
       {
         property: "og:description",
         content: "Instant search and Daily receipt calendar for CT QA reports.",
@@ -88,7 +88,8 @@ function Reports() {
   const unit = Route.useSearch().unit;
   const reports = reportsForUnit(allReports, config, unit);
   const [importUnit, setImportUnit] = useState("");
-  const { scanner, type, date, month, result: resultFilter, view } = Route.useSearch();
+  const { scanner: model, type, date, month, result: resultFilter, view } = Route.useSearch();
+  const scanner = modelFilter(unit, model);
   const showCalendar =
     (view ?? (date || type || resultFilter || !unit ? "list" : "calendar")) === "calendar";
   const navigate = Route.useNavigate();
@@ -278,14 +279,15 @@ function Reports() {
       </div>
       {showCalendar ? (
         <>
-          <p className="text-sm text-muted-foreground">
-            Choose a physical scanner above for its calendar.
-          </p>
+          {(!unit || unit === "legacy") && (
+            <p className="mb-2 text-sm text-muted-foreground">
+              Choose a physical scanner above for its calendar.
+            </p>
+          )}
           <Calendar
             reports={unit && unit !== "legacy" ? reports : []}
             scanner={config.units.find((u) => u.id === unit)?.model ?? scanner ?? "flash"}
             month={month ?? date?.slice(0, 7) ?? today.slice(0, 7)}
-            onScanner={(value) => setFilters({ scanner: value })}
             onMonth={(value) => setFilters({ month: value, date: undefined })}
             onReport={openReport}
           />
@@ -293,19 +295,21 @@ function Reports() {
       ) : (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <select
-              value={scanner ?? "all"}
-              onChange={(e) => setFilters({ scanner: scannerFilter(e.target.value) })}
-              className="h-10 rounded-md border bg-card px-3 text-sm"
-              aria-label="Scanner"
-            >
-              <option value="all">All scanners</option>
-              {SCANNERS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} · {s.model.replace("SOMATOM ", "")}
-                </option>
-              ))}
-            </select>
+            {(!unit || unit === "legacy") && (
+              <select
+                value={scanner ?? "all"}
+                onChange={(e) => setFilters({ scanner: scannerFilter(e.target.value) })}
+                className="h-10 rounded-md border bg-card px-3 text-sm"
+                aria-label="Scanner model"
+              >
+                <option value="all">All models</option>
+                {SCANNERS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} · {s.model.replace("SOMATOM ", "")}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               value={type ?? "all"}
               onChange={(e) =>
@@ -463,14 +467,12 @@ function Calendar({
   reports,
   scanner,
   month,
-  onScanner,
   onMonth,
   onReport,
 }: {
   reports: Report[];
   scanner: ScannerId;
   month: string;
-  onScanner: (scanner: ScannerId) => void;
   onMonth: (month: string) => void;
   onReport: (report: Report) => void;
 }) {
@@ -575,25 +577,6 @@ function Calendar({
           >
             <ChevronRight />
           </Button>
-        </div>
-        <div className="flex flex-wrap gap-1">
-          {SCANNERS.map((s) => (
-            <Button
-              variant="outline"
-              key={s.id}
-              onClick={() => {
-                onScanner(s.id);
-                close();
-              }}
-              className={cn(
-                "flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm",
-                scanner === s.id ? "border-primary bg-accent" : "hover:bg-muted",
-              )}
-            >
-              <ScannerDot id={s.id} />
-              {s.name}
-            </Button>
-          ))}
         </div>
       </div>
       <div className="mt-4 grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">

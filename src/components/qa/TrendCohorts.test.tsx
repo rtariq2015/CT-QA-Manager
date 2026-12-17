@@ -165,7 +165,7 @@ async function mount(
   const original = [5, 6, 7, 8].map((v, i) => parsed(a, i + 1, v));
   const raw = options.change ? options.change(original) : original;
   const other = [5, 6, 7, 8].map((v, i) => parsed(b, i + 1, v));
-  router.search = { unit: options.unit ?? a.id, scanner: "drive", metric: "noise" };
+  router.search = { unit: options.unit ?? a.id, metric: "noise" };
   router.state = options.state ?? {};
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
   const filings = {
@@ -204,13 +204,13 @@ async function mount(
 }
 const pick = () =>
   screen.getByRole<HTMLSelectElement>("combobox", {
-    name: "Comparable cohort and reference episode",
+    name: "Comparable readings",
   });
 it("charts four real parsed report acquisitions, exposes raw exceptions and preserves filings/roots/identity", async () => {
   const f = await mount();
-  expect(screen.getByText("4 readings · 4 distinct reports")).toBeInTheDocument();
-  expect(screen.getByText(/Four or more distinct, comparable reports/)).toBeInTheDocument();
-  expect(screen.getByText("30% of band · 4 readings / 4 reports")).toBeInTheDocument();
+  expect(screen.getByText("4 readings from 4 reports")).toBeInTheDocument();
+  expect(screen.getByText(/^Enough comparable reports/)).toBeInTheDocument();
+  expect(screen.getByText("30% of half the limit range · 4 reports")).toBeInTheDocument();
   const table = screen.getByRole("table", { name: "Original trend readings" });
   expect(within(table).getAllByRole("row")).toHaveLength(5);
   expect(within(table).getAllByText("NOT OK")).toHaveLength(4);
@@ -222,7 +222,7 @@ it("charts four real parsed report acquisitions, exposes raw exceptions and pres
     lower: 0,
     upper: 10,
   });
-  expect(screen.getByText(/Saved root:/)).toHaveTextContent(f.a.archiveRoot);
+  expect(screen.getByRole("combobox", { name: "Physical scanner" })).toHaveValue(f.a.id);
   fireEvent.click(within(table).getByRole("button", { name: `Open ${f.raw[0]!.id} reading 1` }));
   fireEvent.click(screen.getByRole("button", { name: "View PDF" }));
   expect(document.querySelector("iframe")).toBeInTheDocument();
@@ -248,10 +248,10 @@ it("requires exact cohort selection for ambiguous old context links and never mi
       })),
   });
   expect(pick().value).toBe("");
-  expect(screen.getByText(/Choose a cohort and episode/)).toBeInTheDocument();
+  expect(screen.getByText(/kept apart/)).toBeInTheDocument();
   const reference = Array.from(pick().options).find((o) => o.text.includes(" · Reference ·"))!;
   fireEvent.change(pick(), { target: { value: reference.value } });
-  expect(screen.getByText("4 readings · 4 distinct reports")).toBeInTheDocument();
+  expect(screen.getByText("4 readings from 4 reports")).toBeInTheDocument();
   expect(screen.getByText("0 … 12")).toBeInTheDocument();
   expect(screen.getByRole("table")).not.toHaveTextContent("Out of limit");
   const routine = Array.from(pick().options).find((o) => o.text.includes(" · Routine ·"))!;
@@ -267,7 +267,7 @@ it("Today warning navigates to the exact derived episode and physical scanner", 
   expect(links).toHaveLength(2);
   fireEvent.click(links[0]!);
   const target = router.links[0]!;
-  expect(target.search).toMatchObject({ unit: f.a.id, scanner: "drive", metric: "noise" });
+  expect(target.search).toMatchObject({ unit: f.a.id, metric: "noise" });
   const warning = trendWarnings(
     f.qa.reports.filter((r) => r.identity?.unitId === f.a.id),
     "drive",
@@ -278,9 +278,9 @@ it("Today warning navigates to the exact derived episode and physical scanner", 
       <Trends />
     </QaProvider>,
   );
-  await screen.findByText("4 readings · 4 distinct reports");
+  await screen.findByText("4 readings from 4 reports");
   expect(pick().value).toBe(JSON.stringify([warning.cohort, warning.episode]));
-  expect(screen.getByText(/Saved root:/)).toHaveTextContent(f.a.archiveRoot);
+  expect(screen.getByRole("combobox", { name: "Physical scanner" })).toHaveValue(f.a.id);
   expect(screen.getByRole("table")).not.toHaveTextContent(f.other[0]!.id);
 });
 it.each(["Other", "Monthly"] as const)(
@@ -439,14 +439,12 @@ it("keeps missing/ambiguous evidence visible but unconnected without a reference
         ],
       })),
   });
-  expect(screen.getByText("2 readings · 1 distinct reports")).toBeInTheDocument();
-  expect(
-    screen.getByText("Insufficient comparable evidence for a directional summary."),
-  ).toBeInTheDocument();
-  expect(screen.getByText("Withheld: reference or multiplicity uncertain")).toBeInTheDocument();
+  expect(screen.getByText("2 readings from 1 reports")).toBeInTheDocument();
+  expect(screen.getByText(/^Not enough comparable reports/)).toBeInTheDocument();
+  expect(screen.getByText("Not shown: baseline unclear")).toBeInTheDocument();
   expect(screen.getByRole("table")).toHaveTextContent("Out of limit");
   expect(screen.getByRole("table")).toHaveTextContent("Incomplete extraction");
-  expect(pick().selectedOptions[0]?.text).toContain("Unconnected evidence");
+  expect(pick().selectedOptions[0]?.text).toContain("Cannot be compared");
 });
 it("limits ranges using the selected cohort dates and keeps physical-unit selection required", async () => {
   const f = await mount({
@@ -461,7 +459,7 @@ it("limits ranges using the selected cohort dates and keeps physical-unit select
     ],
   });
   fireEvent.click(screen.getByRole("button", { name: "3 months" }));
-  expect(screen.getByText("4 readings · 4 distinct reports")).toBeInTheDocument();
+  expect(screen.getByText("4 readings from 4 reports")).toBeInTheDocument();
   const switchUnit = (value: string) =>
     fireEvent.change(screen.getByRole("combobox", { name: "Physical scanner" }), {
       target: { value },
@@ -470,7 +468,7 @@ it("limits ranges using the selected cohort dates and keeps physical-unit select
   expect(screen.getByRole("table")).toHaveTextContent(f.other[0]!.id);
   expect(screen.getByRole("table")).not.toHaveTextContent(f.raw[0]!.id);
   switchUnit("");
-  expect(screen.getByText("0 readings · 0 distinct reports")).toBeInTheDocument();
+  expect(screen.getByText("0 readings from 0 reports")).toBeInTheDocument();
   expect(screen.getByRole("table")).not.toHaveTextContent(f.other[0]!.id);
 });
 it("does not show a Today four-report warning for only two reports with routine/reference pairs", async () => {

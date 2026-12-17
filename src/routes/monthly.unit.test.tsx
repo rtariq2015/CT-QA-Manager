@@ -1,17 +1,19 @@
 import type { ComponentType, ReactNode } from "react";
 import type { UnitConfig } from "@/lib/qa-settings";
+import type { Report } from "@/lib/qa-data";
 type MockRoute = { component: ComponentType };
-import { render, cleanup } from "@testing-library/react";
+import { render, cleanup, screen } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { newUnit } from "@/lib/qa-identity";
 import { DEFAULT, normalizeConfig } from "@/lib/qa-settings";
 const state = vi.hoisted(() => ({
   search: {} as { unit?: string | undefined },
   config: null as UnitConfig | null,
+  reports: [] as Report[],
 }));
 vi.mock("@/lib/qa-store", () => ({
   useQa: () => ({
-    reports: [],
+    reports: state.reports,
     today: "2026-12-15",
     schedule: { days: "every", dueDay: 10 },
     config: state.config,
@@ -23,10 +25,15 @@ vi.mock("@tanstack/react-router", () => ({
     useSearch: () => state.search,
     useNavigate: () => vi.fn(),
   }),
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  Link: ({ children, to, search }: { children: ReactNode; to: string; search?: object }) => (
+    <a href={`${to}?${JSON.stringify(search)}`}>{children}</a>
+  ),
 }));
 import { Route } from "./monthly";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  state.reports = [];
+});
 it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
   "prints only a selected physical unit and rejects absent/invalid selection %s",
   (pick) => {
@@ -61,3 +68,49 @@ it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
     }
   },
 );
+
+it("shows a checklist only for a chosen scanner, and its links keep that scanner", () => {
+  const a = newUnit("Same", "flash"),
+    b = newUnit("Same", "flash");
+  state.config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 2,
+    units: [a, b],
+    sources: [],
+    assignments: {},
+  });
+  state.reports = [a, b].map((unit, i) => ({
+    id: `report-${i}`,
+    fileName: "synthetic.pdf",
+    date: "2026-12-10",
+    time: "07:00:00",
+    scanner: "flash",
+    pages: 1,
+    type: "Monthly",
+    suggested: "Monthly",
+    confidence: "likely",
+    needsReview: true,
+    printedStatus: "NOT OK",
+    printedSections: [{ label: "MTF", status: "NOT OK", page: 1 }],
+    measurements: [],
+    identity: { state: "assigned", unitId: unit.id, archiveRoot: unit.archiveRoot, printed: [] },
+  })) as unknown as Report[];
+  const Component = (Route as unknown as MockRoute).component;
+  state.search = {};
+  render(<Component />);
+  expect(screen.getByRole("status")).toHaveTextContent("Choose a physical scanner");
+  expect(screen.queryByRole("list", { name: "Latest Monthly results" })).toBeNull();
+  expect(screen.queryByText(/no result found/)).toBeNull();
+  cleanup();
+  state.search = { unit: b.id };
+  render(<Component />);
+  expect(screen.getByRole("list", { name: "Latest Monthly results" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Flash" })).toBeNull();
+  const links = screen.getAllByRole("link").map((link) => link.getAttribute("href")!);
+  expect(links.some((href) => href.startsWith("/review?"))).toBe(true);
+  expect(links.some((href) => href.startsWith("/reports?"))).toBe(true);
+  for (const href of links) {
+    expect(href).toContain(`"unit":"${b.id}"`);
+    expect(href).not.toContain('"scanner"');
+  }
+});

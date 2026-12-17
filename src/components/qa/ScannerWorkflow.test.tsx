@@ -24,7 +24,8 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }));
 vi.mock("@/components/qa/DriveBackup", () => ({ DriveBackup: () => null }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+import { toast } from "sonner";
 import { Route as SettingsRoute } from "@/routes/settings";
 import { Route as TodayRoute } from "@/routes/index";
 const Settings = (SettingsRoute as unknown as { component: ComponentType }).component;
@@ -354,6 +355,9 @@ it("only primary folder is outside Advanced; extra network folder retains its bi
     user: "synthetic-user",
   });
   expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+  expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("password is not saved yet"),
+  );
   expect(
     [...document.querySelectorAll<HTMLElement>("[data-source-id]")].map(
       (item) => item.dataset["sourceId"],
@@ -432,7 +436,7 @@ it("Save & connect orders actual native CAS, login and exact committed revision 
     expect(qaWritesHeld()).toBe(true);
     return { ok: true };
   });
-  expect(page().getByText(/No separate Save is needed/)).toBeVisible();
+  expect(page().getByText(/no separate Save is needed/)).toBeVisible();
   const action = card(selected.id).getByRole("button", { name: "Save & connect" });
   expect(
     card(selected.id).getByLabelText("Password").compareDocumentPosition(action) &
