@@ -75,6 +75,8 @@ Today and Monthly show the number of tests with a recorded result and the number
 
 If a PDF cannot be parsed, open **Review → Import issues** to see the reason and original PDF. Windows keeps a copy in **QA Library → Review Inbox**, so you can reopen it after restarting. **Mark reviewed** clears the item from the inbox while retaining the copy. The web workspace keeps originals for the current session.
 
+PDFs saved by a 5.8 version have no record of their scanner folder. On the next scan, the program accepts one when its original and saved copy are identical and nothing on record points to another scanner. Otherwise the import issue says why it was refused. Issues that a later complete folder scan no longer finds are removed from the list. Accepting an older PDF does not assign its report to a scanner.
+
 ## Share a diagnostic
 
 Open **Log → Download diagnostic file** to share scan totals, read timings, cache hits, review reasons, and connection error codes. The diagnostic keeps the last 60 scans separately from the detailed activity log and omits file names, folder paths, and PDF contents. Use **Download log** for the detailed local history.

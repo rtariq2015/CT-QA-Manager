@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { desktop } from "@/lib/qa-desktop";
-import { failureLabels, type FailedImport } from "@/lib/qa-import-failure";
+import { archiveReasons, failureLabels, type FailedImport } from "@/lib/qa-import-failure";
 import { useQa } from "@/lib/qa-store";
 
 export function FailedImports({ failures }: { failures: FailedImport[] }) {
@@ -152,6 +152,9 @@ function FailedPreview({
           </p>
         )}
         <p className="text-sm font-medium text-destructive">{failureLabels[failure.code]}</p>
+        {failure.reason && archiveReasons[failure.reason] && (
+          <p className="text-sm">{archiveReasons[failure.reason]}</p>
+        )}
         <p className="text-sm text-muted-foreground">
           {failure.recovery
             ? `${failure.recovery.artifacts ? `${failure.recovery.artifacts} retained storage artifacts need recovery.` : "Storage artifact count could not be verified."} No report contents or QA result are inferred. Acknowledging this warning does not repair files or approve a report.`

@@ -37,8 +37,33 @@ function createCatalog(libraryRoot) {
   const directory = () => path.join(libraryRoot(), ".catalog");
   let records;
   const loadedBytes = new Map();
-  const seen = new Map();
-  let damaged=false;
+  // Lookup only: every match is re-read from `records` and verified before use.
+  const bySource = new Map(),
+    byScope = new Map(),
+    byDigest = new Map();
+  let damaged = false;
+  // Every save replaces the record object, so each version is checked exactly once.
+  const identityChecked = new WeakSet();
+
+  function eachIndexEntry(item, visit) {
+    for (const source of Object.values(item.sources ?? {})) visit(bySource, source);
+    for (const scope of item.scopedSources ?? []) visit(byScope, scope);
+    if (typeof item.digest === "string") visit(byDigest, item.digest);
+  }
+  function indexRecord(key, item) {
+    eachIndexEntry(item, (index, value) => {
+      const keys = index.get(value);
+      if (keys) keys.add(key);
+      else index.set(value, new Set([key]));
+    });
+  }
+  function unindexRecord(key, item) {
+    eachIndexEntry(item, (index, value) => {
+      const keys = index.get(value);
+      keys?.delete(key);
+      if (keys && !keys.size) index.delete(value);
+    });
+  }
 
   function load() {
     if (records) return records;
@@ -54,7 +79,7 @@ function createCatalog(libraryRoot) {
           const key = hash(item.report.id);
           found.set(key, item);
           loadedBytes.set(entry.name, raw);
-          for (const source of Object.values(item.sources ?? {})) seen.set(source, key);
+          indexRecord(key, item);
         } catch { damaged=true; /* retain files; native startup barrier reports the recovery failure */ }
       }
     }
@@ -101,29 +126,35 @@ function createCatalog(libraryRoot) {
     } finally {
       fs.rmSync(temporary, { force: true });
     }
-    for (const old of Object.values(previous?.sources ?? {})) {
-      if (seen.get(old) === key) seen.delete(old);
-    }
-    for (const current of Object.values(sources)) seen.set(current, key);
+    if (previous) unindexRecord(key, previous);
+    indexRecord(key, entry);
     index.set(key, entry);
     loadedBytes.set(`${key}.json`, Buffer.from(JSON.stringify(entry)));
   }
 
   const verifiedPdf=record=>{
     const file=localPdf(record);if(!file)return false;
-    try{return createHash("sha256").update(fs.readFileSync(file)).digest("hex")===record.digest;}catch{return false;}
+    try {
+      return createHash("sha256").update(fs.readFileSync(file)).digest("hex") === record.digest;
+    } catch {
+      return false;
+    }
   };
+  const scopeKey = (source, binding) =>
+    hash(JSON.stringify([binding.sourceId, binding.unitId, binding.bindingRevision, source]));
+  // Each actual record appears once, including exact historical occurrences
+  // that must not be hidden by a healthy current binding.
+  function recordsForSource(source, binding) {
+    const index = load();
+    const keys = [
+      ...(byScope.get(scopeKey(source, binding)) ?? []),
+      ...(bySource.get(source) ?? []),
+    ];
+    return [...new Set(keys)].map((key) => index.get(key));
+  }
   function scopedSourceStatus(source, binding) {
-    const all = [...load().values()];
-    const key = hash(
-      JSON.stringify([binding.sourceId, binding.unitId, binding.bindingRevision, source]),
-    );
-    // Each actual record appears once, including exact historical occurrences
-    // that must not be hidden by a healthy current binding.
-    const matches = all.filter(
-      (item) =>
-        item.scopedSources?.includes(key) || Object.values(item.sources ?? {}).includes(source),
-    );
+    const key = scopeKey(source, binding);
+    const matches = recordsForSource(source, binding);
     if (!matches.length) return { state: "unseen" };
     const reportIds = matches.map((item) => item.report.id);
     let reason;
@@ -138,6 +169,59 @@ function createCatalog(libraryRoot) {
       else if (!verifiedPdf(item)) reason ??= "archive-content-unverified";
     }
     return reason ? { state: "unverified", reason, reportIds } : { state: "verified", reportIds };
+  }
+  /**
+   * Records written before 5.9 (or under an earlier folder setting) do not say which
+   * scanner folder their PDF came from. Link them only when the PDF being read now, the
+   * saved copy and the recorded digest are the same bytes and nothing on record points to
+   * another scanner. Adds where the PDF was seen; the report, filing, scanner assignment
+   * and saved copy stay exactly as they were.
+   */
+  function linkSavedSource({ source, bytes, binding, config, validateEvidence }) {
+    const index = load();
+    const digest = hash(bytes);
+    const recorded = recordsForSource(source, binding);
+    const unit = config.units.find((u) => u.id === binding.unitId);
+    const assignedUnit = (item) =>
+      config.assignments?.[item.report.id]?.unitId ??
+      (item.report.identity?.state === "assigned" ? item.report.identity.unitId : undefined);
+    // Same bytes at a new or touched path. Newer and assigned reports keep the ordinary import.
+    const moved = recorded.length
+      ? []
+      : [...(byDigest.get(digest) ?? [])].map((id) => index.get(id));
+    if (moved.some((item) => item.report.id.startsWith("report-v2-") || assignedUnit(item)))
+      return { state: "unseen" };
+    const matches = recorded.length ? recorded : moved;
+    if (!matches.length) return { state: "unseen" };
+    const reportIds = matches.map((item) => item.report.id);
+    const refuse = (reason) =>
+      recorded.length ? { state: "unverified", reason, reportIds } : { state: "unseen" };
+    if (!unit || unit.retired || unit.provisional) return refuse("scanner-unconfirmed");
+    for (const item of matches) {
+      const assigned = assignedUnit(item);
+      if (
+        assigned
+          ? assigned !== binding.unitId
+          : item.report.identity?.state === "conflict" ||
+            item.occurrences?.some((o) => o.unitId !== binding.unitId)
+      )
+        return refuse("another-scanner");
+      try {
+        validateEvidence(item.report, unit, config.units, config.identifierMappings);
+      } catch {
+        return refuse("another-scanner");
+      }
+      if (typeof item.digest !== "string" || !validKey.test(item.digest))
+        return refuse("archive-digest-unavailable");
+      if (!localPdf(item)) return refuse("archive-unavailable");
+      if (!verifiedPdf(item)) return refuse("archive-content-unverified");
+      if (item.digest !== digest) return refuse("source-differs");
+    }
+    for (const item of matches) {
+      const target = path.resolve(libraryRoot(), item.path);
+      save({ reportId: item.report.id, target, bytes, source, binding });
+    }
+    return scopedSourceStatus(source, binding);
   }
   // Native capture receives only bounded, stable, engine-owned artifacts. It
   // must never call load()/reports() to manufacture a fresh cache snapshot.
@@ -221,7 +305,7 @@ function createCatalog(libraryRoot) {
     },
     hasSource(source) {
       const index = load();
-      return verifiedPdf(index.get(seen.get(source)));
+      return [...(bySource.get(source) ?? [])].some((key) => verifiedPdf(index.get(key)));
     },
     hasAnotherReference(file, reportId) {
       const relative = path.relative(libraryRoot(), file);
@@ -383,11 +467,26 @@ function createCatalog(libraryRoot) {
       return scopedSourceStatus(source, binding).state === "verified";
     },
     scopedSourceStatus,
-    reports(url) {
-      return [...load()].map(([key, item]) => ({
-        ...item.report,
-        originalUrl: localPdf(item) ? `${url}saved-report/${key}.pdf` : undefined,
-      }));
+    linkSavedSource,
+    /** Every saved report, or only those whose content has this digest. */
+    reports(url, digest) {
+      return [...load()]
+        .filter(
+          ([, item]) =>
+            digest === undefined || item.digest === digest || item.report.contentDigest === digest,
+        )
+        .map(([key, item]) => ({
+          ...item.report,
+          originalUrl: localPdf(item) ? `${url}saved-report/${key}.pdf` : undefined,
+        }));
+    },
+    /** Refuses when any saved report carries invalid printed-identity evidence. */
+    checkIdentities(validate) {
+      for (const item of load().values()) {
+        if (identityChecked.has(item)) continue;
+        validate(item.report.identity, item.report.scanner, item.report.pages);
+        identityChecked.add(item);
+      }
     },
   };
 }

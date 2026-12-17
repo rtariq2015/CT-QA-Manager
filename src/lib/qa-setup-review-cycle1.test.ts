@@ -24,6 +24,7 @@ const posixSetup = it.skipIf(process.platform === "win32");
 const require = createRequire(import.meta.url);
 const { createSetupStore } = require("../../electron/setup-store.cjs");
 const { createSettingsStore } = require("../../electron/settings-store.cjs");
+const { createRealFolder } = require("../../electron/real-folder.cjs");
 const { createCatalog } = require("../../electron/catalog.cjs");
 const main = fs.readFileSync(path.resolve("electron/main.cjs"), "utf8");
 const temporary: string[] = [];
@@ -97,7 +98,7 @@ async function fixture(
     "catalog",
     "APP_URL",
     "schemaModule",
-    "fs",
+    "realFolder",
     "app",
     chunk + "\nreturn settingsStore;",
   )(
@@ -106,7 +107,7 @@ async function fixture(
     catalog,
     "ctqa://app/",
     schemaModule,
-    fs,
+    createRealFolder(),
     { isPackaged: false },
   );
   await native.write(buildSettingsJson(before), null);

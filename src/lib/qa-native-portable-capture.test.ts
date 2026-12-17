@@ -763,8 +763,8 @@ it("a file changed between enumeration stat and bounded read is refused before m
       observations = 0;
     vi.spyOn(fsp, "lstat").mockImplementation((async (...args: Parameters<typeof fsp.lstat>) => {
       const value = await lstat(...args);
-      // After the complete first exact/ordinary/exact observation, before bounded read.
-      if (String(args[0]) === f.pdf && ++observations === 3 && !changed) {
+      // After the first exact observation, before the bounded read.
+      if (String(args[0]) === f.pdf && ++observations === 1 && !changed) {
         changed = true;
         fs.appendFileSync(f.pdf, "growth");
       }

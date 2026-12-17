@@ -313,6 +313,9 @@ export interface TrendCohort {
 
 const tuple = (values: unknown[]) => JSON.stringify(values);
 const present = (value: string | undefined) => typeof value === "string" && !!value.trim();
+/** Newest report first; the one order used for every saved list. */
+export const newestFirst = (a: Report, b: Report) =>
+  (b.date + b.time).localeCompare(a.date + a.time);
 const timeKey = (r: Report) => `${r.date}T${r.time.length === 5 ? `${r.time}:00` : r.time}`;
 const pointOrder = (a: TrendPoint, b: TrendPoint) =>
   a.timestamp.localeCompare(b.timestamp) ||
@@ -320,83 +323,78 @@ const pointOrder = (a: TrendPoint, b: TrendPoint) =>
   a.ordinal - b.ordinal ||
   a.input - b.input;
 
-/** Full acquisition tuple first; reference/band transitions are contiguous episodes, not joins. */
-export function trendCohorts(reports: Report[], unitId: string, scanner: ScannerId): TrendCohort[] {
-  if (!unitId) return [];
-  const mine = reports.filter(
-    (r) =>
-      r.identity?.state === "assigned" && r.identity.unitId === unitId && r.scanner === scanner,
-  );
-  const ids = new Map<string, number>(),
-    digests = new Map<string, number>();
-  for (const r of mine) {
-    ids.set(r.id, (ids.get(r.id) ?? 0) + 1);
-    if (r.contentDigest) digests.set(r.contentDigest, (digests.get(r.contentDigest) ?? 0) + 1);
-  }
-  const streams = new Map<
-    string,
-    { p: TrendPoint; full: string; comparable: boolean; label: string }[]
-  >();
-  mine.forEach((r, input) =>
-    r.measurements.forEach((m, ordinal) => {
-      const base = tuple([
-        unitId,
-        scanner,
-        r.program ?? null,
-        m.metric,
-        m.context,
-        m.tube ?? null,
-        m.mode ?? null,
-        m.kv ?? null,
-        m.slice ?? null,
-        m.kernel ?? null,
-        m.unit,
-        m.referenceTest ?? null,
-      ]);
-      const full = tuple([
-        base,
-        m.referenceDate ?? null,
-        m.baseline,
-        m.lower,
-        m.upper,
-        m.limitSource ?? null,
-      ]);
-      const comparable =
-        present(r.program) &&
-        r.program !== "unknown" &&
-        present(m.context) &&
-        !/\bunknown\b/i.test(m.context) &&
-        typeof m.referenceTest === "boolean" &&
-        present(m.tube) &&
-        present(m.mode) &&
-        Number.isFinite(m.kv) &&
-        Number.isFinite(m.slice) &&
-        present(m.kernel) &&
-        present(m.unit) &&
-        present(m.referenceDate) &&
-        validReportTimestamp(m.referenceDate!, "00:00") &&
-        m.baseline !== null &&
-        Number.isFinite(m.baseline) &&
-        [m.value, m.lower, m.upper].every(Number.isFinite) &&
-        m.lower < m.upper &&
-        m.limitSource === "printed" &&
-        Number.isSafeInteger(r.pages) &&
-        Number.isSafeInteger(m.page) &&
-        m.page > 0 &&
-        m.page <= r.pages &&
-        validReportTimestamp(r.date, r.time) &&
-        !r.extractionIncomplete;
-      const p: TrendPoint = {
-        r,
-        m,
-        ordinal,
-        input,
-        timestamp: timeKey(r),
-        eligible: comparable,
-        alias:
-          (ids.get(r.id) ?? 0) > 1 ||
-          (!!r.contentDigest && (digests.get(r.contentDigest) ?? 0) > 1),
-      };
+interface Acquisition {
+  base: string;
+  full: string;
+  label: string;
+}
+interface ReadingRow {
+  m: Measurement;
+  ordinal: number;
+  acquisition: Acquisition;
+  comparable: boolean;
+}
+// Reports are never edited in place, so each one is described once. Thousands of readings
+// share a few acquisitions, so those descriptions are stored once as well.
+const acquisitions = new Map<string, Acquisition>();
+const readingRows = new WeakMap<
+  Report,
+  { unitId: string; scanner: ScannerId; rows: ReadingRow[] }
+>();
+
+function describeReadings(r: Report, unitId: string, scanner: ScannerId): ReadingRow[] {
+  const known = readingRows.get(r);
+  if (known?.unitId === unitId && known.scanner === scanner) return known.rows;
+  const rows = r.measurements.map((m, ordinal): ReadingRow => {
+    const base = tuple([
+      unitId,
+      scanner,
+      r.program ?? null,
+      m.metric,
+      m.context,
+      m.tube ?? null,
+      m.mode ?? null,
+      m.kv ?? null,
+      m.slice ?? null,
+      m.kernel ?? null,
+      m.unit,
+      m.referenceTest ?? null,
+    ]);
+    const full = tuple([
+      base,
+      m.referenceDate ?? null,
+      m.baseline,
+      m.lower,
+      m.upper,
+      m.limitSource ?? null,
+    ]);
+    const comparable =
+      present(r.program) &&
+      r.program !== "unknown" &&
+      present(m.context) &&
+      !/\bunknown\b/i.test(m.context) &&
+      typeof m.referenceTest === "boolean" &&
+      present(m.tube) &&
+      present(m.mode) &&
+      Number.isFinite(m.kv) &&
+      Number.isFinite(m.slice) &&
+      present(m.kernel) &&
+      present(m.unit) &&
+      present(m.referenceDate) &&
+      validReportTimestamp(m.referenceDate!, "00:00") &&
+      m.baseline !== null &&
+      Number.isFinite(m.baseline) &&
+      [m.value, m.lower, m.upper].every(Number.isFinite) &&
+      m.lower < m.upper &&
+      m.limitSource === "printed" &&
+      Number.isSafeInteger(r.pages) &&
+      Number.isSafeInteger(m.page) &&
+      m.page > 0 &&
+      m.page <= r.pages &&
+      validReportTimestamp(r.date, r.time) &&
+      !r.extractionIncomplete;
+    let acquisition = acquisitions.get(full);
+    if (!acquisition) {
       const label = [
         m.context || "Context unknown",
         m.referenceTest === true
@@ -415,15 +413,81 @@ export function trendCohorts(reports: Report[], unitId: string, scanner: Scanner
         `band ${m.lower} … ${m.upper} ${m.unit}`,
         m.limitSource ?? "Limit provenance unknown",
       ].join(" · ");
-      const stream = streams.get(base) ?? [];
-      stream.push({ p, full, comparable, label });
-      streams.set(base, stream);
-    }),
+      acquisition = { base, full, label };
+      acquisitions.set(full, acquisition);
+    }
+    return { m, ordinal, acquisition, comparable };
+  });
+  readingRows.set(r, { unitId, scanner, rows });
+  return rows;
+}
+
+const cohortOrder = (
+  a: Pick<TrendCohort, "label" | "episode">,
+  b: Pick<TrendCohort, "label" | "episode">,
+) => a.label.localeCompare(b.label) || a.episode.localeCompare(b.episode);
+
+/** Full acquisition tuple first; reference/band transitions are contiguous episodes, not joins. */
+export function trendCohorts(
+  reports: Report[],
+  unitId: string,
+  scanner: ScannerId,
+  metric?: MetricId,
+): TrendCohort[] {
+  return buildCohorts(reports, unitId, scanner, (m) => !metric || m.metric === metric)
+    .map(nameEpisode)
+    .sort(cohortOrder);
+}
+
+/** Identifies a cohort by its first reading, so the same episode keeps its name as it grows. */
+const nameEpisode = (cohort: Omit<TrendCohort, "episode">): TrendCohort => {
+  const first = cohort.points[0]!;
+  return {
+    ...cohort,
+    episode: tuple([
+      first.timestamp,
+      first.r.id,
+      first.ordinal,
+      cohort.comparable ? null : "unconnected",
+    ]),
+  };
+};
+
+function buildCohorts(
+  reports: Report[],
+  unitId: string,
+  scanner: ScannerId,
+  wanted: (m: Measurement) => boolean = () => true,
+): Omit<TrendCohort, "episode">[] {
+  if (!unitId) return [];
+  const mine = reports.filter(
+    (r) =>
+      r.identity?.state === "assigned" && r.identity.unitId === unitId && r.scanner === scanner,
   );
-  const out: TrendCohort[] = [];
+  const ids = new Map<string, number>(),
+    digests = new Map<string, number>();
+  for (const r of mine) {
+    ids.set(r.id, (ids.get(r.id) ?? 0) + 1);
+    if (r.contentDigest) digests.set(r.contentDigest, (digests.get(r.contentDigest) ?? 0) + 1);
+  }
+  const streams = new Map<string, { p: TrendPoint; full: string; label: string }[]>();
+  mine.forEach((r, input) => {
+    const timestamp = timeKey(r);
+    const alias =
+      (ids.get(r.id) ?? 0) > 1 || (!!r.contentDigest && (digests.get(r.contentDigest) ?? 0) > 1);
+    for (const { m, ordinal, acquisition, comparable } of describeReadings(r, unitId, scanner)) {
+      if (!wanted(m)) continue;
+      const { base, full, label } = acquisition;
+      const p: TrendPoint = { r, m, ordinal, input, timestamp, eligible: comparable, alias };
+      const stream = streams.get(base);
+      if (stream) stream.push({ p, full, label });
+      else streams.set(base, [{ p, full, label }]);
+    }
+  });
+  const out: Omit<TrendCohort, "episode">[] = [];
   for (const stream of streams.values()) {
     stream.sort((a, b) => pointOrder(a.p, b.p));
-    let active: TrendCohort | undefined;
+    let active: Omit<TrendCohort, "episode"> | undefined;
     for (let i = 0; i < stream.length;) {
       const first = stream[i]!;
       let end = i + 1;
@@ -434,7 +498,7 @@ export function trendCohorts(reports: Report[], unitId: string, scanner: Scanner
         ? simultaneous.sort((a, b) => a.full.localeCompare(b.full) || pointOrder(a.p, b.p))
         : simultaneous;
       for (const item of batch) {
-        const connected = item.comparable && !ambiguous;
+        const connected = item.p.eligible && !ambiguous;
         if (
           !active ||
           active.id !== item.full ||
@@ -444,12 +508,6 @@ export function trendCohorts(reports: Report[], unitId: string, scanner: Scanner
           if (active) active.current = false;
           active = {
             id: item.full,
-            episode: tuple([
-              item.p.timestamp,
-              item.p.r.id,
-              item.p.ordinal,
-              connected ? null : "unconnected",
-            ]),
             unitId,
             scanner,
             metric: item.p.m.metric,
@@ -466,7 +524,7 @@ export function trendCohorts(reports: Report[], unitId: string, scanner: Scanner
       i += batch.length;
     }
   }
-  return out.sort((a, b) => a.label.localeCompare(b.label) || a.episode.localeCompare(b.episode));
+  return out;
 }
 
 export function trendRange(cohort: TrendCohort, days: number): TrendPoint[] {
@@ -529,8 +587,10 @@ export function trendWarnings(reports: Report[], scanner: ScannerId): TrendWarni
   );
   const out: TrendWarning[] = [];
   for (const unit of units)
-    for (const cohort of trendCohorts(reports, unit, scanner)) {
-      if (!cohort.current) continue;
+    for (const cohort of buildCohorts(reports, unit, scanner)
+      .filter(({ current, comparable }) => current && comparable)
+      .map(nameEpisode)
+      .sort(cohortOrder)) {
       const evidence = trendEvidence(
         cohort,
         cohort.points.filter((p) => p.r.type === "Daily"),

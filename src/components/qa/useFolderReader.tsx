@@ -85,7 +85,7 @@ async function* walk(dir: DirHandle, prefix = ""): AsyncGenerator<SourcePdf> {
  * Everything stays in this browser tab: the PDFs are never uploaded anywhere.
  */
 export function useFolderReader(onDone?: () => void, autoConnect = false) {
-  const { addFailedImport, catalogReadyForScan, config, settingsReady } = useQa();
+  const { addFailedImport, keepSourceIssues, catalogReadyForScan, config, settingsReady } = useQa();
   const identification = usePdfIdentification();
   const [sourceChoice, setSourceChoice] = useState("");
   const bindingFor = (s?: Source): ImportBinding =>
@@ -118,6 +118,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       saved = 0,
       unsaved = 0,
       unchanged = 0;
+    const issueIds = new Set<string>();
     const progress = () => setConnection({ done: ok + bad + skipped + unchanged, failed: bad });
     log("info", "folder", `Opened folder "${folder}" (${kind}): ${total} PDFs found`);
     setConnection({
@@ -135,7 +136,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           throw new Error("Source scan discarded during settings recovery");
         scan.recordSourceBatch(batch.readMs, batch.unchanged);
         unchanged += batch.unchanged;
-        const issues =
+        const issues: FolderIssue[] =
           batch.issues ??
           batch.unreadableFiles.map((name) => ({
             name,
@@ -156,11 +157,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                   issue.relativePath,
                   issue.code,
                 ]);
+          issueIds.add(id);
           addFailedImport({
             id,
             binding: { ...binding, relativePath: issue.relativePath },
             fileName: issue.name,
             code: issue.code,
+            ...(issue.reason ? { reason: issue.reason } : {}),
             at: new Date().toISOString(),
             archived: false,
           });
@@ -169,7 +172,11 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               ? new Error("PDF source could not be read")
               : new PdfReadError(issue.code, "Source file verification failed"),
           );
-          log("error", "file", `Source issue for ${issue.relativePath}: ${issue.code}`);
+          log(
+            "error",
+            "file",
+            `Source issue for ${issue.relativePath}: ${issue.code}${issue.reason ? ` (${issue.reason})` : ""}`,
+          );
           bad++;
         }
         progress();
@@ -218,6 +225,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       setBusy(null);
     }
     const summary = scan.finish(total);
+    // Only a configured native scan checks every file in the folder.
+    if (beforeDecision && source?.id) keepSourceIssues(source.id, issueIds);
     if (currentBinding(binding)) markFolderOpened(folder, kind, ok + unchanged, source);
     log(
       bad || unsaved ? "warning" : "success",
@@ -276,6 +285,15 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           }
           recordFolderCheck(s, res.ok);
           const sourceReadMs = Math.round(performance.now() - connectionStart);
+          if (res.ok && cfg.units.find((u) => u.id === s.unitId)?.provisional) {
+            // Nothing from this folder can be filed yet, so say it once instead of once per PDF.
+            await d.endFolderScan(res.id);
+            startScan(kind, sourceReadMs, index + 1).finish(0, { code: "scanner-unconfirmed" });
+            const message = `Confirm the model of ${s.name} in Settings. Its ${res.total} PDFs were not read.`;
+            log("warning", "folder", message);
+            toast.warning(message, { id: `unconfirmed-${s.id}` });
+            continue;
+          }
           if (!res.ok) {
             const issue = res.diagnostic;
             startScan(kind, sourceReadMs, index + 1).finish(0, issue);

@@ -29,6 +29,7 @@ vi.mock("@/lib/qa-store", () => ({
     classifyReport: vi.fn(),
     addReport: vi.fn(),
     addFailedImport: state.failed,
+    keepSourceIssues: vi.fn(),
   }),
 }));
 vi.mock("@/lib/qa-pdf", () => ({ importQaPdf: state.imported }));

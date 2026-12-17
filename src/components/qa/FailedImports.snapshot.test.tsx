@@ -129,3 +129,18 @@ it("retains healthy preview and releases busy state after normal acknowledgement
   await waitFor(() => expect(screen.getByRole("button", { name: "Mark reviewed" })).toBeEnabled());
   expect(mocks.review).toHaveBeenCalledWith(healthy);
 });
+it("explains why an existing saved copy was refused", () => {
+  bridge();
+  const refused: FailedImport = {
+    id: "refused",
+    fileName: "synthetic.pdf",
+    code: "archive-integrity",
+    reason: "source-differs",
+    at: "2026-12-16T10:00:00Z",
+    archived: false,
+  };
+  const { rerender } = render(<FailedImports failures={[refused]} />);
+  expect(screen.getByText(/not the same as the saved copy/i)).toBeInTheDocument();
+  rerender(<FailedImports failures={[{ ...refused, id: "other", reason: "unknown-reason" }]} />);
+  expect(screen.queryByText(/unknown-reason/)).not.toBeInTheDocument();
+});

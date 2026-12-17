@@ -124,3 +124,31 @@ it("only files confirmed matching reports and undoes the group without losing fl
   expect(result.current.pending).toHaveLength(7);
   expect(result.current.overrides).toEqual({});
 });
+
+it("clears only the rescanned folder's resolved warnings", () => {
+  const { result } = renderHook(() => useQa(), { wrapper });
+  const issue = (id: string, sourceId: string, extra = {}) => ({
+    id,
+    fileName: `${id}.pdf`,
+    at: "2026-12-16T12:00:00Z",
+    code: "archive-integrity" as const,
+    archived: false,
+    binding: { sourceId },
+    ...extra,
+  });
+  const all = [
+    issue("resolved", "source-a"),
+    issue("still-there", "source-a"),
+    issue("other-folder", "source-b"),
+    issue("preserved-pdf", "source-a", { archived: true }),
+    issue("session-pdf", "source-a", { original: new File(["x"], "x.pdf") }),
+  ];
+  act(() => all.forEach((entry) => result.current.addFailedImport(entry)));
+  act(() => result.current.keepSourceIssues("source-a", new Set(["still-there"])));
+  expect(result.current.failedImports.map(({ id }) => id).sort()).toEqual([
+    "other-folder",
+    "preserved-pdf",
+    "session-pdf",
+    "still-there",
+  ]);
+});

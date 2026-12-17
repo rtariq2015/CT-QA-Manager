@@ -25,6 +25,7 @@ import { REPORT_PARSER_REVISION } from "./qa-parser-upgrade";
 const require = createRequire(import.meta.url);
 const { createCatalog } = require("../../electron/catalog.cjs");
 const { createSettingsStore } = require("../../electron/settings-store.cjs");
+const { createRealFolder } = require("../../electron/real-folder.cjs");
 const main = fs.readFileSync(path.resolve("electron/main.cjs"), "utf8");
 const wrapper = ({ children }: { children: ReactNode }) => <QaProvider>{children}</QaProvider>;
 const time = "2026-12-15T12:00:00.000Z";
@@ -359,7 +360,7 @@ it.each(["model", "identifier"] as const)(
         schemaModule,
         catalog: f.catalog,
         APP_URL: "ctqa://app/",
-        fs,
+        realFolder: createRealFolder(),
       });
       await expect(store.write(buildSettingsJson({ ...f.c, dueDay: 11 }), native)).rejects.toThrow(
         /outside this report/,

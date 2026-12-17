@@ -13,6 +13,7 @@ import * as schemaModule from "../../electron/unit-schema.mjs";
 const require = createRequire(import.meta.url);
 const { createCatalog, sourceFingerprint } = require("../../electron/catalog.cjs");
 const { createFolderScan, isContainedPath } = require("../../electron/folder-scan.cjs");
+const { createRealFolder } = require("../../electron/real-folder.cjs");
 const promises: typeof import("node:fs/promises") = require("node:fs/promises");
 const disposable: string[] = [];
 const hash = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -206,6 +207,7 @@ it.each(["archive-integrity", "source-unsafe"])(
       randomUUID: () => "synthetic-scan-id",
       catalog: f.catalog,
       createFolderScan,
+      realFolder: createRealFolder(),
       handleAppMessage: (name: string, handler: unknown) => (handlers[name] = handler),
       folderFailure: () => ({ ok: false }),
       openSourceFolder: async (source: Source, read: (folder: string) => Promise<object>) => ({

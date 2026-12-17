@@ -43,9 +43,9 @@ import { reviewMatchKey } from "./qa-review-matching";
 import { reviewReason, triage } from "./qa-triage";
 import { saveArchivedReport } from "./qa-library";
 import { desktop } from "./qa-desktop";
-import { log, getLog, getConnection } from "./qa-logger";
+import { log, getLog, getConnection, subscribe } from "./qa-logger";
 import { needsParserRefresh } from "./qa-parser-upgrade";
-import { localDate, type Report, type ReportType } from "./qa-data";
+import { localDate, newestFirst, type Report, type ReportType } from "./qa-data";
 import {
   DEFAULT,
   normalizeConfig,
@@ -92,6 +92,8 @@ interface Store {
   pending: Report[];
   failedImports: FailedImport[];
   addFailedImport: (failure: FailedImport) => void;
+  /** After a complete folder scan, drops that folder's warnings which no longer apply. */
+  keepSourceIssues: (sourceId: string, current: ReadonlySet<string>) => void;
   markFailedImportReviewed: (failure: FailedImport) => Promise<void>;
   file: (id: string, type: ReportType) => Promise<boolean>;
   catalogReadyForScan: boolean;
@@ -239,6 +241,20 @@ export function QaProvider({ children }: { children: ReactNode }) {
     },
     [setFailedImports],
   );
+  const keepSourceIssues = useCallback(
+    (sourceId: string, current: ReadonlySet<string>) => {
+      // Preserved PDFs and recovery warnings are never cleared by a scan.
+      const resolved = (entry: FailedImport) =>
+        entry.binding?.sourceId === sourceId &&
+        !entry.archived &&
+        !entry.recovery &&
+        !entry.original &&
+        !current.has(entry.id);
+      if (failuresRef.current.some(resolved))
+        setFailedImports((entries) => entries.filter((entry) => !resolved(entry)));
+    },
+    [setFailedImports],
+  );
   const markFailedImportReviewed = async (failure: FailedImport) =>
     withQaWriteAdmission(async () => {
       if (failure.archived || failure.recovery) {
@@ -284,21 +300,60 @@ export function QaProvider({ children }: { children: ReactNode }) {
   }, [addFailedImport, changed]);
   const [localReports, setReportState] = useState<Report[]>([]);
   const reportsRef = useRef<Report[]>([]);
+  const publishTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const publishReports = useCallback(() => {
+    clearTimeout(publishTimer.current);
+    publishTimer.current = undefined;
+    setReportState(reportsRef.current);
+  }, []);
   const setLocalReports = useCallback(
     (next: Report[] | ((current: Report[]) => Report[])) => {
       changed();
       reportsRef.current = typeof next === "function" ? next(reportsRef.current) : next;
-      setReportState(reportsRef.current);
+      // A desktop folder scan adds reports faster than the pages can usefully redraw. The
+      // record above is always current; the pages catch up twice a second and when it ends.
+      if (!desktop() || getConnection().state !== "reading") publishReports();
+      else publishTimer.current ??= setTimeout(publishReports, 500);
     },
-    [changed],
+    [changed, publishReports],
+  );
+  useEffect(() => {
+    const unsubscribe = subscribe(() => {
+      if (publishTimer.current !== undefined && getConnection().state !== "reading")
+        publishReports();
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(publishTimer.current);
+      publishTimer.current = undefined;
+    };
+  }, [publishReports]);
+  // A report's filing and scanner are worked out again only when the report, its filing
+  // decision or the settings change, so adding one PDF does not redo the whole library.
+  const projections = useRef<{
+    config: UnitConfig;
+    views: WeakMap<Report, { type: ReportType | undefined; view: Report }>;
+  }>(undefined);
+  const projectReports = useCallback(
+    (reports: Report[], filings: Filings, config: UnitConfig): Report[] => {
+      if (projections.current?.config !== config)
+        projections.current = { config, views: new WeakMap() };
+      const { views } = projections.current;
+      return reports.map((report) => {
+        const type = Object.hasOwn(filings, report.id) ? filings[report.id] : undefined;
+        const known = views.get(report);
+        if (known && known.type === type) return known.view;
+        const filed = filedReport(report, filings);
+        const view = { ...filed, identity: effectiveIdentity(filed, config) };
+        views.set(report, { type, view });
+        return view;
+      });
+    },
+    [],
   );
   const currentReports = useCallback(
-    () =>
-      reportsRef.current.map((report) => {
-        const filed = filedReport(report, currentOverrides.current);
-        return { ...filed, identity: effectiveIdentity(filed, configRef.current) };
-      }),
-    [],
+    () => projectReports(reportsRef.current, currentOverrides.current, configRef.current),
+    [projectReports],
   );
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [catalogReadyForScan, setCatalogReadyForScanState] = useState(false);
@@ -558,14 +613,9 @@ export function QaProvider({ children }: { children: ReactNode }) {
     };
   }, [setCatalogReadyForScan]);
 
-  const filedReports = useMemo(
-    () => localReports.map((report) => filedReport(report, overrides)),
-    [localReports, overrides],
-  );
   const reports = useMemo(
-    () =>
-      filedReports.map((report) => ({ ...report, identity: effectiveIdentity(report, config) })),
-    [filedReports, config],
+    () => projectReports(localReports, overrides, config),
+    [projectReports, localReports, overrides, config],
   );
   const pending = useMemo(() => reports.filter((r) => r.needsReview), [reports]);
 
@@ -632,7 +682,8 @@ export function QaProvider({ children }: { children: ReactNode }) {
       if (qaCommitInProgress()) return { filed: 0, stopped: true };
       return withQaWriteAdmission(async (admission) => {
         const selected = [...new Set(ids)];
-        const matches = (id: string) => currentReports().find((report) => report.id === id);
+        const byId = new Map(currentReports().map((report) => [report.id, report]));
+        const matches = (id: string) => byId.get(id);
         const isMatch = (report: Report | undefined): report is Report =>
           Boolean(
             report &&
@@ -653,8 +704,8 @@ export function QaProvider({ children }: { children: ReactNode }) {
         ) {
           return { filed: 0, stopped: true };
         }
-        let next = { ...currentOverrides.current };
-        for (const id of selected) next = { ...next, [id]: type };
+        const next = { ...currentOverrides.current };
+        for (const id of selected) next[id] = type;
         const batchId = nextBatchId.current + 1;
         const entries: Filing[] = [...selected]
           .reverse()
@@ -833,9 +884,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
         : `${filed.autoFiled ? "auto-filed" : "filed"} as ${filed.type}`;
       log(filed.needsReview ? "warning" : "info", "filing", `${report.fileName} ${action}`);
       setLocalReports((reports) =>
-        [...reports.filter((r) => r.id !== report.id), report].sort((a, b) =>
-          (b.date + b.time).localeCompare(a.date + a.time),
-        ),
+        [...reports.filter((r) => r.id !== report.id), report].sort(newestFirst),
       );
       return filed;
     },
@@ -903,11 +952,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
       setLocalReports((current) => {
         const known = new Set(current.map((r) => r.id)),
           additional = discovered.filter((r) => !known.has(r.id));
-        return additional.length
-          ? [...current, ...additional].sort((a, b) =>
-              (b.date + b.time).localeCompare(a.date + a.time),
-            )
-          : current;
+        return additional.length ? [...current, ...additional].sort(newestFirst) : current;
       });
       installConfig(next);
       if (filings !== undefined) {
@@ -1012,6 +1057,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     pending,
     failedImports,
     addFailedImport,
+    keepSourceIssues,
     markFailedImportReviewed,
     file,
     catalogReadyForScan:

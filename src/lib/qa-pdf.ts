@@ -15,6 +15,7 @@ import type { Report } from "./qa-data";
 import { desktop } from "./qa-desktop";
 import { saveArchivedReport } from "./qa-library";
 import { hasOnlyContentsAndPageNumbers } from "./qa-pdf-content";
+import { openPdf, sha256Hex } from "./qa-pdf-document";
 import { refreshParsedReport, REPORT_PARSER_REVISION } from "./qa-parser-upgrade";
 
 const sourceUrls = new WeakMap<Report, string>();
@@ -84,11 +85,9 @@ export async function prepareQaPdf(
     try {
       bytes = await file.arrayBuffer();
       if (!bytes.byteLength) throw new PdfReadError("empty-pdf", "The file is empty");
-      digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
+      digest = await sha256Hex(bytes);
       gate.check();
-      ({ report: parsed, cached } = await readQaPdf(file, bytes, true));
+      ({ report: parsed, cached } = await readQaPdf(file, bytes, digest));
     } catch (error) {
       gate.check();
       const code = pdfReadErrorCode(error);
@@ -119,7 +118,7 @@ export async function prepareQaPdf(
     const prepared: PreparedPdf = { report: structuredClone(parsed), digest };
     preparations.set(prepared, {
       file,
-      bytes: bytes!.slice(0),
+      bytes: bytes!,
       parsed: structuredClone(parsed),
       cached,
       digest,
@@ -137,7 +136,7 @@ export async function inspectPreparedPdf(prepared: PreparedPdf, reports: Report[
   const state = payload(prepared);
   return withAdmittedImport(state.binding, async (gate) => {
     const current = identityReport(state.parsed, state.digest, gate.config, state.binding);
-    const catalog = desktop()?.listCatalog ? await desktop()!.listCatalog() : reports;
+    const catalog = desktop()?.listCatalog ? await desktop()!.listCatalog(state.digest) : reports;
     gate.check();
     const scope = current.identity?.unitId;
     const candidates = catalog.filter(
@@ -339,9 +338,7 @@ async function sessionFailure(
 ): Promise<FailedImport> {
   let id = JSON.stringify([file.name, file.size, file.lastModified]);
   try {
-    const hash = await globalThis.crypto?.subtle?.digest("SHA-256", await file.arrayBuffer());
-    if (hash)
-      id = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    id = await sha256Hex(await file.arrayBuffer());
   } catch {
     /* preserve the queue entry even when the PDF bytes cannot be opened */
   }
@@ -366,25 +363,19 @@ async function sessionFailure(
 const parsedReports = new Map<string, Report>();
 const CACHE_LIMIT = 512;
 
-async function readQaPdf(file: File, bytes: ArrayBuffer, preserveBytes: boolean) {
+async function readQaPdf(file: File, bytes: ArrayBuffer, digest: string) {
   const t0 = performance.now();
   try {
-    const digest = await globalThis.crypto?.subtle?.digest("SHA-256", bytes);
-    const hash =
-      digest &&
-      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const key = hash && `${hash}:${file.name}`;
-    const previous = key ? parsedReports.get(key) : undefined;
+    const key = `${digest}:${file.name}`;
+    const previous = parsedReports.get(key);
     if (previous) return { report: previous, cached: true };
     // PDF.js transfers its input buffer to the worker.
-    const r = await readInner(file.name, preserveBytes ? bytes.slice(0) : bytes);
-    if (key) {
-      if (parsedReports.size >= CACHE_LIMIT) {
-        const first = parsedReports.keys().next().value;
-        if (first) parsedReports.delete(first);
-      }
-      parsedReports.set(key, r);
+    const r = await readInner(file.name, bytes.slice(0));
+    if (parsedReports.size >= CACHE_LIMIT) {
+      const first = parsedReports.keys().next().value;
+      if (first) parsedReports.delete(first);
     }
+    parsedReports.set(key, r);
     const ms = Math.round(performance.now() - t0);
     log(
       r.printedStatus === "NOT OK" ? "warning" : "success",
@@ -401,11 +392,9 @@ async function readQaPdf(file: File, bytes: ArrayBuffer, preserveBytes: boolean)
 
 async function readInner(filename: string, bytes: ArrayBuffer) {
   const sizeKb = Math.round(bytes.byteLength / 1024);
-  const pdfjs = await import("pdfjs-dist");
-  const { default: pdfWorkerUrl } = await import("./qa-pdf-worker");
-  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+  const { pdfjs, task, close } = await openPdf(new Uint8Array(bytes));
   const pages: PdfTextPage[] = [];
+  let failed = false;
   try {
     const document = await task.promise;
     for (let n = 1; n <= document.numPages; n++) {
@@ -489,8 +478,11 @@ async function readInner(filename: string, bytes: ArrayBuffer) {
       ...parseSiemensPages(pages, filename, sizeKb),
       parserRevision: REPORT_PARSER_REVISION,
     };
+  } catch (error) {
+    failed = !(error instanceof PdfReadError);
+    throw error;
   } finally {
-    await task.destroy();
+    await close(failed);
   }
 }
 

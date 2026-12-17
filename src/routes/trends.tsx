@@ -87,7 +87,7 @@ function Trends() {
     episode: string;
   } | null>(null);
   const cohorts = useMemo(
-    () => (unit ? trendCohorts(reports, unit, scanner).filter((c) => c.metric === metric) : []),
+    () => (unit ? trendCohorts(reports, unit, scanner, metric) : []),
     [reports, unit, scanner, metric],
   );
   const scope = JSON.stringify([

@@ -8,14 +8,24 @@ export function unitFilter(value: unknown): string | undefined {
       ? value
       : "__invalid__";
 }
+const none: Report[] = [];
+const scoped = new WeakMap<Report[], { config: Config; units: Map<string, Report[]> }>();
+
+/** The same list is returned until the reports or settings change, so pages can reuse their work. */
 export function reportsForUnit(
   reports: Report[],
   config: Config,
   unit: string | undefined,
   requireUnit = false,
 ): Report[] {
-  if (!unit) return requireUnit ? [] : reports;
-  if (unit === "legacy") return requireUnit ? [] : reports.filter((r) => !unitScope(r, config));
-  if (!config.units?.some((u) => u.id === unit)) return [];
-  return reports.filter((r) => unitScope(r, config) === unit);
+  if (!unit) return requireUnit ? none : reports;
+  if (unit === "legacy" ? requireUnit : !config.units?.some((u) => u.id === unit)) return none;
+  let known = scoped.get(reports);
+  if (known?.config !== config) scoped.set(reports, (known = { config, units: new Map() }));
+  let list = known.units.get(unit);
+  if (!list) {
+    const scope = unit === "legacy" ? undefined : unit;
+    known.units.set(unit, (list = reports.filter((r) => unitScope(r, config) === scope)));
+  }
+  return list;
 }

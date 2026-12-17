@@ -1,3 +1,4 @@
+import { openPdf, sha256Hex } from "./qa-pdf-document";
 import type { Report } from "./qa-data";
 
 export type PdfExportReason =
@@ -97,9 +98,7 @@ export async function verifyExportPdfBytes(
       throw new ExportPdfError("digest-unverifiable");
     let digest: string;
     try {
-      digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
+      digest = await sha256Hex(bytes);
     } catch {
       throw new ExportPdfError("digest-unverifiable");
     }
@@ -108,19 +107,11 @@ export async function verifyExportPdfBytes(
     verification = "PDF structure checked; stored SHA-256 matched";
   }
   try {
-    const pdfjs = await import("pdfjs-dist");
-    check();
-    const { default: workerUrl } = await import("./qa-pdf-worker");
-    check();
-    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
     // PDF.js may transfer/detach its input. Keep the exact exported bytes intact.
-    const task = pdfjs.getDocument({
-      data: bytes.slice(),
-      stopAtErrors: true,
-      verbosity: pdfjs.VerbosityLevel.ERRORS,
-    });
+    const { task, close } = await openPdf(bytes.slice(), { stopAtErrors: true, verbosity: 0 });
+    let failed = true;
     const abort = () => {
-      void task.destroy().catch(() => {});
+      void close(true).catch(() => {});
     };
     options.signal?.addEventListener("abort", abort, { once: true });
     try {
@@ -134,9 +125,10 @@ export async function verifyExportPdfBytes(
         await current.getOperatorList();
         check();
       }
+      failed = false;
     } finally {
       options.signal?.removeEventListener("abort", abort);
-      await task.destroy();
+      await close(failed);
     }
   } catch (error) {
     check();

@@ -30,27 +30,36 @@ async function step(context, operation) {
   context.check?.();
   return value;
 }
-async function checkRoot(context) {
-  if (
-    !samePath(await step(context, () => fs.realpath(context.selected)), context.root) ||
-    !sameIdentity(context.stat, await step(context, () => ids.stat(context.root)))
-  )
-    throw unsafe();
+/** Asks for a path's location and details together; the caller still judges them in order. */
+function look(context, location, target, stat) {
+  const answer = Promise.all([
+    step(context, () => stat(target)),
+    step(context, () => fs.realpath(location)),
+  ]);
+  answer.catch(() => {}); // An earlier path may already have been refused.
+  return answer;
 }
+async function judgeRoot(context, answer) {
+  const [stat, real] = await answer;
+  if (!samePath(real, context.root) || !sameIdentity(context.stat, stat)) throw unsafe();
+}
+const lookAtRoot = (context) => look(context, context.selected, context.root, ids.stat);
+const checkRoot = (context) => judgeRoot(context, lookAtRoot(context));
 async function checkedPath(context, file, directory = false) {
-  await checkRoot(context);
   if (!isContainedPath(context.root, file)) throw unsafe();
   const parts = path.relative(context.root, file).split(path.sep);
-  let current = context.root,
-    stat;
-  for (let i = 0; i < parts.length; i++) {
-    current = path.join(current, parts[i]);
-    stat = await step(context, () => ids.lstat(current));
-    if (
-      stat.isSymbolicLink() ||
-      !samePath(current, await step(context, () => fs.realpath(current)))
-    )
-      throw unsafe();
+  // A network folder answers slowly, so every level is asked at once and judged from the root down.
+  const rootAnswer = lookAtRoot(context);
+  const levels = parts.map((_part, i) => {
+    const current = path.join(context.root, ...parts.slice(0, i + 1));
+    return { current, answer: look(context, current, current, ids.lstat) };
+  });
+  await judgeRoot(context, rootAnswer);
+  let stat;
+  for (const [i, { current, answer }] of levels.entries()) {
+    let real;
+    [stat, real] = await answer;
+    if (stat.isSymbolicLink() || !samePath(current, real)) throw unsafe();
     if (i < parts.length - 1 || directory) {
       if (!stat.isDirectory() || stat.dev !== context.stat.dev) throw unsafe();
       if (context.parents) {
@@ -141,7 +150,11 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
     await handle.close();
   }
 }
-async function createFolderScan(dir, sourceStatus) {
+/**
+ * `linkSource` may accept a PDF that older records cannot place, after comparing its bytes
+ * with the saved copy. Without it, such PDFs are reported as issues and never read.
+ */
+async function createFolderScan(dir, sourceStatus, linkSource) {
   const root = await fs.realpath(dir);
   const context = { selected: path.resolve(dir), root, stat: await ids.stat(root) };
   if (!context.stat.isDirectory() || !sameIdentity(context.stat, context.stat)) throw unsafe();
@@ -165,7 +178,16 @@ async function createFolderScan(dir, sourceStatus) {
           if (candidate.unsafe) throw unsafe();
           const before = await checkedPath(context, file);
           const fingerprint = sourceFingerprint(file, before);
-          const status = await sourceStatus(fingerprint);
+          let status = await sourceStatus(fingerprint),
+            data;
+          const unlinked =
+            status?.state === "unverified" && status.reason === "source-binding-unverified";
+          if (linkSource && (unlinked || (status !== true && status?.state === "unseen"))) {
+            if (bytes && bytes + before.size > BATCH_BYTES) break;
+            data = await readStablePdf(context, file, before, fingerprint);
+            bytes += data.byteLength;
+            status = (await linkSource(fingerprint, data, relativePath)) ?? status;
+          }
           if (status === true || status?.state === "verified") {
             const current = await checkedPath(context, file);
             if (!sameIdentity(before, current) || fingerprint !== sourceFingerprint(file, current))
@@ -181,10 +203,12 @@ async function createFolderScan(dir, sourceStatus) {
               reportIds: status.reportIds,
             });
           } else {
-            if (files.length && bytes + before.size > BATCH_BYTES) break;
-            const data = await readStablePdf(context, file, before, fingerprint);
+            if (!data) {
+              if (bytes && bytes + before.size > BATCH_BYTES) break;
+              data = await readStablePdf(context, file, before, fingerprint);
+              bytes += data.byteLength;
+            }
             files.push({ name, data, sourceKey: fingerprint, relativePath });
-            bytes += data.byteLength;
           }
         } catch (error) {
           unreadableFiles.push(name);

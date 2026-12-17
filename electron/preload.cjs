@@ -47,7 +47,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   openFailedImport: (id) => ipcRenderer.invoke("ctqa:openFailedImport", id),
   reviewFailedImport: (id, token) => ipcRenderer.invoke("ctqa:reviewFailedImport", id, token),
   resolveImport: (report, source, binding) => ipcRenderer.invoke("ctqa:resolveImport", report, source, binding),
-  listCatalog: () => ipcRenderer.invoke("ctqa:listCatalog"),
+  listCatalog: (digest) => ipcRenderer.invoke("ctqa:listCatalog", digest),
   compareSettings: (expected, next) => ipcRenderer.invoke("ctqa:compareSettings", expected, next),
   readSettings: () => ipcRenderer.invoke("ctqa:readSettings"),
   saveSettings: (json) => ipcRenderer.invoke("ctqa:saveSettings", json),

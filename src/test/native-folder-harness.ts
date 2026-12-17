@@ -9,10 +9,17 @@ import * as schemaModule from "../../electron/unit-schema.mjs";
 const require = createRequire(import.meta.url);
 const fs: typeof import("node:fs") = require("node:fs");
 const { createFolderScan } = require("../../electron/folder-scan.cjs");
+const { createRealFolder } = require("../../electron/real-folder.cjs");
 type Event = { sender: object; senderFrame: object };
 
 /** Real native mapper + scan handlers; only app/connection boundaries are synthetic. */
-export function nativeFolderHarness(config: UnitConfig) {
+export function nativeFolderHarness(
+  config: UnitConfig,
+  catalog: object = {
+    scopedSourceStatus: () => ({ state: "unseen" }),
+    linkSavedSource: () => ({ state: "unseen" }),
+  },
+) {
   const handlers = new Map<string, unknown>();
   const main = readFileSync("electron/main.cjs", "utf8");
   const code = main
@@ -30,8 +37,9 @@ export function nativeFolderHarness(config: UnitConfig) {
     process: { platform: process.platform },
     randomUUID,
     createFolderScan,
+    realFolder: createRealFolder(),
     settingsStore: { read: () => buildSettingsJson(config) },
-    catalog: { scopedSourceStatus: () => ({ state: "unseen" }) },
+    catalog,
     networkLogins: noNetwork,
     netUse: noNetwork,
     handleAppMessage: (name: string, handler: unknown) => handlers.set(name, handler),

@@ -10,6 +10,7 @@ const fs = require("fs");
 const { createCatalog } = require("./catalog.cjs");
 const { createInboxStore } = require("./inbox.cjs");
 const { createFolderScan } = require("./folder-scan.cjs");
+const realFolder = require("./real-folder.cjs").createRealFolder();
 const { createNetworkLogins } = require("./network-logins.cjs");
 const { backupDestination, writeOffsiteBackup } = require("./offsite-backup.cjs");
 const { createHash, randomUUID } = require("crypto");
@@ -241,6 +242,10 @@ const settingsStore = require("./settings-store.cjs").createSettingsStore(
     const portableProjection = (c) => ({ ...c, sources: c.sources.map(({ user: _u, credentialTarget: _c, ...s }) => s) });
     const privacyOnly = app.isPackaged && previousText !== null &&
       schema.toSettingsJson(portableProjection(schema.fromSettingsJson(previousText))) === schema.toSettingsJson(portableProjection(config));
+    const folders = config.sources.filter(
+      (s) => s.path.trim() && !(privacyOnly && s.kind === "network"),
+    );
+    const realPaths = await Promise.all(folders.map((s) => realFolder(s.path, { fresh: true })));
     catalog.assertReady();
     const reports = catalog.reports(APP_URL);
     for (const r of reports) {
@@ -255,14 +260,9 @@ const settingsStore = require("./settings-store.cjs").createSettingsStore(
         );
     }
     const known = new Map();
-    for (const source of config.sources.filter((s) => s.path.trim())) {
-      if (privacyOnly && source.kind === "network") continue;
-      let real;
-      try {
-        real = fs.realpathSync(source.path);
-      } catch {
-        continue;
-      }
+    for (const [i, source] of folders.entries()) {
+      const real = realPaths[i];
+      if (!real) continue;
       for (const [otherPath, previous] of known) {
         if (
           schema.folderPathsOverlap(real, otherPath) &&
@@ -380,7 +380,10 @@ async function bindingConfig(binding = {}, suppliedSource) {
   const schema = await import("./unit-schema.mjs");
   if (settingsStore.read() !== text) throw new Error("Settings changed during binding validation");
   const config = schema.fromSettingsJson(text);
-  Object.defineProperty(config, "nativeSnapshot", { value: text });
+  Object.defineProperties(config, {
+    nativeSnapshot: { value: text },
+    validateEvidence: { value: schema.validateAssignmentEvidence },
+  });
   if (binding.sourceId) {
     const source = config.sources.find((s) => s.id === binding.sourceId);
     const unit = config.units.find((u) => u.id === source?.unitId);
@@ -398,15 +401,15 @@ async function bindingConfig(binding = {}, suppliedSource) {
         source.kind !== suppliedSource.kind)
     )
       throw new Error("Source folder changed; operation discarded");
-    let actual;
-    try {
-      actual = fs.realpathSync(source.path);
-    } catch {}
-    for (const other of config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim())) {
-      let alias = false;
-      try {
-        alias = actual && schema.folderPathsOverlap(fs.realpathSync(other.path), actual);
-      } catch {}
+    const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
+    const [actual, ...otherPaths] = await Promise.all([
+      realFolder(source.path, { fresh: true }),
+      ...others.map((other) => realFolder(other.path)),
+    ]);
+    if (settingsStore.read() !== text)
+      throw new Error("Settings changed during binding validation");
+    for (const [i, other] of others.entries()) {
+      const alias = actual && otherPaths[i] && schema.folderPathsOverlap(otherPaths[i], actual);
       if (schema.folderPathsOverlap(other.path, source.path) || alias)
         throw new Error(
           "Legacy folder ownership is ambiguous; explicitly link or resolve it before scanning",
@@ -495,8 +498,20 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   let delivered = false;
   try {
     const result = await openSourceFolder(source, async (p) => {
-      state.scan = await createFolderScan(p, (fingerprint) =>
-        catalog.scopedSourceStatus(fingerprint, binding),
+      state.scan = await createFolderScan(
+        p,
+        (fingerprint) => catalog.scopedSourceStatus(fingerprint, binding),
+        (fingerprint, bytes, relativePath) => {
+          if (settingsStore.read() !== state.config.nativeSnapshot)
+            throw new Error("Settings changed while reading this folder");
+          return catalog.linkSavedSource({
+            source: fingerprint,
+            bytes,
+            binding: { ...binding, relativePath },
+            config: state.config,
+            validateEvidence: state.config.validateEvidence,
+          });
+        },
       );
       requester.check();
       await bindingConfig(binding, source);
@@ -517,7 +532,7 @@ handleAppMessage("ctqa:nextFolderBatch", async (event, id) => {
   state.requester.check();
   state.reading = true;
   try {
-    await bindingConfig(state.binding, state.source);
+    state.config = await bindingConfig(state.binding, state.source);
     state.requester.check();
     const result = await state.scan.next();
     state.requester.check();
@@ -579,14 +594,16 @@ handleAppMessage("ctqa:finishSetup", (e, id, local, journalRemoved) =>
 handleAppMessage("ctqa:cancelSetup", (e, token, local) =>
   setupStore.cancel(captureRequester(e), token, local),
 );
-handleAppMessage("ctqa:listCatalog", () => {catalog.assertReady();return catalog.reports(APP_URL);});
+handleAppMessage("ctqa:listCatalog", (_event, digest) => {
+  catalog.assertReady();
+  return catalog.reports(APP_URL, digest);
+});
 handleAppMessage("ctqa:resolveImport", async (_event, report, _source, binding) => {
   const config = await bindingConfig(binding);
   const schema = await import("./unit-schema.mjs");
   schema.validatePrintedIdentity(report?.identity, report?.scanner, report?.pages);
   catalog.assertReady();
-  for (const saved of catalog.reports(APP_URL))
-    schema.validatePrintedIdentity(saved.identity, saved.scanner, saved.pages);
+  catalog.checkIdentities(schema.validatePrintedIdentity);
   if (settingsStore.read() !== config.nativeSnapshot)
     throw new Error("Settings changed before identity decision");
   return catalog.importCandidate(report,config.assignments,APP_URL,_source);
@@ -686,8 +703,7 @@ handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata)
       metadata?.report?.pages,
     );
     catalog.assertReady();
-    for (const saved of catalog.reports(APP_URL))
-      schema.validatePrintedIdentity(saved.identity, saved.scanner, saved.pages);
+    catalog.checkIdentities(schema.validatePrintedIdentity);
     if(config&&settingsStore.read()!==config.nativeSnapshot)throw new Error("Settings changed before archive commit");
     const buf = Buffer.from(data);
     if(metadata?.report?.contentDigest && metadata.report.contentDigest!==createHash("sha256").update(buf).digest("hex"))throw new Error("Report digest does not match PDF bytes");

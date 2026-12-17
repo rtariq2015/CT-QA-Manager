@@ -118,7 +118,8 @@ export interface DesktopBridge extends Partial<SetupBridge>, Partial<CaptureBrid
   readQaState?(legacy?: { values: Record<string, string | null>; journalPending: boolean; cacheKey: string | null; journal?: string | null; recovery?: QaPortableRecovery | null }): QaPortableState;
   compareQaState?(expected: QaPortableState["token"], values: Record<string, string | null>): QaPortableState;
   resolveImport?(report: Report, sourceKey?: string, binding?: import("./qa-identity").ImportBinding): Promise<{report?: Report;conflict?: string;contentVariantOf?:string[]}>;
-  listCatalog(): Promise<Report[]>;
+  /** Every saved report, or only those whose PDF content has this digest. */
+  listCatalog(digest?: string): Promise<Report[]>;
   saveFailedImport(name: string, code: PdfFailureCode, bytes: Uint8Array, binding?: import("./qa-identity").ImportBinding): Promise<FailedImport | null>;
   listFailedImports(): Promise<FailedImport[]>;
   openFailedImport(id: string): Promise<Uint8Array>;

@@ -276,6 +276,31 @@ it("keeps unit-specific views and export paths disjoint despite identical names"
   expect(csv).toContain("same.pdf");
   expect(reviewMatchKey(base)).toBeNull();
 });
+it("reuses a scanner's report list only while the reports and settings are unchanged", () => {
+  const config = registry(),
+    unit = config.units[0]!;
+  const saved = {
+    ...parseSiemensPages(
+      [{ page: 1, lines: ["Product Name SOMATOM X.cite", "11/15/2026 7:05:14 AM"] }],
+      "synthetic.pdf",
+      1,
+    ),
+    id: "scoped",
+  };
+  const reports = [saved];
+  expect(reportsForUnit(reports, config, unit.id)).toEqual([]);
+  expect(reportsForUnit(reports, config, unit.id)).toBe(reportsForUnit(reports, config, unit.id));
+  expect(reportsForUnit(reports, config, "legacy")).toEqual([saved]);
+  // The same reports under new settings, and new reports under the same settings, start again.
+  const assigned = normalizeConfig({
+    ...config,
+    assignments: { scoped: { unitId: unit.id, model: "xcite", basis: "operator" } },
+  });
+  expect(reportsForUnit(reports, assigned, unit.id)).toEqual([saved]);
+  expect(reportsForUnit(reports, assigned, "legacy")).toEqual([]);
+  expect(reportsForUnit([], assigned, unit.id)).toEqual([]);
+  expect(reportsForUnit(reports, config, unit.id)).toEqual([]);
+});
 it("retains a missing native settings preimage and reverses a failed first write", async () => {
   const c = registry(),
     data = new Map<string, string>();

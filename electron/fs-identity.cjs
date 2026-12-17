@@ -45,52 +45,45 @@ function same(a, b) {
     return false;
   }
 }
-function observed(before, metadata, after) {
-  for (const s of [before, after]) {
-    raw(s.dev);
-    if (raw(s.ino) === 0n) fail();
-  }
-  if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode) fail();
-  for (const field of ["size", "nlink", "mode"]) {
-    if (
-      typeof after[field] !== "bigint" ||
-      after[field] < 0n ||
-      after[field] > SAFE ||
-      metadata[field] !== Number(after[field])
-    )
-      fail();
-  }
-  if (!Number.isFinite(metadata.mtimeMs) || !Number.isFinite(metadata.ctimeMs)) fail();
-  if (before.isFile() || after.isFile()) {
-    for (const field of ["size", "nlink", "mtimeNs", "ctimeNs"])
-      if (typeof before[field] !== "bigint" || before[field] !== after[field]) fail();
-  }
-  // Preserve ordinary Number size/time metadata and its existing fingerprint bytes.
-  // Only identities come from bigint observations, including both handle anchors.
-  metadata.dev = `fs1:${after.dev}`;
-  metadata.ino = `fs1:${after.ino}`;
-  return metadata;
+const milliseconds = (ns) => {
+  if (typeof ns !== "bigint") fail();
+  const part = ((ns % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n;
+  // The same arithmetic Node uses for mtimeMs and ctimeMs, so saved fingerprints stay equal.
+  return Number((ns - part) / 1_000_000_000n) * 1000 + Number(part) / 1_000_000;
+};
+/**
+ * One bigint read supplies both the exact identity and the ordinary size and time values.
+ * A single read cannot mix two files, and a network folder is asked once instead of three times.
+ */
+function observed(stat) {
+  raw(stat.dev);
+  if (raw(stat.ino) === 0n) fail();
+  const number = (value) => {
+    if (typeof value !== "bigint" || value < 0n || value > SAFE) fail();
+    return Number(value);
+  };
+  return {
+    dev: `fs1:${stat.dev}`,
+    ino: `fs1:${stat.ino}`,
+    size: number(stat.size),
+    nlink: number(stat.nlink),
+    mode: number(stat.mode),
+    mtimeMs: milliseconds(stat.mtimeNs),
+    ctimeMs: milliseconds(stat.ctimeNs),
+    isFile: () => stat.isFile(),
+    isDirectory: () => stat.isDirectory(),
+    isSymbolicLink: () => stat.isSymbolicLink(),
+  };
 }
-function sync(read) {
-  const before = read({ bigint: true }),
-    metadata = read(),
-    after = read({ bigint: true });
-  return observed(before, metadata, after);
-}
-async function asyncRead(read) {
-  const before = await read({ bigint: true }),
-    metadata = await read(),
-    after = await read({ bigint: true });
-  return observed(before, metadata, after);
-}
+const exact = { bigint: true };
 module.exports = {
   identity,
   valid,
   same,
-  statSync: (p) => sync((o) => fs.statSync(p, o)),
-  lstatSync: (p) => sync((o) => fs.lstatSync(p, o)),
-  fstatSync: (fd) => sync((o) => fs.fstatSync(fd, o)),
-  stat: (p) => asyncRead((o) => promises.stat(p, o)),
-  lstat: (p) => asyncRead((o) => promises.lstat(p, o)),
-  handleStat: (handle) => asyncRead((o) => handle.stat(o)),
+  statSync: (p) => observed(fs.statSync(p, exact)),
+  lstatSync: (p) => observed(fs.lstatSync(p, exact)),
+  fstatSync: (fd) => observed(fs.fstatSync(fd, exact)),
+  stat: async (p) => observed(await promises.stat(p, exact)),
+  lstat: async (p) => observed(await promises.lstat(p, exact)),
+  handleStat: async (handle) => observed(await handle.stat(exact)),
 };

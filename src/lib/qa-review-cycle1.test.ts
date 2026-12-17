@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { createRequire } from "node:module";
 import * as schemaModule from "../../electron/unit-schema.mjs";
 import { newUnit, newSource } from "./qa-identity";
 import { DEFAULT, normalizeConfig, buildSettingsJson, parseSettingsJson } from "./qa-settings";
 import { parseBackup } from "./qa-backup";
+const { createRealFolder } = createRequire(import.meta.url)("../../electron/real-folder.cjs");
 const pair = (a: string, b: string, provisional = false) => {
   const units = [newUnit("A", "xcite"), newUnit("B", "xcite")].map((u) => ({
     ...u,
@@ -95,9 +97,9 @@ function nativeHandlers(
     settingsStore: { read: () => text },
     schemaModule,
     fs: {
-      realpathSync: options.realpath ?? ((p: string) => p),
       promises: { readdir: async () => [] },
     },
+    realFolder: createRealFolder({ realpath: options.realpath ?? ((p: string) => p) }),
     randomUUID: crypto.randomUUID,
     handleAppMessage: (name: string, fn: NativeHandler) => (handlers[name] = fn),
     folderFailure: (_s: Source, code: string) => ({

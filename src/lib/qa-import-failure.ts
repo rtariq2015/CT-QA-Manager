@@ -18,6 +18,8 @@ export interface FailedImport {
   id: string;
   fileName: string;
   code: PdfFailureCode;
+  /** Why an existing saved copy was refused; a key of `archiveReasons`. */
+  reason?: string;
   at: string;
   archived: boolean;
   original?: File;
@@ -36,4 +38,19 @@ export const failureLabels: Record<PdfFailureCode, string> = {
   "pdf-password-required": "The PDF requires a password",
   "invalid-pdf": "The file could not be opened as a PDF",
   "pdf-read-failed": "The PDF could not be read",
+};
+
+/** Plain explanation and next step for each refusal made by the native archive check. */
+export const archiveReasons: Record<string, string> = {
+  "scanner-unconfirmed":
+    "This scanner's model has not been confirmed. Confirm it in Settings, then scan again.",
+  "another-scanner":
+    "The saved report belongs to a different scanner than this folder. Check the folder in Settings, or assign the saved report to its scanner in Reports.",
+  "source-differs":
+    "The original PDF is not the same as the saved copy. Both were kept; open them to see which is right.",
+  "archive-unavailable": "The saved copy is missing from the QA Library.",
+  "archive-content-unverified": "The saved copy has changed since it was saved.",
+  "archive-digest-unavailable":
+    "The saved record has no fingerprint to compare the saved copy against.",
+  "source-binding-unverified": "The saved report is not linked to this scanner folder.",
 };
