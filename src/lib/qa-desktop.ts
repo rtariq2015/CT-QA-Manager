@@ -26,49 +26,6 @@ declare global {
   }
 }
 
-export interface SetupSnapshot {
-  settings: string | null;
-  filings: string | null;
-}
-export interface SetupRequest {
-  target: string;
-  expected: string | null;
-  choices: { sourceId: string; token: string }[];
-}
-export interface SetupPreview {
-  token: string;
-  digest: string;
-  intakes: { sourceId: string; path: string }[];
-  archives: string[];
-}
-export interface SetupRecovery {
-  id: string;
-  decision: "pending" | "committed";
-  local: SetupSnapshot;
-  native: string | null;
-}
-export interface SetupBridge {
-  assertSetupAvailable(): Promise<void>;
-  setupCapabilities(): Promise<{
-    existing: true;
-    managed: "requires-local-proof" | "unavailable";
-    reason: string;
-  }>;
-  pickSetupFolder(purpose: "existing" | "managed"): Promise<{ token: string; path: string } | null>;
-  previewSetup(request: SetupRequest): Promise<SetupPreview>;
-  beginSetup(
-    token: string,
-    expected: string | null,
-    local: SetupSnapshot,
-    digest: string,
-    localTarget?: string,
-  ): Promise<{ id: string }>;
-  commitSetup(id: string, local: SetupSnapshot): Promise<void>;
-  recoverSetup(local: SetupSnapshot, expectedId?: string): Promise<SetupRecovery | null>;
-  finishSetup(id: string, local: SetupSnapshot, journalRemoved: boolean): Promise<void>;
-  cancelSetup(token: string, local?: SetupSnapshot): Promise<SetupRecovery | null>;
-}
-
 export interface CatalogMetadata {
   reportId: string;
   report?: Report;
@@ -114,7 +71,11 @@ export interface CaptureBridge {
   finishCapture(token:string,epoch:number,digest:string): Promise<{alreadyFinished:boolean;nativeVerified:true;backupComplete:false;inventoryDigest?:string}>;
   cancelCapture(token:string,epoch:number): Promise<{cancelled:true}>;
 }
-export interface DesktopBridge extends Partial<SetupBridge>, Partial<CaptureBridge> {
+export interface DesktopBridge extends Partial<CaptureBridge> {
+  /** Refuses while an unfinished folder setup from an earlier version is present. */
+  assertSetupAvailable?(): Promise<void>;
+  /** An existing folder the user picked, or null. Nothing is created. */
+  pickSetupFolder?(): Promise<string | null>;
   readQaState?(legacy?: { values: Record<string, string | null>; journalPending: boolean; cacheKey: string | null; journal?: string | null; recovery?: QaPortableRecovery | null }): QaPortableState;
   compareQaState?(expected: QaPortableState["token"], values: Record<string, string | null>): QaPortableState;
   resolveImport?(report: Report, sourceKey?: string, binding?: import("./qa-identity").ImportBinding): Promise<{report?: Report;conflict?: string;contentVariantOf?:string[]}>;

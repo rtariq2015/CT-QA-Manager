@@ -158,7 +158,7 @@ async function createWindow() {
     }
   });
 
-  const clearFolderScan = () => invalidateRequester(win.webContents, setupStore);
+  const clearFolderScan = () => invalidateRequester(win.webContents);
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) clearFolderScan();
   });
@@ -176,13 +176,12 @@ async function createWindow() {
 }
 
 let offsiteWrite;
-let setupStore;
+let folderPicker;
 let nativeCapture;
 const nativeWrites = require("./write-barrier.cjs").createWriteBarrier({
   hasLeases: () => folderScans.size > 0,
-  available: () => setupStore?.assertAvailable(),
+  available: () => folderPicker?.assertAvailable(),
 });
-const setupMaintenance = new Set(["ctqa:beginSetup", "ctqa:commitSetup", "ctqa:recoverSetup", "ctqa:finishSetup"]);
 const setupGuarded = new Set([
   "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
   "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder",
@@ -200,31 +199,20 @@ function handleAppMessage(channel, handler) {
     if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith(APP_URL)) {
       throw new Error("Desktop actions are only available in the app window");
     }
-    // Release/cancel never waits behind a reservation. Durable uncertainty stays
-    // recorded in setup-store; cancellation is not a declaration that IO stopped.
-    if (channel === "ctqa:endFolderScan" || channel === "ctqa:cancelSetup")
-      return handler(event, ...args);
-    if (setupMaintenance.has(channel)) {
-      const requester = captureRequester(event);
-      return nativeWrites.maintenance(async () => {
-        requester.check();
-        const result = await handler(event, ...args);
-        requester.check();
-        return result;
-      });
-    }
+    // Ending a scan never waits behind a reservation.
+    if (channel === "ctqa:endFolderScan") return handler(event, ...args);
     if (!setupGuarded.has(channel)) {
-      if (channel.endsWith("Setup") || channel === "ctqa:pickSetupFolder") {
+      if (channel === "ctqa:pickSetupFolder") {
         nativeWrites.assertOpen();
         captureRequester(event);
       }
       return handler(event, ...args);
     }
-    setupStore?.assertAvailable();
+    folderPicker?.assertAvailable();
     const requester = captureRequester(event);
     return nativeWrites.run(async () => {
       requester.check();
-      setupStore?.assertAvailable();
+      folderPicker?.assertAvailable();
       if (offsiteWrite && archiveWrites.has(channel)) await offsiteWrite.catch(() => {});
       requester.check();
       const result = await handler(event, ...args);
@@ -435,10 +423,9 @@ const sourceBinding = (source) => ({
 const folderScans = new Map();
 const requesterEpochs = new WeakMap();
 const requestContexts = new WeakMap();
-function invalidateRequester(owner, setup) {
+function invalidateRequester(owner) {
   const previous = requesterEpochs.get(owner);
   requesterEpochs.delete(owner);
-  if (previous) setup?.revokeRequester(previous);
   if (previous && typeof nativeCapture !== "undefined")
     void nativeCapture?.revokeRequester(previous).catch(() => {});
   folderScans.delete(owner);
@@ -560,16 +547,8 @@ const libraryRoot = () => app.isPackaged
   ? path.join(path.dirname(process.execPath), "QA Library")
   : path.join(app.getPath("userData"), "QA Library");
 const catalog = createCatalog(libraryRoot);
-setupStore = require("./setup-store.cjs").createSetupStore({
+folderPicker = require("./folder-picker.cjs").createFolderPicker({
   journalPath: qaSetupJournalPath,
-  settings: settingsStore,
-  libraryRoot,
-  appBase: () => path.dirname(libraryRoot()),
-  protectedPaths: () => [app.getPath("userData"), CLIENT_DIR, path.dirname(settingsPath())],
-  schema: () => import("./unit-schema.mjs"),
-  requesterLive: (requester) => {
-    try { requester.check(); return true; } catch { return false; }
-  },
   picker: async () => {
     const result = await dialog.showOpenDialog({
       title: "Choose setup folder",
@@ -578,29 +557,9 @@ setupStore = require("./setup-store.cjs").createSetupStore({
     });
     return result.canceled ? null : result.filePaths[0];
   },
-  drain: async () => {
-    // Maintenance reservation has already drained accepted writers.
-    // Never wait on the maintenance operation itself.
-  },
-  hasLeases: () => folderScans.size > 0,
 });
-handleAppMessage("ctqa:assertSetupAvailable", () => setupStore.availability());
-handleAppMessage("ctqa:setupCapabilities", () => setupStore.capabilities());
-handleAppMessage("ctqa:pickSetupFolder", (e, purpose) => setupStore.pick(captureRequester(e), purpose));
-handleAppMessage("ctqa:previewSetup", (e, request) => setupStore.preview(captureRequester(e), request));
-handleAppMessage("ctqa:beginSetup", (e, token, expected, local, digest, localTarget) =>
-  setupStore.begin(captureRequester(e), token, expected, local, digest, localTarget),
-);
-handleAppMessage("ctqa:commitSetup", (e, id, local) => setupStore.commit(captureRequester(e), id, local));
-handleAppMessage("ctqa:recoverSetup", (e, local, expectedId) =>
-  setupStore.recover(captureRequester(e), local, expectedId),
-);
-handleAppMessage("ctqa:finishSetup", (e, id, local, journalRemoved) =>
-  setupStore.finish(captureRequester(e), id, local, journalRemoved),
-);
-handleAppMessage("ctqa:cancelSetup", (e, token, local) =>
-  setupStore.cancel(captureRequester(e), token, local),
-);
+handleAppMessage("ctqa:assertSetupAvailable", () => folderPicker.assertAvailable());
+handleAppMessage("ctqa:pickSetupFolder", (e) => folderPicker.pick(captureRequester(e)));
 handleAppMessage("ctqa:listCatalog", (_event, digest) => {
   catalog.assertReady();
   return catalog.reports(APP_URL, digest);
@@ -808,7 +767,7 @@ nativeCapture = require("./portable-snapshot.cjs").createPortableCapture({
   barrier: nativeWrites,
   catalog,
   inbox: inboxStore,
-  assertAvailable: () => setupStore.availability(),
+  assertAvailable: async () => folderPicker.assertAvailable(),
   checkRequester: (requester) => requester.check(),
 });
 const captureCodes = new Set(["CAPTURE_FAILED", "CAPTURE_REQUESTER", "CAPTURE_BUSY", "CAPTURE_READ_BUSY", "CAPTURE_TOKEN", "CAPTURE_MEMBER", "CAPTURE_INCOMPLETE", "CAPTURE_CANCELLED", "CAPTURE_TIMEOUT", "CAPTURE_ADMISSION_TIMEOUT", "CAPTURE_UNVERIFIABLE", "CAPTURE_INVENTORY_BLOCKED", "CAPTURE_FINAL_CHANGED", "CAPTURE_GENERATION_CHANGED", "CAPTURE_MEMBER_CHANGED", "CAPTURE_CLEANUP_UNCERTAIN"]);
@@ -941,7 +900,7 @@ app.on("before-quit", (event) => {
       const flushed = await mainWindow.webContents.executeJavaScript("window.ctqaPrepareShutdown ? window.ctqaPrepareShutdown() : window.ctqaFlushPortableState?.()");
       if (flushed !== true) throw new Error("QA_STATE_SHUTDOWN_PENDING");
       await nativeWrites.drain();
-      setupStore.assertAvailable();
+      folderPicker.assertAvailable();
     }
     captureShutdownComplete = true;
     app.quit();

@@ -13,8 +13,8 @@ import {
 import type { DesktopBridge } from "@/lib/qa-desktop";
 const require = createRequire(import.meta.url);
 const { createSettingsStore } = require("../../electron/settings-store.cjs");
-const { createSetupStore } = require("../../electron/setup-store.cjs");
-/** Real D stores on fresh fabricated paths; only picker/locality/IPC transport are injected. */
+const { createFolderPicker } = require("../../electron/folder-picker.cjs");
+/** Real settings store and folder picker on fresh made-up paths; only the dialog and IPC are injected. */
 export async function setupDesktop(
   config: (folders: { original: string; second: string; extra: string }) => Config,
 ) {
@@ -37,12 +37,10 @@ export async function setupDesktop(
     async (text: string) => schema.fromSettingsJson(text),
   );
   await native.write(buildSettingsJson(initial), null);
-  const queue: (string | null | Error)[] = [],
-    owner = {};
+  const queue: (string | null | Error)[] = [];
   const unsupported = async (): Promise<never> => {
     throw Error("This synthetic fixture does not run imports, credentials or exports");
   };
-  let fault: string | undefined;
   const bridge: DesktopBridge = {
     readSettings: async () => native.read(),
     compareSettings: vi.fn(async (expected, next) => native.write(next, expected)),
@@ -67,43 +65,17 @@ export async function setupDesktop(
     nextFolderBatch: unsupported,
     endFolderScan: async () => {},
   };
-  const store = createSetupStore({
+  const store = createFolderPicker({
     journalPath: () => journal,
-    settings: {
-      read: () => native.read(),
-      preflight: (next: string, expected: string | null) => native.preflight(next, expected),
-      write: async (next: string | null, expected: string | null) => {
-        if (!bridge.compareSettings) throw Error("Missing synthetic CAS");
-        await bridge.compareSettings(expected, next);
-      },
-    },
-    libraryRoot: () => library,
-    appBase: () => app,
-    protectedPaths: () => [profile],
-    schema: async () => schema,
-    locality: async () => "local",
     picker: async () => {
       const value = queue.shift();
       if (value instanceof Error) throw value;
       return value ?? null;
     },
-    fault: (phase: string) => {
-      if (phase === fault) {
-        fault = undefined;
-        throw Error("Injected " + phase);
-      }
-    },
   });
   Object.assign(bridge, {
-    setupCapabilities: async () => store.capabilities(),
-    assertSetupAvailable: async () => store.availability(),
-    pickSetupFolder: vi.fn((purpose: string) => store.pick(owner, purpose)),
-    previewSetup: vi.fn((request: unknown) => store.preview(owner, request)),
-    beginSetup: vi.fn((...args: unknown[]) => store.begin(owner, ...args)),
-    commitSetup: vi.fn((...args: unknown[]) => store.commit(owner, ...args)),
-    finishSetup: vi.fn((...args: unknown[]) => store.finish(owner, ...args)),
-    recoverSetup: (...args: unknown[]) => store.recover(owner, ...args),
-    cancelSetup: vi.fn((...args: unknown[]) => store.cancel(owner, ...args)),
+    assertSetupAvailable: async () => store.assertAvailable(),
+    pickSetupFolder: vi.fn(() => store.pick({ check: () => {} })),
   });
   return {
     root,
@@ -114,12 +86,7 @@ export async function setupDesktop(
     initial,
     native,
     bridge,
-    store,
-    owner,
     queue,
-    fail: (phase: string) => {
-      fault = phase;
-    },
     dispose: () => fs.rmSync(root, { recursive: true, force: true }),
   };
 }

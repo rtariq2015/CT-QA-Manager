@@ -69,19 +69,18 @@ it("actual main tracks pending handler before queue; reserved direct settings/PD
       ["ctqa:saveFailedImport", ["synthetic.pdf", "pdf-read-failed", new Uint8Array([1])]],
       ["ctqa:reviewFailedImport", ["unknown", "unknown"]],
       ["ctqa:startFolderScan", [{}]],
-      ["ctqa:recoverSetup", [null]],
+      ["ctqa:pickSetupFolder", []],
     ] as const)
       await expect(h.call(channel, ...args)).rejects.toThrow("WRITE_BUSY");
     expect(fs.readFileSync(path.join(h.profile, "Settings.json"))).toEqual(before);
     expect(fs.existsSync(path.join(h.profile, "QA Library"))).toBe(false);
     await expect(h.call("ctqa:endFolderScan", "absent")).resolves.toBeUndefined();
-    await expect(h.call("ctqa:cancelSetup", "absent", null)).resolves.toBeDefined();
   } finally {
     held.release();
     h.cleanup();
   }
 });
-it("actual setup recovery excludes its maintenance request from drain; actual folder lease blocks reservation but end remains available", async () => {
+it("actual folder lease blocks reservation but end remains available", async () => {
   const h = nativeCaptureHarness();
   try {
     const folder = path.join(h.root, "intake");
@@ -97,9 +96,6 @@ it("actual setup recovery excludes its maintenance request from drain; actual fo
       assignments: {},
     });
     await h.call("ctqa:compareSettings", null, buildSettingsJson(config));
-    await expect(
-      h.call("ctqa:recoverSetup", { settings: null, filings: null }),
-    ).resolves.toBeDefined();
     const scan = (await h.call("ctqa:startFolderScan", source)) as { ok: boolean; id: string };
     expect(scan.ok).toBe(true);
     await expect(h.barrier.reserve()).rejects.toThrow("folder scan active");

@@ -230,7 +230,7 @@ async function fixture(options: { empty?: boolean; coldCatalog?: boolean } = {})
       ? require("../../electron/catalog.cjs").createCatalog(() => library)
       : h.native.catalog,
     inbox: h.native.inboxStore,
-    assertAvailable: () => h.native.setupStore.availability(),
+    assertAvailable: async () => h.native.folderPicker.assertAvailable(),
     checkRequester: (requester: object) => {
       if (!live.has(requester)) throw Error("revoked");
     },

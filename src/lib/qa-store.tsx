@@ -20,7 +20,6 @@ import {
   recoverSettings,
   SettingsTransactionError,
   type SettingsIO,
-  type SettingsSetupPlan,
   SettingsConflictError,
   browserSettingsLock,
 } from "./qa-settings-transaction";
@@ -80,7 +79,6 @@ interface Store {
     config: Config,
     filings?: Filings,
     expectedBase?: string,
-    setupPlan?: SettingsSetupPlan,
     admission?: QaWriteAdmission,
   ) => Promise<UnitConfig>;
   assignReport: (reportId: string, unitId: string) => Promise<void>;
@@ -189,22 +187,8 @@ export function QaProvider({ children }: { children: ReactNode }) {
       lock: browserSettingsLock,
       ...(bridge
         ? {
-            ...(bridge.beginSetup && bridge.commitSetup && bridge.recoverSetup && bridge.finishSetup
-              ? {
-                  setup: {
-                    assertSetupAvailable: async () => {
-                      if (!bridge.assertSetupAvailable)
-                        throw new Error(
-                          "Native setup availability cannot be verified; recovery remains paused",
-                        );
-                      await bridge.assertSetupAvailable();
-                    },
-                    beginSetup: bridge.beginSetup.bind(bridge),
-                    commitSetup: bridge.commitSetup.bind(bridge),
-                    recoverSetup: bridge.recoverSetup.bind(bridge),
-                    finishSetup: bridge.finishSetup.bind(bridge),
-                  },
-                }
+            ...(bridge.assertSetupAvailable
+              ? { assertSetupAvailable: bridge.assertSetupAvailable.bind(bridge) }
               : {}),
             readNative: () => bridge.readSettings(),
             writeNative: async (next: string | null, expected: string | null) => {
@@ -536,14 +520,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
           );
       }
       // Persist IDs once, before settings edits, catalog refresh or source scans.
-      await persistSettings(
-        io,
-        current,
-        undefined,
-        { local, native: native ?? null },
-        undefined,
-        admission,
-      );
+      await persistSettings(io, current, undefined, { local, native: native ?? null }, admission);
       if (bootActive.current) {
         installConfig(current);
         configInstalled.current = true;
@@ -928,15 +905,12 @@ export function QaProvider({ children }: { children: ReactNode }) {
     input: Config,
     filings?: Filings,
     expectedBase?: string,
-    setupPlan?: SettingsSetupPlan,
     admission?: QaWriteAdmission,
   ): Promise<UnitConfig> => {
     if (!admission) {
       if (qaCommitInProgress()) throw new Error("WRITE_REENTRANT");
       const requestedBase = expectedBase ?? settingsBaseToken(configRef.current);
-      return withQaWriteAdmission((token) =>
-        saveConfig(input, filings, requestedBase, setupPlan, token),
-      );
+      return withQaWriteAdmission((token) => saveConfig(input, filings, requestedBase, token));
     }
     if (reloadRequiredRef.current)
       throw new Error(
@@ -959,9 +933,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     }
     const base = expectedBase ?? settingsBaseToken(configRef.current);
     if (settingsBaseToken(configRef.current) !== base) throw new SettingsConflictError();
-    const reconciled = reconcileConfig(configRef.current, input, reportsRef.current);
-    // Native setup snapshots keep the same credential-free wire/local target.
-    const next = window.ctqaPortableEnabled && setupPlan ? portableConfig(reconciled) : reconciled;
+    const next = reconcileConfig(configRef.current, input, reportsRef.current);
     if (filings !== undefined) parseFilings(JSON.stringify(filings));
     pauseImports();
     settingsWriting.current = true;
@@ -974,14 +946,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
       const discovered = (await desktop()?.listCatalog()) ?? [];
       if (settingsBaseToken(configRef.current) !== base) throw new SettingsConflictError();
       reconcileConfig(configRef.current, next, discovered);
-      await persistSettings(
-        persistenceIO(admission),
-        next,
-        filings,
-        { base },
-        setupPlan,
-        admission,
-      );
+      await persistSettings(persistenceIO(admission), next, filings, { base }, admission);
       setLocalReports((current) => {
         const known = new Set(current.map((r) => r.id)),
           additional = discovered.filter((r) => !known.has(r.id));
@@ -1075,7 +1040,6 @@ export function QaProvider({ children }: { children: ReactNode }) {
         if (!report) throw new Error("Report not found");
         await saveConfig(
           assignment(configRef.current, report, unitId),
-          undefined,
           undefined,
           undefined,
           admission,
