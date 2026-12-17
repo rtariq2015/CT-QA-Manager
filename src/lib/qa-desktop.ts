@@ -122,6 +122,8 @@ export interface DesktopBridge extends Partial<SetupBridge>, Partial<CaptureBrid
   listCatalog(digest?: string): Promise<Report[]>;
   saveFailedImport(name: string, code: PdfFailureCode, bytes: Uint8Array, binding?: import("./qa-identity").ImportBinding): Promise<FailedImport | null>;
   listFailedImports(): Promise<FailedImport[]>;
+  /** Of these stored PDFs, the ones the library now holds a report from. */
+  settledFailedImports(ids: string[]): Promise<string[]>;
   openFailedImport(id: string): Promise<Uint8Array>;
   reviewFailedImport(id: string, token?: string): Promise<void>;
   compareSettings?(expected: string | null, next: string | null): Promise<void>;

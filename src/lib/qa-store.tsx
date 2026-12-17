@@ -279,14 +279,13 @@ export function QaProvider({ children }: { children: ReactNode }) {
   );
   const refreshStoredFailures = useCallback(async () => {
     const bridge = desktop(),
-      before = new Set(failuresRef.current.filter((e) => e.archived).map((e) => e.id));
-    if (!bridge || !before.size) return;
-    await withQaWriteAdmission(async () => {
-      const stored = new Set((await bridge.listFailedImports()).map((e) => e.id));
-      const settled = (e: FailedImport) => e.archived && before.has(e.id) && !stored.has(e.id);
-      if (failuresRef.current.some(settled))
-        setFailedImports((entries) => entries.filter((e) => !settled(e)));
-    });
+      stored = failuresRef.current.filter((e) => e.archived).map((e) => e.id);
+    if (!bridge || !stored.length) return;
+    // Only a PDF the program confirms as read leaves the list. One it cannot check stays.
+    const read = new Set(await bridge.settledFailedImports(stored));
+    const settled = (e: FailedImport) => e.archived && read.has(e.id);
+    if (failuresRef.current.some(settled))
+      setFailedImports((entries) => entries.filter((e) => !settled(e)));
   }, [setFailedImports]);
   const markFailedImportReviewed = async (failure: FailedImport) =>
     withQaWriteAdmission(async () => {

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { placedPdf } from "@/test/synthetic-pdf";
 import { discardPreparedPdf, prepareQaPdf } from "./qa-pdf";
+import { headerIdentityEvidence } from "./qa-identity";
 import { triage } from "./qa-triage";
 import { DEFAULT, normalizeConfig } from "./qa-settings";
 import { pauseImports, resumeImports } from "./qa-import-gate";
@@ -135,6 +136,29 @@ it.each([
     expect(report.identity?.evidenceIncomplete).toBeUndefined();
   },
 );
+it("reads a scanner line only at the top or bottom of a page, not in its text", () => {
+  const line = "Example Imaging Center | SOMATOM X.cite | Serial Number: EXAMPLE-1",
+    text = (n: number) => Array.from({ length: n }, (_, i) => `Text ${i}`),
+    found = (before: number, after: number) =>
+      headerIdentityEvidence(
+        [{ page: 1, lines: [...text(before), line, ...text(after)] }],
+        "va40",
+      ).printed.map((e) => e.ruleId);
+  expect(found(3, 9)).toEqual(["va40.header.serial.v1"]);
+  expect(found(4, 9)).toEqual([]);
+  expect(found(9, 4)).toEqual([]);
+  expect(found(9, 3)).toEqual(["va40.footer.serial.v1"]);
+});
+it("loses nothing when a long report prints the same serial number at the top and the bottom", () => {
+  const line = (serial: string) =>
+      `Example Imaging Center | SOMATOM X.cite | Serial Number: ${serial}`,
+    text = Array.from({ length: 12 }, (_, i) => `Text ${i}`),
+    pages = Array.from({ length: 65 }, (_, i) => ({ page: i + 1, lines: [line("1"), ...text] })),
+    last = (serial: string) =>
+      headerIdentityEvidence([...pages, { page: 66, lines: [...text, line(serial)] }], "va40");
+  expect(last("1").evidenceIncomplete).toBeUndefined();
+  expect(last("2").evidenceIncomplete).toBe(true);
+});
 it("still refuses a scanner model it does not know", async () => {
   await expect(read(equipment("SOMATOM Drive Unknown Variant", ["City", "City"]))).rejects.toThrow(
     /Scanner identity/,

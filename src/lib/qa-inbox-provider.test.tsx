@@ -85,12 +85,14 @@ it("drops stored unreadable PDFs that were read since, and keeps the others", as
       code: "scanner-unrecognized",
       archived: true,
     }),
-    list = vi.fn(async () => [stored("c"), stored("d"), warning]);
+    list = vi.fn(async () => [stored("c"), stored("d"), warning]),
+    settled = vi.fn(async (): Promise<string[]> => []);
   (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop = {
     readSettings: async () => null,
     compareSettings: async () => {},
     listCatalog: async () => [],
     listFailedImports: list,
+    settledFailedImports: settled,
   };
   const h = renderHook(() => useQa(), { wrapper });
   await waitFor(() => expect(h.result.current.failedImports).toHaveLength(3));
@@ -102,8 +104,13 @@ it("drops stored unreadable PDFs that were read since, and keeps the others", as
     archived: false,
   };
   act(() => h.result.current.addFailedImport(sourceIssue));
-  list.mockImplementation(async () => [stored("d"), warning]);
+  // No answer, as when the library cannot be reached, must never empty the list.
   await act(async () => h.result.current.refreshStoredFailures());
+  expect(h.result.current.failedImports).toHaveLength(4);
+  settled.mockImplementation(async () => ["c".repeat(64), warning.id, sourceIssue.id]);
+  await act(async () => h.result.current.refreshStoredFailures());
+  expect(settled).toHaveBeenLastCalledWith(["d".repeat(64), "c".repeat(64)]);
+  expect(list).toHaveBeenCalledTimes(1);
   const left = h.result.current.failedImports.map((entry) => entry.fileName);
   expect(left).toContain("d.pdf");
   expect(left).toContain("source.pdf");

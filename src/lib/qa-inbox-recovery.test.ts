@@ -245,6 +245,38 @@ it("settles a stored PDF once the library holds a report read from the same byte
   saved.clear();
   expect(await native.list()).toHaveLength(1);
 });
+it("confirms only stored PDFs it has checked, and none when the Inbox cannot be read", async () => {
+  const f = fixture(true),
+    saved = new Set<string>(),
+    native = nativeInboxHarness(f.root, (digest) => saved.has(digest)),
+    second = (await native.save("second.pdf", "invalid-pdf", Buffer.from("SYNTHETIC SECOND")))!;
+  expect(await native.settled([f.id, second.id])).toEqual([]);
+  saved.add(hash(f.bytes));
+  expect(await native.settled([f.id, second.id, "0".repeat(64)])).toEqual([f.id]);
+  await expect(native.settled(["../outside"])).rejects.toThrow();
+  const lstat = fs.lstatSync,
+    spy = vi.spyOn(fs, "lstatSync").mockImplementation(((
+      ...args: Parameters<typeof fs.lstatSync>
+    ) => {
+      if (args[0] === f.inbox) throw Object.assign(Error("SYNTHETIC offline"), { code: "EACCES" });
+      return lstat(...args);
+    }) as typeof fs.lstatSync);
+  expect(await native.settled([f.id])).toEqual([]);
+  spy.mockRestore();
+  fs.writeFileSync(f.pdf, "SYNTHETIC replaced bytes");
+  saved.add(hash("SYNTHETIC replaced bytes"));
+  expect(await native.settled([f.id])).toEqual([]);
+  fs.rmSync(f.inbox, { recursive: true });
+  expect(await native.settled([f.id])).toEqual([]);
+});
+it("every action the window can ask for has a handler in the program", () => {
+  const read = (file: string) => fs.readFileSync(file, "utf8"),
+    main = read("electron/main.cjs"),
+    asked = [...read("electron/preload.cjs").matchAll(/invoke\("(ctqa:\w+)"/g)].map((m) => m[1]!);
+  expect(asked).toContain("ctqa:settledFailedImports");
+  expect(asked.filter((name) => !main.includes(`handleAppMessage("${name}"`))).toEqual([]);
+  expect(read("electron/preload.cjs")).toMatch(/\bsettledFailedImports: \(ids\) =>/);
+});
 it("never settles a damaged stored PDF", async () => {
   const f = fixture();
   fs.writeFileSync(f.pdf, "SYNTHETIC replaced bytes");

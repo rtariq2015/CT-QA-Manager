@@ -38,6 +38,12 @@ export function nativeInboxHarness(
       await (
         handlers.get("ctqa:listFailedImports") as () => FailedImport[] | Promise<FailedImport[]>
       )(),
+    settled: async (ids: unknown) =>
+      await (
+        handlers.get("ctqa:settledFailedImports") as (
+          ...args: unknown[]
+        ) => string[] | Promise<string[]>
+      )({}, ids),
     save: (name: string, code: string, data: Uint8Array) =>
       Promise.resolve(
         (

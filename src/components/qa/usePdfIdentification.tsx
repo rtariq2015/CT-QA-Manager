@@ -23,17 +23,20 @@ export const pendingIdentification = Symbol("pending scanner identification");
 export const skippedIdentification = Symbol("scanner identification put off until the next start");
 /** A PDF found in the folder of another scanner model. */
 export class WrongScannerError extends PdfReadError {
-  constructor(readonly printed: ScannerId) {
+  constructor(
+    readonly printed: ScannerId,
+    readonly digest: string,
+  ) {
     super("wrong-scanner", "This report is from a different scanner model than its folder");
   }
 }
-/** Every PDF printing the same unknown scanner is one question, not one per PDF. */
+/** Every PDF printing the same unknown scanner is one question, however many pages repeat it. */
 function questionKey(prepared: PreparedPdf) {
   const printed = prepared.report.identity?.printed ?? [];
   return printed.length
     ? JSON.stringify([
         prepared.report.scanner,
-        ...printed.map((e) => `${e.kind}:${e.value}`).sort(),
+        ...[...new Set(printed.map((e) => `${e.kind}:${e.value}`))].sort(),
       ])
     : prepared.digest;
 }
@@ -93,7 +96,7 @@ export function usePdfIdentification(onRescan?: () => void) {
       // No answer can make this PDF the folder's scanner, so it must not stop the other PDFs.
       const folderUnit = current.current.config.units.find((u) => u.id === binding.unitId);
       if (options.background && folderUnit && folderUnit.model !== prepared.report.scanner)
-        throw new WrongScannerError(prepared.report.scanner);
+        throw new WrongScannerError(prepared.report.scanner, prepared.digest);
       if (options.background && putOff.current.has(questionKey(prepared)))
         return skippedIdentification;
       // Native folder scans are separate leases. Caller ends it before any dialog/settings save.

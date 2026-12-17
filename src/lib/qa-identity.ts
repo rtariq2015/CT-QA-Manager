@@ -160,7 +160,7 @@ export function headerIdentityEvidence(
     if (printed.length === 64) {
       // A long report repeats its scanner line on every page. Only a new value is lost evidence.
       incomplete ||= !printed.some(
-        (e) => e.kind === kind && e.value === value && e.model === model && e.ruleId === ruleId,
+        (e) => e.kind === kind && e.value === value && e.model === model,
       );
       return;
     }
@@ -480,6 +480,7 @@ export function identitySetupCandidate(
  * A configured folder already says which scanner its PDFs are from, so a number the program has
  * not seen before is no reason to stop. It is when saved reports show that number on another
  * scanner, or a different number on this one: then the folder may hold another machine's PDFs.
+ * An answer given for one report covers that report only, not later PDFs with the same number.
  */
 export function folderSettlesScanner(
   report: Report,
@@ -502,17 +503,22 @@ export function folderSettlesScanner(
   );
   if (!unknown.length) return true;
   const retired = new Set(config.units.filter((u) => u.retired).map((u) => u.id));
-  const own = { serial: new Set<string>(), systemId: new Set<string>() };
+  const own = { serial: new Set<string>(), systemId: new Set<string>() },
+    settled = { serial: new Set<string>(), systemId: new Set<string>() };
   for (const saved of reports) {
     if (saved.scanner !== report.scanner || !saved.identity?.printed.length) continue;
-    const other = unitScope(saved, config);
-    if (!other || retired.has(other)) continue;
+    const { state, unitId: other, basis } = effectiveIdentity(saved, config);
+    if (state !== "assigned" || !other || retired.has(other)) continue;
     for (const e of saved.identity.printed) {
-      if (other === unitId) own[e.kind].add(e.value);
-      else if (unknown.some((u) => u.kind === e.kind && u.value === e.value)) return false;
+      if (other === unitId) {
+        own[e.kind].add(e.value);
+        if (basis !== "operator") settled[e.kind].add(e.value);
+      } else if (unknown.some((u) => u.kind === e.kind && u.value === e.value)) return false;
     }
   }
-  return unknown.every((e) => !own[e.kind].size || own[e.kind].has(e.value));
+  return unknown.every(
+    (e) => settled[e.kind].has(e.value) || [...own[e.kind]].every((value) => value === e.value),
+  );
 }
 /** Explicit future association; report-only decisions remain assignment(). Never called by import. */
 export function rememberPrintedIdentifier(
