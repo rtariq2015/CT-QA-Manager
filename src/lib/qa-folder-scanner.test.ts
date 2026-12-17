@@ -103,3 +103,43 @@ it("never answers for a PDF opened by hand or one that contradicts the saved num
   expect(folderSettlesScanner(from(b, serial("1"), known), known, [])).toBe(false);
   expect(folderSettlesScanner(from(a, serial("1"), known), known, [])).toBe(true);
 });
+it("keeps reading a number remembered by an earlier version together with the text beside it", () => {
+  const unit = newUnit("Room 3", "drive"),
+    remembered = normalizeConfig({
+      ...base,
+      units: [unit],
+      sources: [newSource(unit, "/synthetic/c")],
+      identifierMappings: [
+        {
+          id: `mapping-${crypto.randomUUID()}`,
+          unitId: unit.id,
+          model: "drive",
+          kind: "serial",
+          value: "EX-1   District",
+          status: "active",
+          revision: 1,
+          provenance: { kind: "legacy-configured" },
+        },
+      ],
+    }),
+    source = remembered.sources[0]!,
+    lines = [
+      "Product Name   SOMATOM Drive",
+      "Serial Number: EX-1   District",
+      "Report Date 2026-07-01 07:05:14",
+      "Quality Daily Noise",
+      "Test Results OK",
+    ],
+    parsed = parseSiemensPages(
+      [{ page: 1, lines, cells: lines.map((line) => line.split("   ")) }],
+      "remembered.pdf",
+      1,
+    ),
+    report = identityReport(parsed, "f".repeat(64), remembered, {
+      sourceId: source.id!,
+      unitId: unit.id,
+      bindingRevision: 1,
+    });
+  expect(report.identity).toMatchObject({ state: "assigned", unitId: unit.id });
+  expect(folderSettlesScanner(report, remembered, [])).toBe(true);
+});

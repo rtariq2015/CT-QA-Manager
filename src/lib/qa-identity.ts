@@ -98,25 +98,6 @@ export function headerUnitEvidence(
 ): PrintedUnitEvidence[] {
   return headerIdentityEvidence(pages, "vb").printed;
 }
-/**
- * A second table beside the scanner's can share a row. A label keeps only its own value: the rest
- * of its cell, or the next cell. Every serial number and system ID in the row is kept.
- */
-function ownCells(line: string, cells: string[] = []) {
-  const product = /^Product[ \t\u00a0]+Name\b[ \t\u00a0]*:?(.*)$/.exec(cells[0] ?? "");
-  if (product) return product[1] ? cells[0]! : cells.slice(0, 2).join(" ");
-  const identifier = /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)[ \t\u00a0]*:(.*)$/i,
-    anyLabel = /[^\s:]\s*:(?:\s|$)/;
-  if (line.includes("|") || !identifier.test(cells[0] ?? "")) return line;
-  return cells
-    .flatMap((cell, i) => {
-      const label = identifier.exec(cell),
-        next = cells[i + 1] ?? "";
-      if (!label) return [];
-      return [label[1] || !next || anyLabel.test(next) ? cell : `${cell} ${next}`];
-    })
-    .join(" | ");
-}
 /** Supported leading product-header blocks and VA40 scanner bands at a page's top or bottom only. */
 export function headerIdentityEvidence(
   pages: { page: number; lines: string[]; cells?: string[][] }[],
@@ -200,7 +181,13 @@ export function headerIdentityEvidence(
         current = undefined;
       }
       if (closed) continue;
-      const row = ownCells(raw, p.cells?.[i]);
+      // A second table beside this one can share the row. Only the first two cells are its own.
+      const cells = p.cells?.[i] ?? [];
+      const row = /^Product[ \t\u00a0]+Name[ \t\u00a0]*:?$/.test(cells[0] ?? "")
+        ? cells.slice(0, 2).join(" ")
+        : /^Product[ \t\u00a0]+Name\b/.test(cells[0] ?? "")
+          ? cells[0]!
+          : raw;
       const product =
         /^Product[ \t\u00a0]+Name(?:[ \t\u00a0]*:[ \t\u00a0]*|[ \t\u00a0]+|$)(.*)$/.exec(row);
       const standalone = i < 5 && readHeaderModel(raw) === "xcite";
@@ -221,7 +208,7 @@ export function headerIdentityEvidence(
         current = undefined;
         continue;
       }
-      const parts = row.split("|").map((v) => v.trim());
+      const parts = raw.split("|").map((v) => v.trim());
       if (
         parts.some(
           (part) =>
@@ -236,11 +223,11 @@ export function headerIdentityEvidence(
       }
       if (
         parts.length === 1 &&
-        /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)\s*:\s*$/i.test(row)
+        /^(?:Serial[ \t\u00a0]+Number|System[ \t\u00a0]+ID)\s*:\s*$/i.test(raw)
       ) {
-        const value = (p.cells?.[i + 1]?.[0] ?? p.lines[i + 1])?.trim() ?? "";
+        const value = p.lines[i + 1]?.trim() ?? "";
         if (/^[A-Za-z0-9_][A-Za-z0-9._:/+-]{0,199}$/.test(value)) {
-          addIdentifier(row + " " + value, current, p.page, "header");
+          addIdentifier(raw + " " + value, current, p.page, "header");
           i++;
         } else incomplete = true;
       } else for (const part of parts) addIdentifier(part, current, p.page, "header");

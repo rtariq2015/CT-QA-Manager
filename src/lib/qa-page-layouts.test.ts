@@ -136,60 +136,6 @@ it.each([
     expect(report.identity?.evidenceIncomplete).toBeUndefined();
   },
 );
-it.each([
-  ["beside its value", ["Serial Number:", "EXAMPLE-2"], undefined],
-  ["in one piece", ["Serial Number: EXAMPLE-2"], undefined],
-  ["above its value", ["Serial Number:"], "EXAMPLE-2"],
-] as [string, string[], string | undefined][])(
-  "keeps another table's text out of a serial number printed %s",
-  async (_, [label, value], below) => {
-    const report = await read([
-      [
-        at(60, 700, "Product Name"),
-        at(170, 700, "SOMATOM Drive"),
-        at(320, 700, "City"),
-        at(60, 680, label!),
-        ...(value ? [at(170, 680, value)] : []),
-        at(320, 680, "Tube Assembly: 7"),
-        ...(below ? [at(60, 664, below), at(320, 664, "District")] : []),
-        at(60, 600, "Report Date 2026-07-01 07:05:14"),
-        at(60, 560, "Quality Daily Noise"),
-        at(60, 540, "Test Results OK"),
-      ],
-    ]);
-    expect(report.identity?.printed).toMatchObject([{ kind: "serial", value: "EXAMPLE-2" }]);
-    expect(report.identity?.evidenceIncomplete).toBeUndefined();
-  },
-);
-it("keeps every serial number and system ID printed in one row", () => {
-  const found = (line: string, cells?: string[]) => {
-    const { printed, evidenceIncomplete } = headerIdentityEvidence(
-      [
-        {
-          page: 1,
-          lines: ["Product Name SOMATOM Drive", line],
-          ...(cells ? { cells: [["Product Name SOMATOM Drive"], cells] } : {}),
-        },
-      ],
-      "vb",
-    );
-    return [printed.map((e) => `${e.kind} ${e.value}`), evidenceIncomplete];
-  };
-  const row = (...cells: string[]) => found(cells.join(" "), cells);
-  expect(row("Serial Number: 1", "System ID: 9")).toEqual([["serial 1", "systemId 9"], undefined]);
-  expect(row("Serial Number: 1", "Serial Number: 2")).toEqual([
-    ["serial 1", "serial 2"],
-    undefined,
-  ]);
-  expect(row("Serial Number:", "1", "City", "System ID:", "9")).toEqual([
-    ["serial 1", "systemId 9"],
-    undefined,
-  ]);
-  expect(row("Serial Number: 1", "System ID:")).toEqual([["serial 1"], true]);
-  const divided = "Serial Number: 1 | System ID: 9";
-  expect(found(divided, [divided])).toEqual([["serial 1", "systemId 9"], undefined]);
-  expect(found(divided, ["Serial Number: 1", "| System ID: 9"])).toEqual(found(divided));
-});
 it("reads a scanner line only at the top or bottom of a page, not in its text", () => {
   const line = "Example Imaging Center | SOMATOM X.cite | Serial Number: EXAMPLE-1",
     text = (n: number) => Array.from({ length: n }, (_, i) => `Text ${i}`),
