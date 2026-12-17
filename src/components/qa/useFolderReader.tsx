@@ -1,6 +1,7 @@
 import {
   pendingIdentification,
   skippedIdentification,
+  WrongScannerError,
   usePdfIdentification,
 } from "./usePdfIdentification";
 import { unitDisplayName } from "@/lib/qa-unit-name";
@@ -89,7 +90,14 @@ async function* walk(dir: DirHandle, prefix = ""): AsyncGenerator<SourcePdf> {
  * Everything stays in this browser tab: the PDFs are never uploaded anywhere.
  */
 export function useFolderReader(onDone?: () => void, autoConnect = false) {
-  const { addFailedImport, keepSourceIssues, catalogReadyForScan, config, settingsReady } = useQa();
+  const {
+    addFailedImport,
+    keepSourceIssues,
+    refreshStoredFailures,
+    catalogReadyForScan,
+    config,
+    settingsReady,
+  } = useQa();
   const [rescan, setRescan] = useState(false);
   const identification = usePdfIdentification(autoConnect ? () => setRescan(true) : undefined);
   const [sourceChoice, setSourceChoice] = useState("");
@@ -224,6 +232,26 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
             if (result.saved) saved++;
             if (result.archiveError) unsaved++;
           } catch (error) {
+            if (error instanceof WrongScannerError) {
+              const relativePath = file.relativePath ?? file.name,
+                id = JSON.stringify([
+                  binding.sourceId ?? binding.unitId ?? null,
+                  binding.bindingRevision ?? null,
+                  relativePath,
+                  error.code,
+                ]);
+              issueIds.add(id);
+              addFailedImport({
+                id,
+                binding: { ...binding, relativePath },
+                fileName: file.name,
+                code: error.code,
+                reason: `printed-${error.printed}`,
+                at: new Date().toISOString(),
+                archived: false,
+              });
+              log("error", "file", `${relativePath}: printed by ${error.printed}, not read`);
+            }
             scan.recordFailure(error);
             if (pdfReadErrorCode(error) === "empty-pdf") skipped++;
             else bad++;
@@ -348,6 +376,9 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           toast.error(`Scan interrupted for ${s.name}`);
         }
       }
+      await refreshStoredFailures().catch(() =>
+        log("warning", "folder", "Could not check the stored unreadable PDFs again"),
+      );
     } finally {
       scanning.current = false;
       setBusy(null);

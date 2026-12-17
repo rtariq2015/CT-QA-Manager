@@ -231,3 +231,37 @@ it("an inaccessible Inbox is not silently reported as absent", async () => {
     recovery: { reason: "root-unavailable", canAcknowledge: false },
   });
 });
+it("settles a stored PDF once the library holds a report read from the same bytes", async () => {
+  const f = fixture(true),
+    before = [fs.readFileSync(f.json), fs.readFileSync(f.pdf)],
+    saved = new Set<string>(),
+    native = nativeInboxHarness(f.root, (digest) => saved.has(digest));
+  saved.add(hash("another PDF"));
+  expect(await native.list()).toHaveLength(1);
+  saved.add(hash(f.bytes));
+  expect(await native.list()).toEqual([]);
+  // Nothing is written, so the entry returns if the saved copy is lost.
+  expect([fs.readFileSync(f.json), fs.readFileSync(f.pdf)]).toEqual(before);
+  saved.clear();
+  expect(await native.list()).toHaveLength(1);
+});
+it("never settles a damaged stored PDF", async () => {
+  const f = fixture();
+  fs.writeFileSync(f.pdf, "SYNTHETIC replaced bytes");
+  expect(await nativeInboxHarness(f.root, () => true).list()).toMatchObject([
+    { code: "inbox-recovery", recovery: { reason: "pdf-inconsistent" } },
+  ]);
+});
+it("stores another unreadable PDF without reading the ones already stored", async () => {
+  const f = fixture(),
+    native = nativeInboxHarness(f.root),
+    open = vi.spyOn(fs, "openSync"),
+    bytes = Buffer.from("SYNTHETIC SECOND INVALID PDF");
+  const entry = await native.save("second.pdf", "invalid-pdf", bytes);
+  expect(entry).toMatchObject({ fileName: "second.pdf", archived: true });
+  expect(open.mock.calls.filter(([file]) => file === f.pdf || file === f.json)).toEqual([]);
+  open.mockRestore();
+  expect(await native.list()).toHaveLength(2);
+  expect(await native.save("again.pdf", "invalid-pdf", bytes)).toMatchObject({ id: entry!.id });
+  expect(await native.list()).toHaveLength(2);
+});

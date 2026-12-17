@@ -72,8 +72,9 @@ function FailedPreview({
   failure: FailedImport;
   onReview: (failure: FailedImport) => Promise<void>;
 }) {
-  const verificationIssue =
-    failure.code === "source-unsafe" || failure.code === "archive-integrity";
+  const wrongScanner = failure.code === "wrong-scanner",
+    verificationIssue =
+      wrongScanner || failure.code === "source-unsafe" || failure.code === "archive-integrity";
   const previewEligible = !failure.recovery && !verificationIssue;
   const [previewState, setPreviewState] = useState<{ failure: FailedImport; url: string }>();
   const url = previewEligible && previewState?.failure === failure ? previewState.url : "";
@@ -158,9 +159,11 @@ function FailedPreview({
         <p className="text-sm text-muted-foreground">
           {failure.recovery
             ? `${failure.recovery.artifacts ? `${failure.recovery.artifacts} retained storage artifacts need recovery.` : "Storage artifact count could not be verified."} No report contents or QA result are inferred. Acknowledging this warning does not repair files or approve a report.`
-            : verificationIssue
-              ? "Check the source folder and existing saved copy. No PDF was imported or replaced for this issue. Mark reviewed to acknowledge the warning; this does not repair files."
-              : "Open the original to check it. Mark reviewed to clear it from this inbox."}
+            : wrongScanner
+              ? "It was not read. Move the PDF to the right scanner's folder, or correct the folder in Settings, then scan again."
+              : verificationIssue
+                ? "Check the source folder and existing saved copy. No PDF was imported or replaced for this issue. Mark reviewed to acknowledge the warning; this does not repair files."
+                : "Open the original to check it. Mark reviewed to clear it from this inbox."}
         </p>
         <div className="flex flex-wrap gap-2">
           {url && (
@@ -190,7 +193,7 @@ function FailedPreview({
           {failure.recovery
             ? "A preview is unavailable for this damaged Inbox entry."
             : verificationIssue
-              ? "No PDF is attached to this verification issue."
+              ? "The PDF is still in its folder. Open it there to check it."
               : unavailable
                 ? "The original PDF is unavailable. Reopen it from its source folder."
                 : "Opening original PDF…"}

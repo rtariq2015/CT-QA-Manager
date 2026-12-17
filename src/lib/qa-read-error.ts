@@ -5,7 +5,8 @@ export class PdfReadError extends Error {
       | "invalid-report-date"
       | "empty-pdf"
       | "source-unsafe"
-      | "archive-integrity",
+      | "archive-integrity"
+      | "wrong-scanner",
     message: string,
   ) {
     super(message);

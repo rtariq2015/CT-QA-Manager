@@ -30,6 +30,7 @@ export const failureLabels: Record<PdfFailureCode, string> = {
     "Damaged or incomplete Inbox storage needs recovery; original artifacts were retained",
   "source-unsafe":
     "The source file could not be verified inside its assigned folder; it was not imported",
+  "wrong-scanner": "This report is from a different scanner model than its folder",
   "archive-integrity":
     "The existing archive copy could not be verified; source and saved files were preserved",
   "empty-pdf": "The PDF is empty",
@@ -40,7 +41,7 @@ export const failureLabels: Record<PdfFailureCode, string> = {
   "pdf-read-failed": "The PDF could not be read",
 };
 
-/** Plain explanation and next step for each refusal made by the native archive check. */
+/** Plain explanation and next step for each refusal made when a PDF or its saved copy is checked. */
 export const archiveReasons: Record<string, string> = {
   "scanner-unconfirmed":
     "This scanner's model has not been confirmed. Confirm it in Settings, then scan again.",
@@ -52,5 +53,9 @@ export const archiveReasons: Record<string, string> = {
   "archive-content-unverified": "The saved copy has changed since it was saved.",
   "archive-digest-unavailable":
     "The saved record has no fingerprint to compare the saved copy against.",
+  "printed-drive": "It was printed by a SOMATOM Drive.",
+  "printed-flash": "It was printed by a SOMATOM Definition Flash.",
+  "printed-edge": "It was printed by a SOMATOM Definition Edge.",
+  "printed-xcite": "It was printed by a SOMATOM X.cite.",
   "source-binding-unverified": "The saved report is not linked to this scanner folder.",
 };

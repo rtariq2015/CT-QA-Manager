@@ -9,6 +9,8 @@ import {
   type PreparedPdf,
 } from "@/lib/qa-pdf";
 import type { ImportBinding } from "@/lib/qa-identity";
+import { PdfReadError } from "@/lib/qa-read-error";
+import type { ScannerId } from "@/lib/qa-data";
 import { Button } from "@/components/ui/button";
 import { ScannerIdentificationDialog } from "./ScannerIdentificationDialog";
 interface Pending {
@@ -19,6 +21,12 @@ interface Pending {
 }
 export const pendingIdentification = Symbol("pending scanner identification");
 export const skippedIdentification = Symbol("scanner identification put off until the next start");
+/** A PDF found in the folder of another scanner model. */
+export class WrongScannerError extends PdfReadError {
+  constructor(readonly printed: ScannerId) {
+    super("wrong-scanner", "This report is from a different scanner model than its folder");
+  }
+}
 /** Every PDF printing the same unknown scanner is one question, not one per PDF. */
 function questionKey(prepared: PreparedPdf) {
   const printed = prepared.report.identity?.printed ?? [];
@@ -63,7 +71,7 @@ export function usePdfIdentification(onRescan?: () => void) {
     classifyReport: current.current.classifyReport,
     addReport: current.current.addReport,
     addFailedImport: current.current.addFailedImport,
-    reports: () => current.current.reports,
+    reports: () => current.current.latestReports(),
   });
   async function read(
     file: File,
@@ -79,9 +87,13 @@ export function usePdfIdentification(onRescan?: () => void) {
     try {
       prepared = await prepareQaPdf(file, actions(), sourceKey, binding);
       if (!alive.current) return null;
-      const candidate = await inspectPreparedPdf(prepared, current.current.reports);
+      const candidate = await inspectPreparedPdf(prepared, current.current.latestReports());
       if (!alive.current) return null;
       if (!candidate.requiresConfirmation) return await commitPreparedPdf(prepared, actions());
+      // No answer can make this PDF the folder's scanner, so it must not stop the other PDFs.
+      const folderUnit = current.current.config.units.find((u) => u.id === binding.unitId);
+      if (options.background && folderUnit && folderUnit.model !== prepared.report.scanner)
+        throw new WrongScannerError(prepared.report.scanner);
       if (options.background && putOff.current.has(questionKey(prepared)))
         return skippedIdentification;
       // Native folder scans are separate leases. Caller ends it before any dialog/settings save.

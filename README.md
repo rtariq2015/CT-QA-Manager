@@ -68,6 +68,7 @@ Copying **Settings.json** alone moves the settings, not the saved reports or fil
 
 ## If something goes wrong
 
+- **A report is in the wrong folder:** each folder belongs to one scanner. A report from another scanner model is listed in **Review → Import issues** and is not read. Move the PDF, or correct the folder in Settings.
 - **A PDF was not accepted:** open **Review → Import issues** to see the reason. Windows keeps a copy of PDFs it could not read in **QA Library → Review Inbox**.
 - **Older reports show as Legacy / unassigned:** reports saved by version 5.8 have no scanner on record. Check the serial number printed in the PDF before you assign the report to a scanner.
 - **A folder does not connect:** use **Test connection** for that scanner in Settings.

@@ -3,6 +3,7 @@ import { captureImport, withAdmittedImport } from "./qa-import-gate";
 import {
   assignment,
   effectiveIdentity,
+  folderSettlesScanner,
   identityReport,
   identitySetupCandidate,
   type ImportBinding,
@@ -184,7 +185,7 @@ export async function inspectPreparedPdf(prepared: PreparedPdf, reports: Report[
       ...candidate,
       requiresConfirmation:
         !confirmedReport &&
-        (candidate.requiresConfirmation ||
+        ((candidate.requiresConfirmation && !folderSettlesScanner(current, gate.config, reports)) ||
           Boolean(match && effectiveIdentity(match, gate.config).state !== "assigned")),
     };
   });
@@ -390,6 +391,20 @@ async function readQaPdf(file: File, bytes: ArrayBuffer, digest: string) {
   }
 }
 
+type Part = { x: number; end: number; size: number; text: string };
+/** Words are less than a letter's height apart; separate table columns are further apart. */
+function splitCells(parts: Part[]): string[] {
+  const cells: string[] = [];
+  let end = -Infinity;
+  for (const part of parts) {
+    if (!part.text.trim()) continue;
+    if (cells.length && part.x - end <= part.size) cells[cells.length - 1] += ` ${part.text}`;
+    else cells.push(part.text);
+    end = Math.max(end, part.end);
+  }
+  return cells.map((cell) => cell.trim());
+}
+
 async function readInner(filename: string, bytes: ArrayBuffer) {
   const sizeKb = Math.round(bytes.byteLength / 1024);
   const { pdfjs, task, close } = await openPdf(new Uint8Array(bytes));
@@ -400,7 +415,7 @@ async function readInner(filename: string, bytes: ArrayBuffer) {
     for (let n = 1; n <= document.numPages; n++) {
       const page = await document.getPage(n);
       const content = await page.getTextContent();
-      type Row = { y: number; order: number; parts: { x: number; text: string }[] };
+      type Row = { y: number; order: number; parts: Part[] };
       const rows: Row[] = [];
       const byBand = new Map<number, Row[]>();
       for (const item of content.items) {
@@ -422,18 +437,13 @@ async function readInner(filename: string, bytes: ArrayBuffer) {
           if (bucket) bucket.push(row);
           else byBand.set(band, [row]);
         }
-        row.parts.push({ x, text: item.str });
+        row.parts.push({ x, text: item.str, end: x + item.width, size: item.height });
       }
+      const printed = rows.sort((a, b) => b.y - a.y).map((r) => r.parts.sort((a, b) => a.x - b.x));
       pages.push({
         page: n,
-        lines: rows
-          .sort((a, b) => b.y - a.y)
-          .map((r) =>
-            r.parts
-              .sort((a, b) => a.x - b.x)
-              .map((p) => p.text)
-              .join(" "),
-          ),
+        lines: printed.map((parts) => parts.map((p) => p.text).join(" ")),
+        cells: printed.map(splitCells),
       });
     }
     if (pages.every(({ lines }) => lines.every((line) => !line.trim()))) {

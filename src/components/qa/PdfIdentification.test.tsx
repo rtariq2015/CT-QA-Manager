@@ -275,6 +275,22 @@ it("saves a new scanner and reads its PDF on Windows, where folders cannot be sy
 it("native scan stops and closes lease before pending identity; no old batch continuation or hidden dialog", async () => {
   const f = await start(true),
     input = file("UNKNOWN-FOLDER");
+  // The folder answers for a number never seen before, so make it one that contradicts it: this
+  // scanner's saved report prints another serial number.
+  const earlier = parseSiemensPages([{ page: 1, lines: file("EARLIER").lines }], "old.pdf", 1);
+  await act(async () => {
+    f.qa.addReport({
+      ...earlier,
+      id: "earlier",
+      identity: {
+        ...earlier.identity!,
+        state: "assigned",
+        basis: "source",
+        unitId: f.initial.units[0]!.id,
+      },
+    });
+  });
+  const imported = () => f.qa.reports.filter((report) => report.id !== "earlier");
   let fresh = false;
   const end = vi.fn(async () => {}),
     next = vi.fn(async (id: string) => ({
@@ -319,7 +335,7 @@ it("native scan stops and closes lease before pending identity; no old batch con
     expect(next).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Choose scanner" })).toBeInTheDocument();
-    expect(f.qa.reports).toHaveLength(0);
+    expect(imported()).toHaveLength(0);
     expect(f.bridge.beginSetup).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Choose scanner" }));
     fireEvent.change(screen.getByLabelText("Physical scanner"), {
@@ -331,17 +347,17 @@ it("native scan stops and closes lease before pending identity; no old batch con
         .click(),
     );
     await screen.findByText(/No PDF was imported from the previous scan/);
-    expect(f.qa.reports).toHaveLength(0);
+    expect(imported()).toHaveLength(0);
     expect(f.qa.config.identifierMappings).toEqual([]);
     expect(Object.keys(f.qa.config.assignments)).toHaveLength(1);
     expect(next).toHaveBeenCalledTimes(1); // never consume another batch from the ended lease
     fresh = true;
     await act(async () => f.folder.connectAll());
     expect(next).toHaveBeenCalledTimes(3); // fresh enumeration of both configured sources
-    expect(f.qa.reports).toHaveLength(1);
-    expect(f.qa.reports[0]?.id).toBe(Object.keys(f.qa.config.assignments)[0]);
-    expect(f.qa.reports[0]?.printedStatus).toBe("NOT OK");
-    expect(f.qa.reports[0]?.needsReview).toBe(true);
+    expect(imported()).toHaveLength(1);
+    expect(imported()[0]?.id).toBe(Object.keys(f.qa.config.assignments)[0]);
+    expect(imported()[0]?.printedStatus).toBe("NOT OK");
+    expect(imported()[0]?.needsReview).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
   } finally {
     if (old) Object.defineProperty(File.prototype, "arrayBuffer", old);

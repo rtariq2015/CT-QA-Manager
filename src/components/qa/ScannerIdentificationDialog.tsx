@@ -351,7 +351,8 @@ export function ScannerIdentificationDialog({
                   {prepared.report.identity.printed.length === 1
                     ? `${printedName(prepared.report.identity.printed[0]!.kind).toLowerCase()} ${prepared.report.identity.printed[0]!.value}`
                     : "a printed number"}{" "}
-                  for this scanner. Otherwise the program asks again for every report.
+                  for this scanner.
+                  {!inFolder && " Otherwise the program asks again for every report."}
                 </span>
               </label>
               {remember && prepared.report.identity.printed.length > 1 && (

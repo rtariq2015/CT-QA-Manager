@@ -45,7 +45,7 @@ function isIncompleteSliceRow(lines: string[], index: number, rowPattern: RegExp
 }
 
 export const isVa40 = (all: string) =>
-  /\|\s*SOMATOM X\.cite\s*\|/.test(all) || /Product\s+Name\s*:?\s+SOMATOM\s+X\.cite\b/.test(all);
+  /\|\s*SOMATOM\s+X\.cite\s*\|/.test(all) || /Product\s+Name\s*:?\s+SOMATOM\s+X\.cite\b/.test(all);
 
 function iso(m: string, d: string, y: string) {
   return `${y}-${m}-${d}`;
@@ -216,7 +216,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     });
   };
 
-  // The page footer starts with the facility name, which can also be printed on other lines.
+  // The scanner line on each page starts with the facility name, which can also be printed on other lines.
   const facility = firstWord(/^[ \t\d]*([A-Za-z][^|\n]*)\|[ \t]*SOMATOM/m.exec(all)?.[1] ?? "");
   for (const p of pages) {
     if (p.lines.some((l) => /Table of Contents/.test(l))) continue;

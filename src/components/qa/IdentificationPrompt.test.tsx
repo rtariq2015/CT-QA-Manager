@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { createRequire } from "node:module";
@@ -62,8 +62,8 @@ const pdf = (serial: string, minute: number) =>
     "Tolerance: 6.83 ... 9.25",
     "6 7.5 In Tol.",
   ]);
-/** Room 1 holds two PDFs from a scanner nobody has named yet. Room 2's PDF is known. */
-async function start() {
+/** No serial number is saved for Room 1. Room 2's is. */
+async function open(room1: Uint8Array[]) {
   const f = await setupDesktop((folders) => {
     const a = newUnit("Room 1", "xcite"),
       b = newUnit("Room 2", "xcite");
@@ -94,7 +94,7 @@ async function start() {
   vi.stubGlobal("URL", { createObjectURL: () => "blob:synthetic", revokeObjectURL: () => {} });
   const [first, second] = f.initial.sources;
   const folders = new Map([
-    [first!.id!, [pdf("EXAMPLE-NEW", 11), pdf("EXAMPLE-NEW", 12)]],
+    [first!.id!, room1],
     [second!.id!, [pdf("EXAMPLE-KNOWN", 13)]],
   ]);
   f.bridge.startFolderScan = vi.fn(async (source) => ({
@@ -125,9 +125,7 @@ async function start() {
       <Probe />
     </QaProvider>,
   );
-  await screen.findByText("Which scanner is this PDF from?");
-  expect(screen.getByText("Any page")).toBeInTheDocument();
-  expect(f.bridge.startFolderScan).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Any page")).toBeInTheDocument();
   return {
     ...f,
     get qa() {
@@ -135,11 +133,41 @@ async function start() {
     },
   };
 }
+/** Room 1's folder holds PDFs from two machines, so the folder alone cannot answer for both. */
+async function start() {
+  const f = await open([pdf("EXAMPLE-NEW", 11), pdf("EXAMPLE-OTHER", 12)]);
+  await screen.findByText("Which scanner is this PDF from?");
+  expect(f.bridge.startFolderScan).toHaveBeenCalledTimes(1);
+  return f;
+}
 const click = async (name: string) =>
   act(async () => screen.getByRole<HTMLButtonElement>("button", { name }).click());
 const scanners = (qa: ReturnType<typeof useQa>) =>
   qa.reports.map((report) => report.identity?.unitId).sort();
 
+it("files a folder's PDFs under its scanner without asking about a serial number it has not seen", async () => {
+  const f = await open([pdf("EXAMPLE-NEW", 11), pdf("EXAMPLE-NEW", 12)]),
+    [a, b] = f.initial.units;
+  await waitFor(() => expect(f.qa.reports).toHaveLength(3));
+  expect(scanners(f.qa)).toEqual([a!.id, a!.id, b!.id].sort());
+  expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
+  expect(f.qa.config).toEqual(f.initial);
+});
+it("lists a report from another scanner model and keeps reading the folder", async () => {
+  const drive = syntheticPdf([
+    "Product Name SOMATOM Drive",
+    "Report Date 2026-07-01 07:05:14",
+    "Quality Daily Noise",
+    "Test Results NOT OK",
+  ]);
+  const f = await open([drive, pdf("EXAMPLE-NEW", 11)]);
+  await waitFor(() => expect(f.qa.reports).toHaveLength(2));
+  expect(scanners(f.qa)).toEqual(f.initial.units.map((unit) => unit.id).sort());
+  expect(f.qa.failedImports).toMatchObject([
+    { code: "wrong-scanner", reason: "printed-drive", fileName: "0.pdf", archived: false },
+  ]);
+  expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
+});
 it("asks on any page when the automatic scan meets an unknown scanner, and reads on after the answer", async () => {
   const f = await start(),
     [a, b] = f.initial.units;
@@ -153,9 +181,6 @@ it("asks on any page when the automatic scan meets an unknown scanner, and reads
   expect([...choice.options].map((option) => option.value)).toEqual(["", a!.id]);
   expect(screen.queryByRole("button", { name: "Add as a new scanner" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
-  );
   await click("Use scanner for this report");
   await waitFor(() => expect(f.qa.reports).toHaveLength(3));
   expect(scanners(f.qa)).toEqual([a!.id, a!.id, b!.id].sort());
@@ -164,8 +189,8 @@ it("asks on any page when the automatic scan meets an unknown scanner, and reads
 it("'Not now' puts that scanner off without holding up the other folders", async () => {
   const f = await start();
   await click("Not now");
-  await waitFor(() => expect(f.qa.reports).toHaveLength(1));
-  expect(scanners(f.qa)).toEqual([f.initial.units[1]!.id]);
+  await waitFor(() => expect(f.qa.reports).toHaveLength(2));
+  expect(scanners(f.qa)).toEqual(f.initial.units.map((unit) => unit.id).sort());
   expect(screen.queryByText("Which scanner is this PDF from?")).toBeNull();
   expect(f.qa.config).toEqual(f.initial);
 });

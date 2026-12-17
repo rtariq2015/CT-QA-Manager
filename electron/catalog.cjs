@@ -468,6 +468,11 @@ function createCatalog(libraryRoot) {
     },
     scopedSourceStatus,
     linkSavedSource,
+    /** Whether a saved report was read from exactly these bytes and its copy is in the library. */
+    hasSavedCopy(digest) {
+      const index = load();
+      return [...(byDigest.get(digest) ?? [])].some((key) => Boolean(localPdf(index.get(key))));
+    },
     /** Every saved report, or only those whose content has this digest. */
     reports(url, digest) {
       return [...load()]
