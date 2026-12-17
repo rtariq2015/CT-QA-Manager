@@ -67,6 +67,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace CtqaCheck -Name Win32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
           function Open-And-Close($folder, $profile, [switch]$StartEmpty) {
             $exe = Join-Path $folder 'CT QA Manager.exe'
             $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
@@ -84,11 +85,20 @@ jobs:
                   if ($process.MainWindowHandle -eq 0) { continue }
                   if ($process.MainWindowTitle -eq 'Error') { throw 'A fresh copy was refused instead of offering an empty library.' }
                   $name = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Start with an empty library')
-                  $button = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $name)
-                  if (!$button) { continue }
+                  $choices = @([System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).FindAll([System.Windows.Automation.TreeScope]::Descendants, $name))
+                  if (!$choices.Count) { continue }
                   if (Test-Path (Join-Path $folder 'QA State')) { throw 'A fresh copy wrote state before the choice was made.' }
-                  $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                  $asked = $true
+                  foreach ($button in $choices) {
+                    Write-Host "Choice: $($button.Current.ControlType.ProgrammaticName) class '$($button.Current.ClassName)' window $($button.Current.NativeWindowHandle)"
+                    $pattern = $null
+                    if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); $asked = $true; break }
+                    # Without a UI Automation pattern, send the native button its click message.
+                    if ($button.Current.NativeWindowHandle -ne 0) {
+                      $asked = [CtqaCheck.Win32]::PostMessage([IntPtr]$button.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+                      if ($asked) { break }
+                    }
+                  }
+                  if (!$asked) { throw 'The empty library button could not be pressed.' }
                   continue
                 }
                 if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
