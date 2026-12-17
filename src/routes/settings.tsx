@@ -162,7 +162,6 @@ function Settings() {
       [passwordKey(source)]: { binding: connectionKey(source), message, failed },
     }));
   const setup = useScannerSetup({
-    existingFoldersOnly: true,
     draft,
     committed: qa.config,
     reports: qa.reports,
@@ -343,14 +342,8 @@ function Settings() {
           (target.user ?? "") !== (selected.user ?? ""))
       )
         throw Error("SOURCE_CHANGED");
-      const plan = await setup.forSave(next);
-      const committed = admission
-        ? await qa.saveConfig(next, undefined, current.baseToken, plan, admission)
-        : plan
-          ? await qa.saveConfig(next, undefined, current.baseToken, plan)
-          : await qa.saveConfig(next, undefined, current.baseToken);
+      const committed = await qa.saveConfig(next, undefined, current.baseToken, admission);
       if (selected && !committed) throw Error("SOURCE_CHANGED");
-      setup.reset(true);
       const actual = committed ?? next;
       latestConfig.current = actual;
       installDraft(createSetupDraft(actual));
@@ -416,7 +409,6 @@ function Settings() {
   };
   const cancel = () => {
     if (savingRef.current) return;
-    setup.reset();
     installDraft(createSetupDraft(latestConfig.current));
     setDraftError(null);
     setPw({});
@@ -568,7 +560,7 @@ function Settings() {
         <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
           {isDesktop ? (
             <>
-              <Button variant="outline" onClick={() => void setup.choose(s.id!, "existing")}>
+              <Button variant="outline" onClick={() => void setup.choose(s.id!)}>
                 Choose existing folder for {unitName}
               </Button>
               {setup.chosen.includes(s.id!) && (
@@ -732,11 +724,7 @@ function Settings() {
           >
             {saving ? "Saving…" : "Save"}
           </Button>
-          <Button
-            variant="outline"
-            disabled={saving || (setup.begun && !qa.settingsReady)}
-            onClick={cancel}
-          >
+          <Button variant="outline" disabled={saving} onClick={cancel}>
             Cancel pending changes
           </Button>
         </PageHeader>

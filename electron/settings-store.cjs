@@ -28,7 +28,6 @@ function createSettingsStore(file, validate, { preimageDirectory } = {}) {
   let writing = false;
   return {
     read,
-    preflight,
     async write(next, expected) {
       if (writing) throw new Error("Another settings transaction is active");
       if (next !== null && typeof next !== "string")

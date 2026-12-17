@@ -71,7 +71,7 @@ it("uses live explicit tokens for nested settings bodies, and refuses forged/exp
   await withQaWriteAdmission(async (token) => {
     saved = token;
     await recoverSettings(io, token);
-    await persistSettings(io, config, undefined, undefined, undefined, token);
+    await persistSettings(io, config, undefined, undefined, token);
     qaCommit(token, () => expect(qaCommitInProgress()).toBe(true));
   });
   expect(data.has(SETTINGS_JOURNAL)).toBe(false);

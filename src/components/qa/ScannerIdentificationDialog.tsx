@@ -54,10 +54,7 @@ export function ScannerIdentificationDialog({
     draftRef.current = next;
     setDraft(next);
   };
-  // Saves as Settings does. Creating folders ahead of the save needs a disk
-  // operation Windows refuses, so a new scanner could never be saved there.
   const setup = useScannerSetup({
-    existingFoldersOnly: true,
     draft,
     committed: qa.config,
     reports: qa.reports,
@@ -113,7 +110,7 @@ export function ScannerIdentificationDialog({
     return editSetupDraft(next, value);
   }
   function select(id: string, future = remember, index = evidenceIndex) {
-    if (reserved.current || setup.begun) return;
+    if (reserved.current) return;
     try {
       const current = draftRef.current;
       // Keep committed records regardless of selection. Only this dialog's
@@ -127,11 +124,6 @@ export function ScannerIdentificationDialog({
           units.some((unit) => unit.id === source.unitId),
       );
       const next = stage(editSetupDraft(current, { units, sources }), id, future, index);
-      if (
-        units.length !== current.value.units.length ||
-        sources.length !== current.value.sources.length
-      )
-        setup.reset();
       install(next);
       setUnitId(id);
       setRemember(future);
@@ -150,7 +142,7 @@ export function ScannerIdentificationDialog({
     select(folderUnit.id);
   });
   function create() {
-    if (reserved.current || setup.begun) return;
+    if (reserved.current) return;
     try {
       const next = addSetupScanner(
         draftRef.current,
@@ -192,7 +184,6 @@ export function ScannerIdentificationDialog({
         );
       const committed = await qa.saveConfig(setup.target(), undefined, current.baseToken);
       decisionSaved = true;
-      setup.reset(true);
       install(createSetupDraft(committed));
       if (!alive.current) return;
       await onConfirm(unitId);
@@ -213,7 +204,7 @@ export function ScannerIdentificationDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !working && !(setup.begun && !qa.settingsReady)) onCancel();
+        if (!open && !working) onCancel();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
@@ -326,7 +317,7 @@ export function ScannerIdentificationDialog({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => void setup.choose(source.id!, "existing")}
+                        onClick={() => void setup.choose(source.id!)}
                       >
                         Choose report folder
                       </Button>

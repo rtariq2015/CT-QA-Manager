@@ -130,16 +130,6 @@ export function linkSetupFolder(
 
 /** Compare editable values without validating half-entered input. */
 export const setupDraftToken = (value: UnitConfig): string => configToken(value);
-export function setupRequirements(previous: UnitConfig, next: UnitConfig) {
-  return {
-    archiveUnits: next.units.filter((unit) => !previous.units.some((old) => old.id === unit.id)),
-    sources: next.sources.filter(
-      (source) =>
-        source.path.trim() &&
-        !previous.sources.some((old) => old.id === source.id && old.path === source.path),
-    ),
-  };
-}
 export function editSetupUnit(
   draft: SetupDraft,
   unitId: string,

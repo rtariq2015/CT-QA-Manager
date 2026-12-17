@@ -9,12 +9,6 @@ import {
 } from "./qa-settings";
 import type { ReportType } from "./qa-data";
 import { FILING_HISTORY_KEY, parseFilingHistory, filingHistoryText } from "./qa-filings";
-import type { SetupBridge, SetupSnapshot } from "./qa-desktop";
-import { sha256 } from "../../electron/unit-schema.mjs";
-export interface SettingsSetupPlan {
-  token: string;
-  digest: string;
-}
 import { settingsBaseToken } from "./qa-setup";
 
 export class SettingsConflictError extends Error {
@@ -65,10 +59,8 @@ export interface SettingsIO {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
-  setup?: Pick<
-    SetupBridge,
-    "assertSetupAvailable" | "beginSetup" | "commitSetup" | "recoverSetup" | "finishSetup"
-  >;
+  /** Refuses while an unfinished folder setup from an earlier version is present. */
+  assertSetupAvailable?(): Promise<void>;
   readNative?(): Promise<string | null>;
   writeNative?(text: string | null, expected: string | null): Promise<void>;
   /** Production adapter supplies same-origin Web Locks; test IO may be isolated. */
@@ -103,36 +95,21 @@ function restoreLocal(io: SettingsIO, key: string, text: string | null) {
 }
 async function rollback(io: SettingsIO, pre: Preimage, written?: string) {
   // Browser journal and exact native preimage persist until every recovery write succeeds.
-  await io.setup?.assertSetupAvailable();
+  await io.assertSetupAvailable?.();
   if (io.writeNative) {
     const current = (await io.readNative?.()) ?? null;
     if (current !== pre.native && current !== written)
       throw new Error("Native settings changed during recovery; preimage retained");
     if (current !== pre.native) await io.writeNative(pre.native, current);
   }
-  await io.setup?.assertSetupAvailable();
+  await io.assertSetupAvailable?.();
   restoreLocal(io, SETTINGS_KEY, pre.settings);
   restoreLocal(io, "qa-filings", pre.filings);
   if (Object.hasOwn(pre, "history")) restoreLocal(io, FILING_HISTORY_KEY, pre.history ?? null);
 }
-function localSnapshot(io: SettingsIO): SetupSnapshot {
-  return { settings: io.get(SETTINGS_KEY), filings: io.get("qa-filings") };
-}
-function checkSetupLocal(value: SetupSnapshot) {
-  for (const text of [value.settings, value.filings])
-    if (text !== null && (typeof text !== "string" || text.length > 2 * 1024 * 1024))
-      throw new Error("Unbounded setup recovery snapshot; scans paused");
-  if (value.settings !== null) normalizeConfig(JSON.parse(value.settings));
-  parseFilings(value.filings);
-}
-function installSetupLocal(io: SettingsIO, value: SetupSnapshot) {
-  checkSetupLocal(value);
-  if (io.get(SETTINGS_KEY) !== value.settings) restoreLocal(io, SETTINGS_KEY, value.settings);
-  if (io.get("qa-filings") !== value.filings) restoreLocal(io, "qa-filings", value.filings);
-  if (io.get(SETTINGS_KEY) !== value.settings || io.get("qa-filings") !== value.filings)
-    throw new Error("Setup local recovery readback failed; scans paused");
-}
 async function recoverUnlocked(io: SettingsIO): Promise<void> {
+  // Nothing is recovered over unfinished folder work of an earlier version.
+  await io.assertSetupAvailable?.();
   const text = io.get(SETTINGS_JOURNAL);
   if (text && text.length > 8 * 1024 * 1024)
     throw new Error("Settings journal is too large; scans paused");
@@ -153,7 +130,6 @@ async function recoverUnlocked(io: SettingsIO): Promise<void> {
       parseFilings(value.filings);
       parseFilingHistory(value.history);
     }
-    await io.setup?.assertSetupAvailable();
     if (io.portable && io.portableRecoveryCommitted) {
       if (
         io.get("qa-filings") !== linked.target.filings ||
@@ -179,78 +155,7 @@ async function recoverUnlocked(io: SettingsIO): Promise<void> {
     if (io.get(SETTINGS_JOURNAL) !== null) throw new Error("Filing recovery cleanup failed");
     return;
   }
-  if (linked?.version === 3) {
-    if (
-      typeof linked.setupId !== "string" ||
-      !/^[a-f0-9-]{36}$/.test(linked.setupId) ||
-      !linked.pre ||
-      typeof linked.written !== "string" ||
-      typeof linked.localTarget !== "string"
-    )
-      throw new Error("Invalid linked setup journal; scans paused");
-    checkSetupLocal(linked.pre);
-    normalizeConfig(JSON.parse(linked.localTarget));
-    if (linked.pre.native !== null) parseSettingsJson(linked.pre.native);
-    parseSettingsJson(linked.written);
-  }
-  // Do not apply an unrelated legacy transaction over a pending native setup.
-  if ((!linked || linked.version === 3) && io.setup) {
-    const observed = localSnapshot(io);
-    const recovery = await io.setup.recoverSetup(observed, linked?.setupId);
-    if (recovery) {
-      if (
-        io.get(SETTINGS_JOURNAL) !== text ||
-        JSON.stringify(localSnapshot(io)) !== JSON.stringify(observed)
-      )
-        throw new SettingsConflictError();
-      checkSetupLocal(recovery.local);
-      if (
-        io.portable &&
-        io.portableRecoveryCommitted &&
-        (recovery.local.settings !== linked?.localTarget ||
-          recovery.local.filings !== linked?.pre.filings ||
-          recovery.native !== linked?.written)
-      )
-        throw new SettingsConflictError();
-      if ((await io.readNative?.()) !== recovery.native) throw new SettingsConflictError();
-      if (JSON.stringify(localSnapshot(io)) !== JSON.stringify(observed))
-        throw new SettingsConflictError();
-      installSetupLocal(io, recovery.local);
-      io.remove(SETTINGS_JOURNAL);
-      if (io.get(SETTINGS_JOURNAL) !== null)
-        throw new Error("Setup journal cleanup failed; scans paused");
-      await io.setup.finishSetup(recovery.id, localSnapshot(io), true);
-      return;
-    }
-  }
-  if (linked?.version === 3) {
-    if (io.portable && io.portableRecoveryCommitted) {
-      if (
-        (await io.readNative?.()) !== linked.written ||
-        io.get(SETTINGS_KEY) !== linked.localTarget ||
-        io.get("qa-filings") !== linked.pre.filings
-      )
-        throw new SettingsConflictError();
-      io.remove(SETTINGS_JOURNAL);
-      if (io.get(SETTINGS_JOURNAL) !== null) throw new Error("Setup journal cleanup failed");
-      return;
-    }
-    if (!io.setup || (await io.readNative?.()) !== linked.pre.native)
-      throw new Error("Linked native setup intent missing or unavailable; recovery paused");
-    const current = localSnapshot(io);
-    if (
-      ![linked.pre.settings, linked.localTarget].includes(current.settings) ||
-      current.filings !== linked.pre.filings
-    )
-      throw new SettingsConflictError();
-    installSetupLocal(io, linked.pre);
-    io.remove(SETTINGS_JOURNAL);
-    if (io.get(SETTINGS_JOURNAL) !== null)
-      throw new Error("Setup journal cleanup failed; scans paused");
-    return;
-  }
   if (linked?.version === 2) {
-    await io.setup?.assertSetupAvailable();
     if (io.portable && io.portableRecoveryCommitted) {
       if (
         !linked.pre ||
@@ -304,7 +209,6 @@ async function persistUnlocked(
   input: Config,
   filings?: Record<string, ReportType>,
   expected?: SettingsExpected,
-  setupPlan?: SettingsSetupPlan,
   admission?: QaWriteAdmission,
 ): Promise<UnitConfig> {
   const next = normalizeConfig(input);
@@ -349,70 +253,9 @@ async function persistUnlocked(
   if (
     pre.settings === JSON.stringify(next) &&
     (!io.writeNative || pre.native === written) &&
-    checked === undefined &&
-    !setupPlan
+    checked === undefined
   )
     return next;
-  if (setupPlan) {
-    if (!io.setup || !io.writeNative || !io.readNative || checked !== undefined)
-      throw new Error(
-        "Native folder setup is unavailable or cannot change filings in the same operation",
-      );
-    if (
-      !/^[a-f0-9-]{36}$/.test(setupPlan.token) ||
-      !/^[a-f0-9]{64}$/.test(setupPlan.digest) ||
-      sha256(written) !== setupPlan.digest
-    )
-      throw new SettingsConflictError();
-    const localTarget = JSON.stringify(next);
-    const journal = JSON.stringify({
-      version: 3,
-      setupId: setupPlan.token,
-      pre,
-      written,
-      localTarget,
-    });
-    io.set(SETTINGS_JOURNAL, journal);
-    if (io.get(SETTINGS_JOURNAL) !== journal)
-      throw new SettingsTransactionError(
-        "Setup journal could not be verified; recovery required",
-        false,
-      );
-    try {
-      const begun = await io.setup.beginSetup(
-        setupPlan.token,
-        pre.native,
-        { settings: pre.settings, filings: pre.filings },
-        setupPlan.digest,
-        localTarget,
-      );
-      if (
-        begun.id !== setupPlan.token ||
-        (await io.readNative()) !== written ||
-        io.get(SETTINGS_KEY) !== pre.settings ||
-        io.get("qa-filings") !== pre.filings
-      )
-        throw new SettingsConflictError();
-      installSetupLocal(io, { settings: localTarget, filings: pre.filings });
-      await io.setup.commitSetup(begun.id, localSnapshot(io));
-      if (
-        io.get(SETTINGS_JOURNAL) !== journal ||
-        io.get(SETTINGS_KEY) !== localTarget ||
-        io.get("qa-filings") !== pre.filings ||
-        (await io.readNative()) !== written
-      )
-        throw new SettingsConflictError();
-      io.remove(SETTINGS_JOURNAL);
-      if (io.get(SETTINGS_JOURNAL) !== null) throw new Error("Setup journal cleanup failed");
-      await io.setup.finishSetup(begun.id, localSnapshot(io), true);
-      return next;
-    } catch {
-      throw new SettingsTransactionError(
-        "Folder setup was interrupted; retained recovery records must finish before further writes or scans",
-        false,
-      );
-    }
-  }
   io.set(SETTINGS_JOURNAL, JSON.stringify({ version: 2, pre, written }));
   try {
     if (io.writeNative && written !== pre.native) await io.writeNative(written, pre.native);
@@ -446,8 +289,7 @@ export function persistSettings(
   input: Config,
   filings?: Record<string, ReportType>,
   expected?: SettingsExpected,
-  setupPlan?: SettingsSetupPlan,
   admission?: QaWriteAdmission,
 ): Promise<UnitConfig> {
-  return serialize(io, () => persistUnlocked(io, input, filings, expected, setupPlan), admission);
+  return serialize(io, () => persistUnlocked(io, input, filings, expected), admission);
 }

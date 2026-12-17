@@ -51,8 +51,6 @@ vi.mock("./qa-store", async (importOriginal) => {
   };
 });
 import { Route } from "@/routes/settings";
-// These named cases require positive directory-sync setup durability, unavailable on Windows.
-const posixSetup = it.skipIf(process.platform === "win32");
 
 async function settleSaves() {
   await act(async () => {
@@ -321,145 +319,140 @@ it("rejects Restore after external configuration changes while file reading is p
     await f.close();
   }
 });
-posixSetup(
-  "commits one coherent Settings draft through the real provider and delayed native CAS",
-  async () => {
-    const unit = newUnit("Original synthetic", "xcite");
-    const nativeFixture = await setupDesktop((folders) =>
-      normalizeConfig({
-        ...DEFAULT,
-        schemaVersion: 2,
-        units: [unit],
-        sources: [newSource(unit, folders.original, "network")],
-        assignments: {},
-      }),
+it("commits one coherent Settings draft through the real provider and delayed native CAS", async () => {
+  const unit = newUnit("Original synthetic", "xcite");
+  const nativeFixture = await setupDesktop((folders) =>
+    normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 2,
+      units: [unit],
+      sources: [newSource(unit, folders.original, "network")],
+      assignments: {},
+    }),
+  );
+  const initial = nativeFixture.initial,
+    aligned = initial;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(aligned));
+  const filings = '{"r42":"Monthly","__proto__":"Other"}';
+  localStorage.setItem("qa-filings", filings);
+  let native = buildSettingsJson(initial),
+    delaySave = false,
+    release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const compare = vi.fn(async (expected: string | null, next: string | null) => {
+      if (expected !== native) throw Error("SYNTHETIC CAS conflict");
+      if (delaySave) await gate;
+      await nativeFixture.native.write(next, expected);
+      native = next!;
+    }),
+    saveLogin = vi.fn(),
+    approveLegacyLogin = vi.fn(),
+    reconnect = vi.fn();
+  nativeFixture.bridge.compareSettings = compare;
+  Object.assign(window, {
+    ctqaDesktop: {
+      ...nativeFixture.bridge,
+      readSettings: async () => native,
+      compareSettings: compare,
+      listCatalog: async () => [],
+      listFailedImports: async () => [],
+      loginStatus: async () => "none",
+      saveLogin,
+      approveLegacyLogin,
+    },
+  });
+  let committed: UnitConfig | undefined;
+  function Probe() {
+    committed = useQa().config;
+    return null;
+  }
+  const Component = (Route as unknown as { component: ComponentType }).component;
+  window.addEventListener("ctqa:reconnect", reconnect);
+  try {
+    render(
+      <QaProvider>
+        <Component />
+        <Probe />
+      </QaProvider>,
     );
-    const initial = nativeFixture.initial,
-      aligned = initial;
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(aligned));
-    const filings = '{"r42":"Monthly","__proto__":"Other"}';
-    localStorage.setItem("qa-filings", filings);
-    let native = buildSettingsJson(initial),
-      delaySave = false,
-      release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const compare = vi.fn(async (expected: string | null, next: string | null) => {
-        if (expected !== native) throw Error("SYNTHETIC CAS conflict");
-        if (delaySave) await gate;
-        await nativeFixture.native.write(next, expected);
-        native = next!;
-      }),
-      saveLogin = vi.fn(),
-      approveLegacyLogin = vi.fn(),
-      reconnect = vi.fn();
-    nativeFixture.bridge.compareSettings = compare;
-    Object.assign(window, {
-      ctqaDesktop: {
-        ...nativeFixture.bridge,
-        readSettings: async () => native,
-        compareSettings: compare,
-        listCatalog: async () => [],
-        listFailedImports: async () => [],
-        loginStatus: async () => "none",
-        saveLogin,
-        approveLegacyLogin,
-      },
-    });
-    let committed: UnitConfig | undefined;
-    function Probe() {
-      committed = useQa().config;
-      return null;
-    }
-    const Component = (Route as unknown as { component: ComponentType }).component;
-    window.addEventListener("ctqa:reconnect", reconnect);
-    try {
-      render(
-        <QaProvider>
-          <Component />
-          <Probe />
-        </QaProvider>,
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getAllByLabelText(label).at(-1)!, { target: { value } });
+    change("Scanner name", "Renamed pending");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
+    change("Monthly due day", "19");
+    fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
+    change("Scanner name", "Second synthetic");
+    const second = (document.querySelectorAll("[data-unit-id]")[1] as HTMLElement).dataset[
+      "unitId"
+    ]!;
+    const card = document.querySelector<HTMLElement>(`section[data-unit-id="${second}"]`)!;
+    fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
+    fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
+    const rows = document.querySelectorAll<HTMLElement>("[data-source-id]");
+    for (const [index, folder] of [
+      [1, nativeFixture.folders.second],
+      [2, nativeFixture.folders.extra],
+    ] as const) {
+      nativeFixture.queue.push(folder);
+      await act(async () =>
+        within(rows[index]!)
+          .getByRole<HTMLButtonElement>("button", { name: /^Choose existing folder/ })
+          .click(),
       );
-      await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
-      const change = (label: string, value: string) =>
-        fireEvent.change(screen.getAllByLabelText(label).at(-1)!, { target: { value } });
-      change("Scanner name", "Renamed pending");
-      fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
-      fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
-      change("Monthly due day", "19");
-      fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
-      change("Scanner name", "Second synthetic");
-      const second = (document.querySelectorAll("[data-unit-id]")[1] as HTMLElement).dataset[
-        "unitId"
-      ]!;
-      const card = document.querySelector<HTMLElement>(`section[data-unit-id="${second}"]`)!;
-      fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
-      fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
-      const rows = document.querySelectorAll<HTMLElement>("[data-source-id]");
-      for (const [index, folder] of [
-        [1, nativeFixture.folders.second],
-        [2, nativeFixture.folders.extra],
-      ] as const) {
-        nativeFixture.queue.push(folder);
-        await act(async () =>
-          within(rows[index]!)
-            .getByRole<HTMLButtonElement>("button", { name: /^Choose existing folder/ })
-            .click(),
-        );
-        await waitFor(() =>
-          expect(within(rows[index]!).getByLabelText("Folder path")).toHaveValue(folder),
-        );
-      }
-      expect(nativeFixture.bridge.previewSetup).not.toHaveBeenCalled();
-      expect(nativeFixture.bridge.beginSetup).not.toHaveBeenCalled();
-      expect(compare).not.toHaveBeenCalled();
-      expect(committed).toEqual(aligned);
-      expect(localStorage.getItem(SETTINGS_KEY)).toBe(JSON.stringify(aligned));
-      compare.mockClear();
-      delaySave = true;
-      const localBefore = localStorage.getItem(SETTINGS_KEY),
-        nativeBefore = native;
-      fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
-      await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
-      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-      expect(committed).toEqual(aligned);
-      expect(localStorage.getItem(SETTINGS_KEY)).toBe(localBefore);
-      expect(native).toBe(nativeBefore);
-      expect(compare.mock.calls[0]?.[0]).toBe(nativeBefore);
-      expect(localStorage.getItem("qa-filings")).toBe(filings);
-      await act(async () => release());
-      await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
-      expect(committed).toMatchObject({
-        dueDay: 19,
-        units: [
-          { id: unit.id, name: "Renamed pending", archiveRoot: unit.archiveRoot },
-          { id: second, name: "Second synthetic" },
-        ],
-        sources: [
-          { path: nativeFixture.folders.original },
-          { unitId: second, path: nativeFixture.folders.second },
-          { unitId: second, path: nativeFixture.folders.extra },
-        ],
-      });
-      expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)).toEqual(committed);
-      expect(parseSettingsJson(native)).toEqual(committed);
-      expect(localStorage.getItem("qa-filings")).toBe(filings);
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.queryByText("Unsaved settings changes")).toBeNull();
-      expect(compare).toHaveBeenCalledTimes(1);
-      expect(saveLogin).not.toHaveBeenCalled();
-      expect(approveLegacyLogin).not.toHaveBeenCalled();
-      expect(reconnect).not.toHaveBeenCalled();
-    } finally {
-      await act(async () => release());
-      await settleSaves();
-      window.removeEventListener("ctqa:reconnect", reconnect);
-      cleanup();
-      nativeFixture.dispose();
+      await waitFor(() =>
+        expect(within(rows[index]!).getByLabelText("Folder path")).toHaveValue(folder),
+      );
     }
-  },
-);
+    expect(compare).not.toHaveBeenCalled();
+    expect(committed).toEqual(aligned);
+    expect(localStorage.getItem(SETTINGS_KEY)).toBe(JSON.stringify(aligned));
+    compare.mockClear();
+    delaySave = true;
+    const localBefore = localStorage.getItem(SETTINGS_KEY),
+      nativeBefore = native;
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(committed).toEqual(aligned);
+    expect(localStorage.getItem(SETTINGS_KEY)).toBe(localBefore);
+    expect(native).toBe(nativeBefore);
+    expect(compare.mock.calls[0]?.[0]).toBe(nativeBefore);
+    expect(localStorage.getItem("qa-filings")).toBe(filings);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+    expect(committed).toMatchObject({
+      dueDay: 19,
+      units: [
+        { id: unit.id, name: "Renamed pending", archiveRoot: unit.archiveRoot },
+        { id: second, name: "Second synthetic" },
+      ],
+      sources: [
+        { path: nativeFixture.folders.original },
+        { unitId: second, path: nativeFixture.folders.second },
+        { unitId: second, path: nativeFixture.folders.extra },
+      ],
+    });
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)).toEqual(committed);
+    expect(parseSettingsJson(native)).toEqual(committed);
+    expect(localStorage.getItem("qa-filings")).toBe(filings);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Unsaved settings changes")).toBeNull();
+    expect(compare).toHaveBeenCalledTimes(1);
+    expect(saveLogin).not.toHaveBeenCalled();
+    expect(approveLegacyLogin).not.toHaveBeenCalled();
+    expect(reconnect).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => release());
+    await settleSaves();
+    window.removeEventListener("ctqa:reconnect", reconnect);
+    cleanup();
+    nativeFixture.dispose();
+  }
+});
 it("retains dirty edits on an external settings update and makes reload required even after Cancel", async () => {
   const unit = newUnit("Original synthetic", "xcite"),
     raw = normalizeConfig({

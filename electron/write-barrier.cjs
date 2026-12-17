@@ -20,7 +20,7 @@ function createWriteBarrier({ hasLeases = () => false, available = () => {} } = 
       generation++;
     });
   }
-  async function reserve(kind = "capture") {
+  async function reserve() {
     if (reservation) busy();
     const owner = {};
     reservation = owner;
@@ -28,10 +28,8 @@ function createWriteBarrier({ hasLeases = () => false, available = () => {} } = 
       active = false;
     try {
       await Promise.allSettled([...pending]);
-      if (kind === "capture") {
-        available();
-        if (hasLeases()) throw new Error("WRITE_BUSY: folder scan active");
-      }
+      available();
+      if (hasLeases()) throw new Error("WRITE_BUSY: folder scan active");
       return {
         get generation() {
           return generation;
@@ -62,14 +60,6 @@ function createWriteBarrier({ hasLeases = () => false, available = () => {} } = 
   return {
     run: accept,
     reserve,
-    async maintenance(action) {
-      const owner = await reserve("maintenance");
-      try {
-        return await owner.run(action);
-      } finally {
-        owner.release();
-      }
-    },
     async drain() {
       await Promise.allSettled([...pending]);
     },

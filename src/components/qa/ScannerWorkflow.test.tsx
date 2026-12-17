@@ -62,12 +62,6 @@ async function start(provisional = false, extraFolder = false) {
     });
   });
   fixtures.push(f);
-  // Existing-folder metadata remains available even when managed durability is unavailable.
-  f.bridge.setupCapabilities = async () => ({
-    existing: true,
-    managed: "unavailable",
-    reason: "Synthetic managed creation unavailable",
-  });
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(f.initial));
   localStorage.setItem("qa-filings", '{"__proto__":"Other"}');
   Object.assign(window, { ctqaDesktop: f.bridge });
@@ -168,8 +162,6 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
   });
   expect(f.qa.config.units[0]?.archiveRoot).toBe(old.archiveRoot);
   expect(f.qa.config.units[1]?.archiveRoot).not.toBe(old.archiveRoot);
-  expect(f.bridge.previewSetup).not.toHaveBeenCalled();
-  expect(f.bridge.beginSetup).not.toHaveBeenCalled();
   expect(existsSync(f.library)).toBe(false);
   expect(readFileSync(join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
   fireEvent.click(card(old.id).getByRole("button", { name: "Edit Old Xcite" }));
@@ -314,7 +306,6 @@ it.each(["new", "provisional"] as const)(
       provisional: false,
     });
     expect(model()).toBeDisabled();
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
   },
 );
 it("only primary folder is outside Advanced; extra network folder retains its binding/login controls and can be edited and disconnected there", async () => {

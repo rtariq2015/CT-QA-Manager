@@ -259,7 +259,6 @@ it("saves a new scanner and reads its PDF on Windows, where folders cannot be sy
   if (result === null || typeof result === "symbol")
     throw Error("Synthetic native import did not finish");
   expect(result.archiveError).toMatch(/does not run imports/);
-  expect(f.bridge.beginSetup).not.toHaveBeenCalled();
   expect(f.qa.config.units).toHaveLength(1);
   expect(f.qa.config.units[0]?.name).toBe("Bay Ridge");
   expect(f.qa.config.units[0]?.archiveRoot).toMatch(/^Bay-Ridge--/);
@@ -336,7 +335,6 @@ it("native scan stops and closes lease before pending identity; no old batch con
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Choose scanner" })).toBeInTheDocument();
     expect(imported()).toHaveLength(0);
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Choose scanner" }));
     fireEvent.change(screen.getByLabelText("Physical scanner"), {
       target: { value: f.initial.units[0]!.id },
@@ -413,10 +411,9 @@ async function chooseDraftFolder(f: Awaited<ReturnType<typeof start>>) {
     screen.getByRole<HTMLButtonElement>("button", { name: "Choose report folder" }).click(),
   );
   expect(screen.getByText(/^Report folder/)).toHaveTextContent(f.folders.extra);
-  return (await vi.mocked(f.bridge.pickSetupFolder!).mock.results.at(-1)!.value)!;
 }
 for (const native of [false, true]) {
-  it(`create then existing in native=${native} discards only abandoned additions/grants and saves exact intended report decision`, async () => {
+  it(`create then existing in native=${native} discards only abandoned additions and saves exact intended report decision`, async () => {
     const f = await start(native, false, false, true),
       input = file("001-SWITCH"),
       p = await pending(f, input.f);
@@ -434,10 +431,9 @@ for (const native of [false, true]) {
         name: "Remember this printed identifier for future reports",
       }),
     ).toBeChecked();
-    const prior = native ? await chooseDraftFolder(f) : undefined;
+    if (native) await chooseDraftFolder(f);
     choosePhysical(oldUnits[0]!.id);
     expect([...physicalChoice().options].map((option) => option.value)).not.toContain(abandoned);
-    if (prior) expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.token);
     // This confirmation is report-only. The earlier opt-in for the abandoned unit
     // must not leave a mapping behind, and committed history remains immutable.
     expect(
@@ -477,8 +473,6 @@ for (const native of [false, true]) {
     expect(fs.readFileSync(path.join(f.folders.extra, "sentinel.txt"))).toEqual(sentinel);
     expect(fs.existsSync(f.library)).toBe(false);
     expect(fs.existsSync(f.journal)).toBe(false);
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-    expect(f.bridge.commitSetup).not.toHaveBeenCalled();
     expect(f.bridge.saveLogin).not.toHaveBeenCalled();
     expect(f.bridge.approveLegacyLogin).not.toHaveBeenCalled();
   });
@@ -504,7 +498,7 @@ for (const native of [false, true]) {
         (option) => option.value && !f.initial.units.some((u) => u.id === option.value),
       ),
     ).toHaveLength(1);
-    const prior = native ? await chooseDraftFolder(f) : undefined;
+    if (native) await chooseDraftFolder(f);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await p.result).toBeNull();
     expect(f.qa.config).toEqual(f.initial);
@@ -513,8 +507,6 @@ for (const native of [false, true]) {
     expect(f.qa.reports).toHaveLength(1);
     expect(f.qa.reports[0]?.id).toBe("r42");
     expect(URL.createObjectURL).not.toHaveBeenCalled();
-    expect(f.bridge.beginSetup).not.toHaveBeenCalled();
-    if (prior) expect(f.bridge.cancelSetup).toHaveBeenCalledWith(prior.token);
     expect(fs.existsSync(f.library)).toBe(false);
     expect(fs.existsSync(f.journal)).toBe(false);
   });

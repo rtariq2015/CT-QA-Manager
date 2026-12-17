@@ -75,7 +75,7 @@ export function nativeCaptureHarness(folders?: { realpath(folder: string): Promi
     "process",
     "schemaModule",
     code +
-      "\nreturn {invalidate: owner => invalidateRequester(owner, setupStore), catalog, inboxStore, settingsStore, setupStore, libraryRoot, settingsPath, shutdownCapture: () => nativeCapture.shutdown()};",
+      "\nreturn {invalidate: owner => invalidateRequester(owner), catalog, inboxStore, settingsStore, folderPicker, libraryRoot, settingsPath, shutdownCapture: () => nativeCapture.shutdown()};",
   )(
     require,
     path.dirname(mainPath),
@@ -100,7 +100,7 @@ export function nativeCaptureHarness(folders?: { realpath(folder: string): Promi
       strictInventory(artifacts: unknown[], read: unknown): unknown;
     };
     settingsStore: { read(): string | null };
-    setupStore: { availability(): Promise<void> };
+    folderPicker: { assertAvailable(): void };
     libraryRoot(): string;
     settingsPath(): string;
     shutdownCapture(): Promise<void>;
