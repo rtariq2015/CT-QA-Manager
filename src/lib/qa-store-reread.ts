@@ -22,7 +22,7 @@ export async function rereadSavedReports({
   const candidates = currentReports().filter((report) =>
     needsParserRefresh(report, Boolean(Object.hasOwn(currentOverrides.current, report.id))),
   );
-  if (!desktop() || !candidates.length || window.ctqaPortableEnabled) return;
+  if (!desktop() || !candidates.length) return;
   const scan = startScan("saved-catalog");
   busy(true);
   let organized = 0;
