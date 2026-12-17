@@ -220,7 +220,8 @@ export function useSettingsEditor() {
     setSaving(true);
     setDraftError(null);
     let held: Awaited<ReturnType<typeof holdQaWrites>> | undefined;
-    let connected = false;
+    // Saved settings decide what can be read, so the folders are read again after every save.
+    let reread = false;
     let published: Source | undefined;
     let phase: "settings" | "credentials" | "connection" = "settings";
     const commit = async (admission?: QaWriteAdmission) => {
@@ -255,9 +256,10 @@ export function useSettingsEditor() {
           );
         toast.success(
           desktop()
-            ? "Settings saved. Folder reachability and QA health were not checked."
+            ? "Settings saved. Reading the scanner folders now."
             : "Scanner settings registered in this browser. No computer folders were created or granted access.",
         );
+        reread = Boolean(desktop());
         return;
       }
       // A connect action requires the actual provider-returned committed binding,
@@ -275,7 +277,7 @@ export function useSettingsEditor() {
         setLoginRevision((value) => value + 1);
       }
       phase = "connection";
-      connected = await checkConnection(published, "Settings saved. ");
+      reread = await checkConnection(published, "Settings saved. ");
     };
     try {
       if (selected) {
@@ -303,7 +305,7 @@ export function useSettingsEditor() {
       savingRef.current = false;
       setSaving(false);
     }
-    if (connected) window.dispatchEvent(new Event("ctqa:reconnect"));
+    if (reread) window.dispatchEvent(new Event("ctqa:reconnect"));
   };
   const cancel = () => {
     if (savingRef.current) return;

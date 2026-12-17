@@ -276,8 +276,8 @@ it("keeps unit-specific views and export paths disjoint despite identical names"
   expect(csv).toContain("same.pdf");
   expect(reviewMatchKey(base)).toBeNull();
 });
-it("ignores a leftover model filter once a physical scanner is chosen", () => {
-  expect(modelFilter(undefined, "flash")).toBe("flash");
+it("filters by model only for reports with no scanner, because two scanners can share one", () => {
+  expect(modelFilter(undefined, "xcite")).toBeUndefined();
   expect(modelFilter("legacy", "flash")).toBe("flash");
   expect(modelFilter("unit-any", "flash")).toBeUndefined();
 });

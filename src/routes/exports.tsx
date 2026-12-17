@@ -1,5 +1,5 @@
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/qa/ui";
 import { SCANNERS, type ScannerId } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
+import { unitDisplayName } from "@/lib/qa-unit-name";
 import { useConnection } from "@/components/qa/LiveLog";
 import { buildCsv, buildSummaryHtml, buildZip, download } from "@/lib/qa-library";
 
@@ -39,7 +40,8 @@ function Exports() {
   const unit = Route.useSearch().unit;
   const navigate = Route.useNavigate();
   const reports = reportsForUnit(allReports, config, unit);
-  const [scanner, setScanner] = useState<ScannerId | "all">("all");
+  const [model, setScanner] = useState<ScannerId | "all">("all");
+  const scanner = modelFilter(unit, model === "all" ? undefined : model) ?? "all";
   const [year, setYear] = useState("all");
   const [month, setMonth] = useState("all");
   const [type, setType] = useState("all");
@@ -62,8 +64,14 @@ function Exports() {
       ),
     [reports, scanner, year, month, type, status],
   );
+  const chosen = config.units.find((u) => u.id === unit);
+  const exported = chosen
+    ? unitDisplayName(chosen, config.units)
+    : unit === "legacy"
+      ? `Unassigned${scanner === "all" ? "" : ` ${SCANNERS.find((s) => s.id === scanner)?.name}`}`
+      : "All scanners";
   const title =
-    `CT QA export — ${scanner === "all" ? "All scanners" : SCANNERS.find((s) => s.id === scanner)?.name} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
+    `CT QA export — ${exported} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
   const monthName = (value: string) =>
     new Date(`2000-${value}-01T00:00:00Z`).toLocaleString("en-US", {
       month: "long",
@@ -120,19 +128,21 @@ function Exports() {
         listed in the inventory.
       </p>
       <div className="mb-5 flex flex-wrap items-center gap-2" aria-label="Export filters">
-        <select
-          className={sel}
-          value={scanner}
-          onChange={(e) => setScanner(e.target.value as ScannerId | "all")}
-          aria-label="Scanner"
-        >
-          <option value="all">All scanners</option>
-          {SCANNERS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        {unit === "legacy" && (
+          <select
+            className={sel}
+            value={scanner}
+            onChange={(e) => setScanner(e.target.value as ScannerId | "all")}
+            aria-label="Scanner model"
+          >
+            <option value="all">All models</option>
+            {SCANNERS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           className={sel}
           value={year}

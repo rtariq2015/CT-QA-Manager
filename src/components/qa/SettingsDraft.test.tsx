@@ -33,7 +33,9 @@ vi.mock("@/components/qa/LiveLog", () => ({
   LiveLogView: () => null,
 }));
 vi.mock("@/components/qa/DriveBackup", () => ({ DriveBackup: () => null }));
-vi.mock("sonner", () => ({ toast: { error: state.error, success: state.success } }));
+vi.mock("sonner", () => ({
+  toast: { error: state.error, success: state.success, warning: vi.fn() },
+}));
 import { Route } from "@/routes/settings";
 const Component = (Route as unknown as { component: ComponentType }).component;
 beforeEach(() => {
@@ -107,7 +109,7 @@ it("does not clobber dirty settings on external config refresh", () => {
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Keep pending name");
   expect(screen.getByRole("alert")).toHaveTextContent("Settings changed elsewhere");
 });
-it("Setup Save does not save a password, approve a login or request reconnection", async () => {
+it("Setup Save does not save a password or approve a login, and reads the folders again", async () => {
   const saveLogin = vi.fn(),
     approveLegacyLogin = vi.fn(),
     events: string[] = [];
@@ -124,7 +126,7 @@ it("Setup Save does not save a password, approve a login or request reconnection
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
     expect(saveLogin).not.toHaveBeenCalled();
     expect(approveLegacyLogin).not.toHaveBeenCalled();
-    expect(events).toEqual([]);
+    await waitFor(() => expect(events).toEqual(["reconnect"]));
   } finally {
     window.removeEventListener("ctqa:reconnect", listener);
   }

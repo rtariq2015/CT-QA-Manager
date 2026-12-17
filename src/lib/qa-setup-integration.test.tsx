@@ -444,7 +444,8 @@ it("commits one coherent Settings draft through the real provider and delayed na
     expect(compare).toHaveBeenCalledTimes(1);
     expect(saveLogin).not.toHaveBeenCalled();
     expect(approveLegacyLogin).not.toHaveBeenCalled();
-    expect(reconnect).not.toHaveBeenCalled();
+    // The folders are read again with the settings that were just saved.
+    expect(reconnect).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => release());
     await settleSaves();

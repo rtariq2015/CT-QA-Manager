@@ -463,6 +463,15 @@ function createCatalog(libraryRoot) {
         .map((item) => item.report.id);
       return variants.length ? { contentVariantOf: variants } : {};
     },
+    /** The one report these IDs name, when it was saved without saying which scanner it is from. */
+    unplacedReport(reportIds, assignments) {
+      const item = reportIds.length === 1 ? load().get(hash(reportIds[0])) : undefined;
+      return item &&
+        !assignments?.[item.report.id] &&
+        (item.report.identity?.state ?? "unassigned") === "unassigned"
+        ? item.report.id
+        : undefined;
+    },
     hasScopedSource(source, binding) {
       return scopedSourceStatus(source, binding).state === "verified";
     },

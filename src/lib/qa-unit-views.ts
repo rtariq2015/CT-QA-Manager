@@ -8,9 +8,21 @@ export function unitFilter(value: unknown): string | undefined {
       ? value
       : "__invalid__";
 }
-/** A chosen physical scanner already has one model, so the model filter applies only without one. */
+/**
+ * Two scanners can share a model, so a model is only a filter for reports with no scanner.
+ * Everything else is chosen by physical scanner.
+ */
 export function modelFilter(unit: string | undefined, model: ScannerId | undefined) {
-  return unit && unit !== "legacy" ? undefined : model;
+  return unit === "legacy" ? model : undefined;
+}
+/** How many reports each physical scanner has, for the scanner list. */
+export function countByUnit(reports: Report[], config: Config): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const report of reports) {
+    const unit = unitScope(report, config) ?? "legacy";
+    counts[unit] = (counts[unit] ?? 0) + 1;
+  }
+  return counts;
 }
 const none: Report[] = [];
 const scoped = new WeakMap<Report[], { config: Config; units: Map<string, Report[]> }>();
