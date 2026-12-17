@@ -186,7 +186,9 @@ function Review() {
     if (active !== "failed")
       return countByUnit(
         allPending.filter(
-          (report) => (reportReviewLane(report) === "filing") === (active === "filing"),
+          (report) =>
+            (reportReviewLane(report) === "filing") === (active === "filing") &&
+            (!month || report.date.startsWith(month)),
         ),
         config,
       );
@@ -196,7 +198,7 @@ function Review() {
       counts[id] = (counts[id] ?? 0) + 1;
     }
     return counts;
-  }, [active, allPending, allFailed, config]);
+  }, [active, allPending, allFailed, config, month]);
   const matching = useMemo(
     () => (current ? matchingReviewReports(current, scoped) : []),
     [current, scoped],

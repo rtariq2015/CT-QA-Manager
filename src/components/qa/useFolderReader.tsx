@@ -40,8 +40,13 @@ async function* desktopBatches(bridge: DesktopBridge, id: string): AsyncGenerato
     const start = performance.now();
     const batch = await bridge.nextFolderBatch(id);
     done = batch.done;
+    // Reports saved earlier come first: they never ask a question, and a question about a new PDF
+    // would end this batch before they are read.
+    const files = [...batch.files].sort(
+      (a, b) => Number(Boolean(b.savedReportId)) - Number(Boolean(a.savedReportId)),
+    );
     yield {
-      files: batch.files.map(({ name, data, sourceKey, relativePath, savedReportId }) =>
+      files: files.map(({ name, data, sourceKey, relativePath, savedReportId }) =>
         Object.assign(
           new File([data as BlobPart], name, { type: "application/pdf" }),
           sourceKey ? { sourceKey } : {},
@@ -97,6 +102,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     addReport,
     classifyReport,
     latestReports,
+    storedReport,
     keepSourceIssues,
     refreshStoredFailures,
     catalogReadyForScan,
@@ -213,14 +219,23 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               const done = await placeSavedReport(
                 file,
                 file.savedReportId,
-                { classifyReport, addReport, addFailedImport, reports: latestReports },
+                {
+                  classifyReport,
+                  addReport,
+                  addFailedImport,
+                  reports: latestReports,
+                  storedReport,
+                },
                 file.sourceKey,
                 { ...binding, ...(file.relativePath ? { relativePath: file.relativePath } : {}) },
-              ).catch(() => {
-                log("warning", "file", `${file.name}: could not be connected to a scanner`);
-                return false;
-              });
+              ).catch(() => false);
               if (done) placed++;
+              else
+                log(
+                  "info",
+                  "folder",
+                  `${file.name}: saved earlier, but not clearly from ${source?.name ?? "this folder's scanner"}, so it stays unassigned`,
+                );
               unchanged++;
               scan.recordSourceBatch(0, 1);
               progress();

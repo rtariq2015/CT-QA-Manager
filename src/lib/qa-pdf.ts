@@ -220,13 +220,14 @@ export function preparedDecisionReport(
 export async function placeSavedReport(
   file: File,
   reportId: string,
-  actions: ImportActions,
+  actions: ImportActions & { storedReport: (id: string) => Report | undefined },
   sourceKey: string,
   binding: ImportBinding,
 ): Promise<boolean> {
   return withAdmittedImport(binding, async (gate) => {
     const reports = actions.reports?.() ?? [],
-      saved = reports.find((report) => report.id === reportId);
+      // Not the filed view: writing that back would turn a filing that can be undone into the record.
+      saved = actions.storedReport(reportId);
     if (!saved || effectiveIdentity(saved, gate.config).state !== "unassigned") return false;
     const bytes = await file.arrayBuffer(),
       digest = await sha256Hex(bytes);

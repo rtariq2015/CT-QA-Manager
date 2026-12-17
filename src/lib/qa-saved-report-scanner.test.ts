@@ -9,6 +9,8 @@ import { pauseImports, resumeImports } from "./qa-import-gate";
 import { placeSavedReport } from "./qa-pdf";
 import { sha256Hex } from "./qa-pdf-document";
 import { DEFAULT, normalizeConfig, type UnitConfig } from "./qa-settings";
+import { filedReport } from "./qa-store-reports";
+import type { Filings } from "./qa-store-types";
 
 vi.mock("./qa-pdf-worker", () => ({
   default: pathToFileURL(
@@ -35,6 +37,7 @@ function twoExcites() {
   });
   resumeImports(config);
   let reports: Report[] = [];
+  const filings: Filings = {};
   const saveCopy = vi.fn(async (..._args: unknown[]) => ({ ok: true, existed: true }));
   (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop = { saveCopy };
   const pdf = (serial: string, day: string, model = "SOMATOM X.cite") => {
@@ -80,7 +83,7 @@ function twoExcites() {
       file,
       id,
       {
-        classifyReport: (report) => report,
+        classifyReport: (report) => filedReport(report, filings),
         addReport: (report) => {
           reports = reports.map((old) => (old.id === report.id ? report : old));
           return report;
@@ -88,7 +91,8 @@ function twoExcites() {
         addFailedImport: () => {
           throw new Error("A saved report is never an import issue");
         },
-        reports: () => reports,
+        reports: () => reports.map((report) => filedReport(report, filings)),
+        storedReport: (id) => reports.find((report) => report.id === id),
       },
       "a".repeat(64) + ":" + "b".repeat(64),
       {
@@ -100,6 +104,7 @@ function twoExcites() {
     );
   return {
     units,
+    filings,
     pdf,
     save,
     place,
@@ -169,4 +174,17 @@ it("never touches a report of another model, a decided report or different bytes
   for (const file of [flash, decided, changed]) expect(await f.place(file, 0)).toBe(false);
   expect(await f.place(changed, 0, "not-saved")).toBe(false);
   expect(f.saveCopy).not.toHaveBeenCalled();
+});
+
+it("keeps a filing decision out of the record, so undoing it brings NOT OK back to Review", async () => {
+  const f = twoExcites(),
+    file = f.pdf("EXAMPLE-NEW", "01"),
+    before = f.save(file, { needsReview: true });
+  f.filings[before.id] = "Monthly";
+  expect(await f.place(file, 0)).toBe(true);
+  expect(f.saveCopy.mock.calls[0]![3]).toMatchObject({
+    report: { type: "Daily", needsReview: true, printedStatus: "NOT OK" },
+  });
+  delete f.filings[before.id];
+  expect(filedReport(f.find(file), f.filings)).toMatchObject({ type: "Daily", needsReview: true });
 });
