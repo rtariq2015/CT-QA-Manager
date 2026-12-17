@@ -500,7 +500,8 @@ export function QaProvider({ children }: { children: ReactNode }) {
       }
       const filings = parseFilings(io.get("qa-filings"));
       const savedHistory = parseFilingHistory(io.get(FILING_HISTORY_KEY));
-      const savedReports = (await desktop()?.listCatalog()) ?? [];
+      // The library lists files by their stored names, not by date.
+      const savedReports = [...((await desktop()?.listCatalog()) ?? [])].sort(newestFirst);
       for (const r of savedReports) {
         validatePrintedIdentity(r.identity, r.scanner, r.pages);
         const a = current.assignments[r.id];
