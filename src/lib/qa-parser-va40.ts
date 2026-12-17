@@ -214,6 +214,9 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     });
   };
 
+  // The page footer starts with the facility name. Printed on a line of its own, possibly with a
+  // street number, it is never part of a result.
+  const facility = /^ *([A-Za-z][^|\n]{3,}?) *\| *SOMATOM/m.exec(all)?.[1]?.replace(/\s+/g, " ");
   for (const p of pages) {
     if (p.lines.some((l) => /Table of Contents/.test(l))) continue;
     const lines = p.lines
@@ -227,7 +230,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       .filter(Boolean);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";
-      if (/^(?:Maimonides|©)|\| SOMATOM/.test(line)) continue;
+      if (/^©|\| SOMATOM/.test(line) || (facility && line.startsWith(facility))) continue;
       const h = /^(\d{1,2})\s*([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC.*)?$/.exec(line);
       if (
         h?.[2] &&

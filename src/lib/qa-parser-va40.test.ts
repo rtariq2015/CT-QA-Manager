@@ -122,3 +122,29 @@ it("keeps an aborted X.cite Daily report in the exception queue", () => {
   expect(triage(result)).toMatchObject({ type: "Daily", autoFiled: true, needsReview: true, printedStatus: "Aborted" });
   expect(result.printedSections).toEqual([{ label: "Phantom Position Check", status: "Aborted", page: 2 }]);
 });
+
+it("reads the same results when a facility name is printed between any two lines", () => {
+  const pages: string[][] = [
+    ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Kernel Br40d", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", "7 8.29 In Tol."],
+    ["3 MTF (IEC Constancy)", "3.1.1 Body mode", "Voltage 100 kV", "Slice 50% [lp/cm] 10% [lp/cm]", "Tolerance: 10 … 20 Tolerance: 20 … 30", "6 12.9 12.2 24.5 24.7 In Tol."],
+    ["4 Slice (IEC Constancy)", "4.1.1 Body mode", "Voltage 100 kV", "Slice System A [mm]", "6 0.9 1.0 0.8 … 1.2 In Tol."],
+    ["5 Sagittal/Coronal Lightmarker (IEC Constancy)", "5.1.1 Body mode", "Voltage 120 kV", "Mode Description Sagittal Lightmarker[mm] Coronal Lightmarker[mm] Status", "Tolerance: -2.00 … 2.00 Tolerance: -2.00 … 2.00", "120kV; FFS2x2;", "32x0.6mm; Adult Body;", "4.00 -1.00", "Out Tol."],
+  ];
+  const read = (body: string[][]) => parseSiemensPages([cover, dailySummary, ...body.map((lines, i) => ({ page: i + 4, lines: [...lines, footer] }))], "facility.pdf", 10);
+  const expected = read(pages);
+  expect(expected.measurements.map(m => m.value)).toEqual([8.21, 8.29, 12.9, 24.5, 0.9, 4, -1]);
+  expect(expected.extractionIncomplete).toBe(false);
+  for (const facility of ["Example Imaging Center", "Example\u00a0Imaging Center 100 Synthetic St 11111"])
+    for (const [p, lines] of pages.entries())
+      for (let at = 0; at <= lines.length; at++)
+        expect(read(pages.map((page, i) => i === p ? [...page.slice(0, at), facility, ...page.slice(at)] : page))).toEqual(expected);
+});
+
+it("never takes a result line above a footer without a facility name for the facility", () => {
+  const noise = ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol."];
+  const read = (end: string) => parseSiemensPages([{ page: 1, lines: ["SOMATOM X.cite", "Voltage 100 kV", end] }, dailySummary, { page: 4, lines: [...noise, end] }].map(p => ({ ...p, lines: p.lines.map(l => l === footer ? end : l) })), "blank.pdf", 10);
+  const blank = read("| SOMATOM X.cite | Serial Number: 123456 | Customer ID: 7890");
+  expect(blank.measurements).toMatchObject([{ value: 8.21, kv: 100 }]);
+  // Only the copied identity text may differ: it quotes the footer.
+  expect({ ...blank, identity: null }).toEqual({ ...read(footer), identity: null });
+});
