@@ -30,16 +30,9 @@ const ranges = (s: string) =>
 function isIncompleteSliceRow(lines: string[], index: number, rowPattern: RegExp) {
   const line = lines[index] ?? "";
   if (SLICE_ROW.test(line)) {
-    // Only inside a table: next to the slice before or after it, or right under the header.
-    // The Siemens address on the last page ("91052 Erlangen") is not a slice.
-    const slice = Number(/^\d+/.exec(line)![0]),
-      numbered = (text: string | undefined) => Number(/^(\d+)(?:\s|$)/.exec(text ?? "")?.[1]);
-    const previous = lines[index - 1] ?? "";
-    return (
-      numbered(previous) === slice - 1 ||
-      numbered(lines[index + 1]) === slice + 1 ||
-      /^(?:Slice\b|Tolerance\b|-?\d[\d.,]*\s*(?:…|\.\.\.))/.test(previous)
-    );
+    // The Siemens address on the last page ("91052 Erlangen") is not a slice: a long number
+    // followed by words only. Anything else, even out of sequence, still counts as damaged.
+    return !/^\d{4,}\s+[^\d—–\-…]+$/.test(line) || MARKER_STATUS.test(line);
   }
   if (!/^\d+$/.test(line)) return false;
   // A bare number can also be a footer. Count it only inside a sequence of slice rows.
