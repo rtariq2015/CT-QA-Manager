@@ -19,18 +19,20 @@ export function UnitFilter({
   const invalid = value && value !== "legacy" && !config.units.some((u) => u.id === value);
   return (
     <label className="mb-3 inline-flex flex-wrap items-center gap-2 text-sm">
-      Physical scanner
+      Scanner
       <select
-        aria-label="Physical scanner"
+        aria-label="Scanner"
         className="h-10 rounded border bg-card px-2"
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || undefined)}
       >
-        <option value="">
-          {required ? "Choose a physical scanner" : "All units and legacy history"}
-          {counts ? ` (${total})` : ""}
-        </option>
-        {!required && <option value="legacy">Legacy / unassigned{count("legacy")}</option>}
+        {(!required || !value) && (
+          <option value="">
+            {required ? "Choose a scanner" : "All scanners"}
+            {counts ? ` (${total})` : ""}
+          </option>
+        )}
+        {!required && <option value="legacy">Not matched to a scanner{count("legacy")}</option>}
         {invalid && <option value={value}>Unknown scanner — no results</option>}
         {config.units.map((u) => (
           <option key={u.id} value={u.id}>

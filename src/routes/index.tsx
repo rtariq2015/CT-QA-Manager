@@ -332,17 +332,21 @@ function Today() {
 
       {unassigned > 0 && (
         <p className="mt-4 text-sm text-muted-foreground">
-          {unassigned} saved reports have unresolved scanner identity.{" "}
+          {unassigned} saved {unassigned === 1 ? "report is" : "reports are"} not matched to a
+          scanner yet.{" "}
           <Link to="/review" className="underline">
-            Review their identity
+            Match them in Review
           </Link>
-          ; they are not assigned by name or model.
+          ; the program never guesses from a name or model.
         </p>
       )}
       {reviewCount > 0 && (
         <section className="mt-5 rounded-xl border bg-card" aria-labelledby="review-queue-heading">
           <h2 id="review-queue-heading" className="px-4 pt-4 text-lg font-semibold sm:px-5">
-            Review queue
+            Review queue{" "}
+            <span className="text-sm font-normal text-muted-foreground">
+              · {reviewCount} waiting
+            </span>
           </h2>
           <div className="grid gap-2 p-4 sm:grid-cols-3 sm:px-5">
             <ReviewLink lane="exceptions" label="QA exceptions" count={exceptions} />

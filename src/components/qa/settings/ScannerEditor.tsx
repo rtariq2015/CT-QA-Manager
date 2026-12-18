@@ -17,20 +17,8 @@ export function ScannerEditor({
   editor: SettingsEditor;
   unit: UnitConfig["units"][number];
 }) {
-  const {
-    qa,
-    draft,
-    cfg,
-    editorId,
-    openEditor,
-    addFolder,
-    editUnit,
-    set,
-    setIdentifier,
-    outcome,
-    save,
-    cancel,
-  } = editor;
+  const { qa, cfg, editorId, openEditor, addFolder, editUnit, set, setIdentifier, outcome } =
+    editor;
   const conn = useConnection();
   return (
     <section
@@ -203,18 +191,6 @@ export function ScannerEditor({
         <p className="text-xs text-muted-foreground">
           Remove takes effect on Save. Saved reports and history are retained.
         </p>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={() => void save()}
-            disabled={!qa.settingsReady || qa.reloadRequired || draft.conflict}
-          >
-            Save all settings
-          </Button>
-          <Button variant="outline" onClick={cancel}>
-            Cancel
-          </Button>
-        </div>
       </div>
     </section>
   );

@@ -138,7 +138,7 @@ it("cancels the entire pending draft without a settings or credential write", as
   change("Scanner name", "Discard unit");
   change("Folder path", "/synthetic/discard");
   expect(screen.getAllByLabelText("Scanner name")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
   expect(screen.getAllByLabelText("Scanner name")).toHaveLength(1);
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Synthetic original");
   expect(screen.queryByText("Unsaved settings changes")).toBeNull();
@@ -244,7 +244,7 @@ it("refreshes a clean draft but keeps a dirty draft until Cancel loads the lates
   h.rerender(<Component />);
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Dirty local");
   expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Newer external");
   tab("Schedule");
   expect(screen.getByLabelText("Monthly due day")).toHaveValue(23);

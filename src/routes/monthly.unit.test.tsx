@@ -35,7 +35,7 @@ afterEach(() => {
   state.reports = [];
 });
 it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
-  "prints only a selected physical unit and rejects absent/invalid selection %s",
+  "prints only the selected or first scanner and rejects an invalid selection %s",
   (pick) => {
     const a = newUnit("Renamed X.cite", "xcite"),
       b = newUnit("Renamed X.cite", "xcite");
@@ -54,9 +54,11 @@ it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
     const Component = (Route as unknown as MockRoute).component;
     const { container, getByRole } = render(<Component />);
     const print = container.querySelector("section")!;
-    if (pick === "first" || pick === "second") {
-      const chosen = pick === "first" ? a : b,
-        other = pick === "first" ? b : a;
+    // With no scanner chosen, the page opens on the first scanner in Settings.
+    if (pick === "first" || pick === "second" || pick === undefined) {
+      const first = state.config.units[0]!,
+        chosen = pick === "second" ? b : pick === "first" ? a : first,
+        other = chosen.id === a.id ? b : a;
       expect(print.textContent).toContain(chosen.id);
       expect(print.textContent).toContain(chosen.serial);
       expect(print.textContent).not.toContain(other.id);
@@ -69,7 +71,7 @@ it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
   },
 );
 
-it("shows a checklist only for a chosen scanner, and its links keep that scanner", () => {
+it("shows a checklist for the chosen or first scanner, and its links keep that scanner", () => {
   const a = newUnit("Same", "flash"),
     b = newUnit("Same", "flash");
   state.config = normalizeConfig({
@@ -96,11 +98,18 @@ it("shows a checklist only for a chosen scanner, and its links keep that scanner
     identity: { state: "assigned", unitId: unit.id, archiveRoot: unit.archiveRoot, printed: [] },
   })) as unknown as Report[];
   const Component = (Route as unknown as MockRoute).component;
-  state.search = {};
+  state.search = { unit: "unit-invalid" };
   render(<Component />);
-  expect(screen.getByRole("status")).toHaveTextContent("Choose a physical scanner");
+  expect(screen.getByRole("status")).toHaveTextContent("Choose a scanner");
   expect(screen.queryByRole("list", { name: "Latest Monthly results" })).toBeNull();
   expect(screen.queryByText(/no result found/)).toBeNull();
+  cleanup();
+  state.search = {};
+  render(<Component />);
+  const first = state.config.units[0]!.id;
+  expect(screen.getByRole("combobox", { name: "Scanner" })).toHaveValue(first);
+  for (const href of screen.getAllByRole("link").map((link) => link.getAttribute("href")!))
+    expect(href).toContain(`"unit":"${first}"`);
   cleanup();
   state.search = { unit: b.id };
   render(<Component />);

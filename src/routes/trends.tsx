@@ -1,5 +1,5 @@
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { unitFilter, reportsForUnit, defaultUnit } from "@/lib/qa-unit-views";
 import { Button } from "@/components/ui/button";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -64,7 +64,7 @@ const RANGES = [
 
 function Trends() {
   const { reports: allReports, config } = useQa();
-  const unit = Route.useSearch().unit;
+  const unit = defaultUnit(Route.useSearch().unit, config);
   const reports = reportsForUnit(allReports, config, unit, true);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -212,7 +212,7 @@ function Trends() {
               ? "These readings differ in scan mode, limits or reference, so they are kept apart. Choose which to compare."
               : unit
                 ? "No readings of this test for this scanner."
-                : "Choose a physical scanner to see its trends."}
+                : "Choose a scanner to see its trends."}
           </p>
         )}
         {selected && (

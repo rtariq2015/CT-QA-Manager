@@ -107,7 +107,7 @@ function Exports() {
       else download("Report Summary.html", buildSummaryHtml(list, title, config), "text/html");
     } catch {
       toast.error(
-        `Could not prepare or request the ${format === "csv" ? "CSV" : "HTML"} metadata export. PDF inclusion and download delivery were not confirmed.`,
+        `Could not download the ${format === "csv" ? "report list" : "summary"}. Please try again.`,
       );
     }
   }
@@ -123,9 +123,8 @@ function Exports() {
         title={`${list.length} ${list.length === 1 ? "report" : "reports"} selected`}
       />
       <p className="-mt-2 mb-4 text-sm text-muted-foreground">
-        {withPdf} of {list.length} reports have a local PDF reference. Bytes are verified when
-        building the ZIP; a reference does not confirm availability. Omitted PDFs and reasons are
-        listed in the inventory.
+        {withPdf} of {list.length} reports have a saved PDF. If the ZIP cannot include a PDF, its
+        list says which one and why.
       </p>
       <div className="mb-5 flex flex-wrap items-center gap-2" aria-label="Export filters">
         {unit === "legacy" && (
@@ -210,7 +209,7 @@ function Exports() {
         <ExportCard
           icon={<Download />}
           title="Full package (ZIP)"
-          text="Organized PDFs in scanner / year / month folders, plus the spreadsheet and summary."
+          text="Copies of the PDFs in scanner / year / month folders, plus the list and summary."
           onClick={zip}
           disabled={busy || reading || !list.length}
           label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"}
@@ -218,7 +217,7 @@ function Exports() {
         <ExportCard
           icon={<FileSpreadsheet />}
           title="Report list (CSV)"
-          text="Metadata-only spreadsheet: scanner, date, filing, printed result. PDF inclusion is not checked."
+          text="A spreadsheet of every report: scanner, date, filing and printed result. PDFs are not included."
           onClick={() => exportMetadata("csv")}
           disabled={!list.length}
           label="Download CSV"
@@ -226,7 +225,7 @@ function Exports() {
         <ExportCard
           icon={<FileText />}
           title="Printable summary"
-          text="Metadata-only HTML summary for binders; open and print. PDF inclusion is not checked."
+          text="A page listing every report, ready to print for your binder. PDFs are not included."
           onClick={() => exportMetadata("html")}
           disabled={!list.length}
           label="Download summary"
