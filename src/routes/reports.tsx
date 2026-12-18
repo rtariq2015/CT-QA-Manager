@@ -225,7 +225,9 @@ function Reports() {
           value={importUnit}
           onChange={(e) => setImportUnit(e.target.value)}
         >
-          <option value="">Match by the serial number printed in each PDF</option>
+          <option value="">
+            Match by the serial number printed in each PDF (PDFs without one stay not matched)
+          </option>
           {config.units
             .filter((u) => !u.retired && !u.provisional)
             .map((u) => (

@@ -247,9 +247,9 @@ export function ScannerIdentificationDialog({
           {!misplaced && (
             <div className="flex flex-wrap items-end gap-2">
               <label className="min-w-48 flex-1">
-                Physical scanner
+                Scanner for this PDF
                 <select
-                  aria-label="Physical scanner"
+                  aria-label="Scanner for this PDF"
                   className={field}
                   value={unitId}
                   // A box ticked for the new scanner must not carry over to an existing one.

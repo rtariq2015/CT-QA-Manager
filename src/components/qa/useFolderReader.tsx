@@ -544,7 +544,9 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           value={sourceChoice}
           onChange={(e) => setSourceChoice(e.target.value)}
         >
-          <option value="">Match by the serial number printed in each PDF</option>
+          <option value="">
+            Match by the serial number printed in each PDF (PDFs without one stay not matched)
+          </option>
           {config.sources.map((s) => (
             <option key={s.id} value={s.id}>
               {sourceUnitName(s)} · {s.path}

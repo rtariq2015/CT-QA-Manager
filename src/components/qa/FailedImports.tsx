@@ -15,7 +15,7 @@ export function FailedImports({ failures }: { failures: FailedImport[] }) {
       ? unitDisplayName(unit, config.units)
       : f.recovery
         ? "Inbox recovery"
-        : "Legacy / unassigned";
+        : "Not matched to a scanner";
   };
   const [picked, setPicked] = useState<string>();
   const current = failedImports.find(({ id }) => id === picked) ?? failedImports[0];
