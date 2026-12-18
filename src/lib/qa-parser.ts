@@ -288,6 +288,8 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
   let hasMovementColumns = false;
   let mode = "";
   let kv: number | undefined;
+  // Constancy reports print one voltage under "Common Parameters", before the section's tests.
+  let commonKv: number | undefined;
   let kernel = "";
   let referenceDate: string | undefined;
   let columns: { metric: MetricId; tube: "A" | "B"; position?: string }[] = [];
@@ -313,6 +315,7 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
         if (/Low Contrast/i.test(label)) metric = undefined;
         mode = "";
         kv = undefined;
+        commonKv = undefined;
         kernel = "";
         columns = [];
         referenceDate = undefined;
@@ -320,12 +323,15 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
       const test = /^Test:\s*(.*)/.exec(line);
       if (test) {
         mode = test[1]?.replace(/System A and B$/, "").trim() || "";
-        kv = undefined;
+        kv = commonKv;
         columns = [];
         kernel = "";
       }
       const voltage = /^Voltage\s+(\d+)\s*kV/.exec(line);
-      if (voltage?.[1]) kv = Number(voltage[1]);
+      if (voltage?.[1]) {
+        kv = Number(voltage[1]);
+        if (currentTest && !mode) commonKv = kv;
+      }
       const k = /^Kernel\s+(\S+)/.exec(line);
       if (k?.[1]) kernel = k[1];
       const ref = /Last IEC Constancy Reference measurement:\s*(\d{4}-\d{2}-\d{2})/.exec(line);

@@ -164,3 +164,49 @@ it("still refuses a scanner model it does not know", async () => {
     /Scanner identity/,
   );
 });
+
+// syngo VB Constancy and Acceptance reports: "SOMATOM … | Quality IEC Constancy" at the top of every
+// page, and the same title again above the equipment table on the cover.
+const constancyCover = (title: string) => [
+  [
+    at(400, 790, "System Serial Number: EXAMPLE-1"),
+    at(60, 775, "SOMATOM Definition Flash"),
+    at(250, 775, "Quality IEC Constancy"),
+    at(400, 760, "Customer ID: EXAMPLE-7"),
+    at(200, 720, title),
+    at(60, 690, "General Information"),
+    at(60, 670, "Equipment"),
+    at(60, 650, "Tester Name"),
+    at(170, 650, "TEST"),
+    at(320, 650, "Customer ID"),
+    at(450, 650, "EXAMPLE-7"),
+    at(60, 630, "Product Name"),
+    at(170, 630, "SOMATOM Definition Flash"),
+    at(60, 610, "Software Version"),
+    at(170, 610, "syngo CT VB20A"),
+    at(60, 590, "Serial Number"),
+    at(170, 590, "EXAMPLE-1"),
+    at(60, 40, "2026-08-15 06:59:21"),
+    at(450, 40, "Page: 1 / 2"),
+  ],
+  [
+    at(60, 775, "SOMATOM Definition Flash"),
+    at(250, 775, "Quality IEC Constancy"),
+    at(60, 700, "1. Quality IEC Constancy Noise"),
+    at(60, 680, "Test: Typical body mode"),
+    at(60, 660, "Test Results OK"),
+    at(60, 40, "2026-08-15 06:59:21"),
+    at(450, 40, "Page: 2 / 2"),
+  ],
+];
+it("reads the scanner of a Constancy report that repeats its title above the equipment table", async () => {
+  const report = await read(constancyCover("Quality IEC Constancy"));
+  expect(report.scanner).toBe("flash");
+  expect(report.date).toBe("2026-08-15");
+  expect(report.identity?.modelEvidence).toEqual([
+    expect.objectContaining({ model: "flash", ruleId: "vb.header.model.v1" }),
+  ]);
+});
+it("still ends the scanner details at a section that is not the page title", async () => {
+  await expect(read(constancyCover("Quality Daily Noise"))).rejects.toThrow(/Scanner identity/);
+});

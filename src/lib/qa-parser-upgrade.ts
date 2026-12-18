@@ -1,41 +1,110 @@
-import type { Report } from "./qa-data";
+import type { Measurement, Report } from "./qa-data";
 import { hasUnassignedMonthlyReadings } from "./qa-monthly-status";
 import { distinctMeasurements, isReferenceTest, normalizeTestLabel } from "./qa-parser-validation";
 
 export const REPORT_PARSER_REVISION = 2;
 
+/** Marks a report read again for a voltage printed once for all tests (5.9.9). */
+export const COMMON_VOLTAGE_NOTE = "Read again for a voltage printed once for all tests.";
+
+/**
+ * Before 5.9.9, a voltage printed once under "Common Parameters" was not applied to the tests,
+ * so readings of a named test had no voltage and the report counted as incomplete. Read such reports once
+ * more. The note, not a new revision number, records it, so 5.9.8 can still open the library.
+ */
+function missesCommonVoltage(report: Report) {
+  return (
+    report.scanner !== "xcite" &&
+    Boolean(report.extractionIncomplete) &&
+    report.measurements.some((m) => m.kv === undefined && m.mode) &&
+    !report.extractionNotes?.includes(COMMON_VOLTAGE_NOTE)
+  );
+}
+
 export function needsParserRefresh(report: Report, manuallyFiled = false) {
   const revision = report.parserRevision ?? 0;
-  if (revision >= REPORT_PARSER_REVISION || !report.originalUrl) return false;
+  if (!report.originalUrl) return false;
+  if (missesCommonVoltage(report)) return true;
+  if (revision >= REPORT_PARSER_REVISION) return false;
   if (hasUnassignedMonthlyReadings(report)) return true;
   if (revision >= 1 || manuallyFiled) return false;
   if (report.needsReview) return true;
   if (report.scanner === "xcite") return false;
   const sections = report.printedSections ?? [];
-  return sections.some(({ label }) => /^(?:Reference\s+)?(?:Lightmarker|External Lightm\.|Sag\.\/Cor\. Lightm\.|Topogram Pos\.|Table Position)$/i.test(label)) ||
-    (report.type === "Monthly" && sections.length > 0 && sections.every(({ label }) => isReferenceTest(label)));
+  return (
+    sections.some(({ label }) =>
+      /^(?:Reference\s+)?(?:Lightmarker|External Lightm\.|Sag\.\/Cor\. Lightm\.|Topogram Pos\.|Table Position)$/i.test(
+        label,
+      ),
+    ) ||
+    (report.type === "Monthly" &&
+      sections.length > 0 &&
+      sections.every(({ label }) => isReferenceTest(label)))
+  );
 }
 
+// The same reading apart from its voltage: a saved one without it is replaced by one with it.
+const sameReading = (saved: Measurement, parsed: Measurement) =>
+  saved.metric === parsed.metric &&
+  saved.tube === parsed.tube &&
+  saved.slice === parsed.slice &&
+  saved.value === parsed.value &&
+  saved.lower === parsed.lower &&
+  saved.upper === parsed.upper &&
+  saved.unit === parsed.unit &&
+  saved.baseline === parsed.baseline &&
+  saved.page === parsed.page &&
+  saved.mode === parsed.mode &&
+  saved.kernel === parsed.kernel &&
+  saved.referenceDate === parsed.referenceDate &&
+  (saved.kv === parsed.kv || (saved.kv === undefined && parsed.kv !== undefined));
+
 export function refreshParsedReport(saved: Report, parsed: Report): Report {
-  const printedStatus = saved.printedStatus === "NOT OK" || parsed.printedStatus === "NOT OK" ? "NOT OK"
-    : saved.printedStatus === "Aborted" || parsed.printedStatus === "Aborted" ? "Aborted"
-    : saved.printedStatus === "OK" || parsed.printedStatus === "OK" ? "OK" : "Not available";
+  const printedStatus =
+    saved.printedStatus === "NOT OK" || parsed.printedStatus === "NOT OK"
+      ? "NOT OK"
+      : saved.printedStatus === "Aborted" || parsed.printedStatus === "Aborted"
+        ? "Aborted"
+        : saved.printedStatus === "OK" || parsed.printedStatus === "OK"
+          ? "OK"
+          : "Not available";
   const printedSections = [...(parsed.printedSections ?? [])];
   for (const section of saved.printedSections ?? []) {
     const label = normalizeTestLabel(section.label);
-    const index = printedSections.findIndex((item) => item.label === label && item.page === section.page);
+    const index = printedSections.findIndex(
+      (item) => item.label === label && item.page === section.page,
+    );
     if (index < 0) printedSections.push({ ...section, label });
-    else if (section.status === "NOT OK" || (section.status === "Aborted" && printedSections[index]?.status !== "NOT OK")) printedSections[index] = { ...section, label };
+    else if (
+      section.status === "NOT OK" ||
+      (section.status === "Aborted" && printedSections[index]?.status !== "NOT OK")
+    )
+      printedSections[index] = { ...section, label };
   }
+  const replaced = (m: Measurement) =>
+    m.kv === undefined && parsed.measurements.some((p) => p.kv !== undefined && sameReading(m, p));
+  const kept = saved.measurements.filter((m) => !replaced(m));
+  const covered = saved.measurements.every((m) =>
+    parsed.measurements.some((p) => sameReading(m, p)),
+  );
   return {
     ...saved,
     needsReview: true,
-    program: parsed.program === "unknown" ? (saved.program ?? "unknown") : (parsed.program ?? saved.program ?? "unknown"),
+    program:
+      parsed.program === "unknown"
+        ? (saved.program ?? "unknown")
+        : (parsed.program ?? saved.program ?? "unknown"),
     parserRevision: REPORT_PARSER_REVISION,
     printedStatus,
     printedSections,
-    measurements: distinctMeasurements([...saved.measurements, ...parsed.measurements]),
-    extractionIncomplete: Boolean(saved.extractionIncomplete || parsed.extractionIncomplete),
-    ...(parsed.extractionNotes ? { extractionNotes: parsed.extractionNotes } : {}),
+    measurements: distinctMeasurements([...kept, ...parsed.measurements]),
+    // Only when the new reading finds every saved reading may it decide that nothing is missing.
+    extractionIncomplete: Boolean(
+      (covered ? false : saved.extractionIncomplete) || parsed.extractionIncomplete,
+    ),
+    extractionNotes: [
+      ...(parsed.extractionNotes ?? []).filter((note) => note !== COMMON_VOLTAGE_NOTE),
+      COMMON_VOLTAGE_NOTE,
+    ],
   };
 }

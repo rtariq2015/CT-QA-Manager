@@ -174,9 +174,20 @@ export function headerIdentityEvidence(
     let current: ScannerId | undefined,
       end = -1,
       closed = false;
+    // VB Constancy and Acceptance reports print "SOMATOM … | Quality IEC Constancy" at the top of
+    // each page, and the same title again above the equipment table. That title is not the body.
+    const titles = new Set(
+      (p.cells ?? [])
+        .slice(0, 3)
+        .flatMap((cells) =>
+          cells.length === 2 && readHeaderModel(cells[0]!) && /^Quality\b/.test(cells[1]!)
+            ? [cells[1]!]
+            : [],
+        ),
+    );
     for (let i = 0; i < Math.min(p.lines.length, 44); i++) {
       const raw = p.lines[i]!.trim();
-      if (body.test(raw)) {
+      if (body.test(raw) && !titles.has(raw)) {
         closed = true;
         current = undefined;
       }

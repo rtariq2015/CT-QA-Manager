@@ -199,3 +199,65 @@ it("keeps IEC Acceptance with the same test labels in Other", () => {
   ], "test-acceptance.pdf", 20);
   expect(triage(report)).toMatchObject({ type: "Other", needsReview: true, printedStatus: "NOT OK" });
 });
+
+it("applies a voltage printed once under Common Parameters to each test of that section", () => {
+  const report = read([
+    "1. Quality IEC Constancy Homogeneity / Water",
+    "Common Parameters",
+    "Voltage 120 kV",
+    "Test: Typical body mode",
+    "Test Parameters Test Results OK",
+    "Kernel Br40d",
+    "Water Value Results for System A",
+    "Slice 1 -0.29 HU (0.25)",
+    "Tolerance -3.75 ... 4.00 HU",
+    "Test: Typical head mode",
+    "Voltage 100 kV",
+    "Water Value Results for System A",
+    "Slice 1 0.50 HU (0.10)",
+    "Tolerance -3.00 ... 3.00 HU",
+    "2. Quality IEC Constancy Noise",
+    "Test: Typical body mode",
+    "Results for System A",
+    "Slice 1 6.1 HU 2.5 ... 7.4 HU",
+  ]);
+  expect(report.measurements.map(({ kv, mode }) => [kv, mode])).toEqual([
+    [120, "Typical body mode"],
+    [100, "Typical head mode"],
+    // The next section prints no voltage, so none is assumed.
+    [undefined, "Typical body mode"],
+  ]);
+});
+
+it("reads a saved report again once for its common voltage, keeping its NOT OK and readings", () => {
+  const lines = (voltage: string[]) => [
+    "1. Quality IEC Constancy Noise",
+    ...voltage,
+    "Test: Typical body mode",
+    "Test Parameters Test Results NOT OK",
+    "Results for System A",
+    "Slice 1 9.1 HU 2.5 ... 7.4 HU",
+  ];
+  const parsed = read(lines(["Common Parameters", "Voltage 120 kV"]));
+  const saved = {
+    ...read(lines([])),
+    parserRevision: REPORT_PARSER_REVISION,
+    originalUrl: "ctqa://app/saved-report/sample.pdf",
+  };
+  expect(saved.extractionIncomplete).toBe(true);
+  expect(saved.measurements.map(({ kv }) => kv)).toEqual([undefined]);
+  expect(needsParserRefresh(saved, true)).toBe(true);
+  const upgraded = refreshParsedReport(saved, parsed);
+  expect(upgraded).toMatchObject({
+    printedStatus: "NOT OK",
+    extractionIncomplete: parsed.extractionIncomplete,
+    measurements: [{ kv: 120, value: 9.1, lower: 2.5, upper: 7.4 }],
+  });
+  expect(upgraded.measurements).toHaveLength(1);
+  expect(needsParserRefresh(upgraded, true)).toBe(false);
+  // A saved reading the new one does not find keeps the report incomplete.
+  const extra = { ...saved.measurements[0]!, value: 8.8 };
+  const kept = refreshParsedReport({ ...saved, measurements: [...saved.measurements, extra] }, parsed);
+  expect(kept.extractionIncomplete).toBe(true);
+  expect(kept.measurements.map(({ value }) => value)).toEqual([8.8, 9.1]);
+});
