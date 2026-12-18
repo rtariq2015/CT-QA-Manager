@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { useQa } from "@/lib/qa-store";
 import { startScan } from "@/lib/qa-scan-log";
 import { log, markFolderOpened, recordFolderCheck, setConnection } from "@/lib/qa-logger";
+import { finishStartupCheck } from "@/lib/qa-startup-check";
 
 type SourcePdf = File & { sourceKey?: string; relativePath?: string; savedReportId?: string };
 
@@ -440,7 +441,11 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     const loadSettings = async () => {
       if (!active || initialConnection.current) return;
       initialConnection.current = true;
-      await connectAll();
+      try {
+        await connectAll();
+      } finally {
+        finishStartupCheck();
+      }
     };
     let timer: number | undefined;
     const schedule = () => {
