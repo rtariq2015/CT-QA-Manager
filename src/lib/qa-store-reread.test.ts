@@ -101,7 +101,8 @@ it("keeps a hand filing out of the saved record when it rechecks a report", asyn
 });
 
 it("rechecks a saved X.cite report once for the address on its last page", async () => {
-  const { needsParserRefresh, XCITE_ADDRESS_NOTE } = await import("./qa-parser-upgrade");
+  const { needsParserRefresh, XCITE_ADDRESS_NOTE, MONTHLY_TABLES_NOTE } =
+    await import("./qa-parser-upgrade");
   const xcite = {
     ...parse([]),
     scanner: "xcite" as const,
@@ -110,8 +111,68 @@ it("rechecks a saved X.cite report once for the address on its last page", async
     originalUrl: "ctqa://app/saved-report/synthetic.pdf",
   };
   expect(needsParserRefresh(xcite, true)).toBe(true);
-  expect(needsParserRefresh({ ...xcite, extractionNotes: [XCITE_ADDRESS_NOTE] }, true)).toBe(false);
+  expect(needsParserRefresh({ ...xcite, extractionNotes: [XCITE_ADDRESS_NOTE] }, true)).toBe(true);
+  expect(
+    needsParserRefresh(
+      { ...xcite, extractionNotes: [XCITE_ADDRESS_NOTE, MONTHLY_TABLES_NOTE] },
+      true,
+    ),
+  ).toBe(false);
   expect(needsParserRefresh({ ...xcite, extractionIncomplete: false }, true)).toBe(false);
   const { originalUrl: _url, ...withoutPdf } = xcite;
   expect(needsParserRefresh(withoutPdf, true)).toBe(false);
+});
+
+it("rechecks an incomplete report once for slice thickness, contrast and table tests", async () => {
+  const { needsParserRefresh, refreshParsedReport, MONTHLY_TABLES_NOTE } =
+    await import("./qa-parser-upgrade");
+  const reading = {
+    metric: "contrast" as const,
+    tube: "A" as const,
+    slice: 1,
+    kv: 120,
+    value: 0.000192,
+    unit: "1/HUcm",
+    lower: 0.000189,
+    upper: 0.000195,
+    baseline: null,
+    page: 9,
+    context: "120 kV",
+    referenceTest: false,
+  };
+  const saved = {
+    ...parse([]),
+    scanner: "flash" as const,
+    extractionIncomplete: true,
+    parserRevision: REPORT_PARSER_REVISION,
+    originalUrl: "ctqa://app/saved-report/synthetic.pdf",
+    measurements: [{ ...reading, kernel: "" }],
+  };
+  expect(needsParserRefresh(saved, true)).toBe(true);
+  expect(needsParserRefresh({ ...saved, extractionIncomplete: false }, true)).toBe(false);
+  const parsed = {
+    ...saved,
+    extractionIncomplete: false,
+    measurements: [
+      { ...reading, kernel: "Br38f", context: "120 kV · Br38f" },
+      {
+        ...reading,
+        metric: "slice" as const,
+        unit: "mm",
+        value: 5,
+        lower: 4,
+        upper: 6,
+        kernel: "Or37f",
+      },
+    ],
+  };
+  const refreshed = refreshParsedReport(saved, parsed);
+  // The saved contrast reading without its kernel is replaced, not kept beside the new one.
+  expect(refreshed.measurements.map((m) => [m.metric, m.kernel])).toEqual([
+    ["contrast", "Br38f"],
+    ["slice", "Or37f"],
+  ]);
+  expect(refreshed.extractionIncomplete).toBe(false);
+  expect(needsParserRefresh(refreshed, true)).toBe(false);
+  expect(refreshed.extractionNotes).toContain(MONTHLY_TABLES_NOTE);
 });

@@ -199,7 +199,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       extractionIncomplete = true;
       return;
     }
-    if (kv === undefined || !mode) extractionIncomplete = true;
+    if ((kv === undefined || !mode) && m !== "table") extractionIncomplete = true;
     const { where, ...rest } = extra;
     measurements.push({
       metric: m,

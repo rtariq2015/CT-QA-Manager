@@ -69,7 +69,7 @@ it("attributes mixed MTF readings on the same page and upgrades only the older s
     printedSections: [{ label: "Reference  MTF", status: "NOT OK" as const, page: 3 }, { label: "MTF", status: "OK" as const, page: 3 }],
   };
   expect(needsParserRefresh(saved, true)).toBe(true);
-  expect(needsParserRefresh({ ...saved, printedSections: saved.printedSections.slice(1) })).toBe(false);
+  expect(needsParserRefresh({ ...saved, extractionIncomplete: false, printedSections: saved.printedSections.slice(1) })).toBe(false);
   const upgraded = refreshParsedReport(saved, parsed);
   expect(upgraded.measurements).toEqual(parsed.measurements);
   expect(upgraded.printedSections).toEqual(parsed.printedSections);
@@ -260,4 +260,100 @@ it("reads a saved report again once for its common voltage, keeping its NOT OK a
   const kept = refreshParsedReport({ ...saved, measurements: [...saved.measurements, extra] }, parsed);
   expect(kept.extractionIncomplete).toBe(true);
   expect(kept.measurements.map(({ value }) => value)).toEqual([8.8, 9.1]);
+});
+
+it("reads the slice thickness table printed under Result for one or both systems", () => {
+  const table = (rows: string[]) => read([
+    "1. Quality IEC Constancy Slice",
+    "Common Parameters",
+    "Voltage 120 kV",
+    "Test: Typical head mode",
+    "Test Parameters Test Results OK",
+    "System A",
+    "Kernel Or44s",
+    "Result",
+    "System A",
+    "Slice 1 4.65 mm (4.66)",
+    "Tolerance 3.80 ... 5.66 mm",
+    ...rows,
+    "Test: Typical body mode with dual tube System A and B",
+    "Test Parameters Test Results OK",
+    "System A   System B",
+    "Kernel Or37f   Or37f",
+    "Result",
+    "System A   System B",
+    "Slice 1 5.10 mm (5.04) 4.94 mm (5.04)",
+    "Tolerance 4.04 ... 6.00 mm 4.04 ... 6.00 mm",
+    "Test: Total collimation 38.4 mm",
+    "Test Parameters Test Results OK",
+    "System B",
+    "Kernel Or37f",
+    "Result",
+    "System B",
+    "Slice 1 0.80 mm",
+    "Slice 2 0.77 mm",
+    "Tolerance 0.10 ... 1.10 mm",
+  ]);
+  const report = table(["Slice 2 4.77 mm (4.82)", "Tolerance 3.82 ... 5.80 mm"]);
+  expect(report.measurements.map(({ metric, tube, slice, value, lower, upper, baseline, kv, kernel }) => [metric, tube, slice, value, lower, upper, baseline, kv, kernel])).toEqual([
+    ["slice", "A", 1, 4.65, 3.8, 5.66, 4.66, 120, "Or44s"],
+    ["slice", "A", 2, 4.77, 3.82, 5.8, 4.82, 120, "Or44s"],
+    ["slice", "A", 1, 5.1, 4.04, 6, 5.04, 120, "Or37f"],
+    ["slice", "B", 1, 4.94, 4.04, 6, 5.04, 120, "Or37f"],
+    ["slice", "B", 1, 0.8, 0.1, 1.1, null, 120, "Or37f"],
+    ["slice", "B", 2, 0.77, 0.1, 1.1, null, 120, "Or37f"],
+  ]);
+  expect(report.extractionIncomplete).toBe(false);
+  // A slice row without its value or limit still counts as incomplete.
+  expect(table(["Slice 2 4.77 mm (4.82)"]).extractionIncomplete).toBe(true);
+  expect(table(["Slice 2", "Tolerance 3.82 ... 5.80 mm"]).extractionIncomplete).toBe(true);
+});
+
+it("does not take a test's own System A line as the slice table header", () => {
+  const report = read([
+    "1. Quality IEC Constancy Slice",
+    "Common Parameters",
+    "Voltage 120 kV",
+    "Test: Typical head mode",
+    "Test Parameters Test Results OK",
+    "System A",
+    "Slice 1 4.65 mm (4.66)",
+    "Tolerance 3.80 ... 5.66 mm",
+  ]);
+  expect(report.measurements).toHaveLength(0);
+  expect(report.extractionIncomplete).toBe(true);
+});
+
+it("reads an unnamed Contrast test with the kernel printed under Common Parameters", () => {
+  const contrast = (test: string[]) => read([
+    "1. Quality IEC Constancy Contrast",
+    "Common Parameters",
+    "Voltage 120 kV",
+    "Kernel Br38f",
+    ...test,
+    "Test Parameters Test Results OK",
+    "System A",
+    "Results for System A",
+    "System A",
+    "Water   CT Air   Contrast scale",
+    "Slice 1   -0.68 HU   -1000.56 HU   1.92e-004 1/HUcm",
+    "Tolerance   -4.00 ... 4.00 HU   -1004.00 ... -996.00 HU   1.89e-004 ... 1.95e-004 1/HUcm",
+    "2. Quality IEC Constancy Noise",
+    "Common Parameters",
+    "Voltage 120 kV",
+    "Test: Typical body mode",
+    "Results for System A",
+    "Slice 1 6.1 HU 2.5 ... 7.4 HU",
+  ]);
+  const report = contrast(["Test:"]);
+  expect(report.measurements.map(({ metric, value, kv, mode, kernel }) => [metric, value, kv, mode, kernel])).toEqual([
+    ["water", -0.68, 120, undefined, "Br38f"],
+    ["air", -1000.56, 120, undefined, "Br38f"],
+    ["contrast", 0.000192, 120, undefined, "Br38f"],
+    // The next section prints no kernel, so none is carried over.
+    ["noise", 6.1, 120, "Typical body mode", ""],
+  ]);
+  expect(report.extractionIncomplete).toBe(false);
+  // Without any printed test line the mode is missing, not unnamed.
+  expect(contrast([]).extractionIncomplete).toBe(true);
 });
