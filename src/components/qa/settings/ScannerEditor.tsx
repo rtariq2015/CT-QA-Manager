@@ -109,8 +109,8 @@ export function ScannerEditor({
         {unit.provisional && (
           <div className="space-y-2 text-sm">
             <p>
-              Confirm the physical scanner's model before intake. Unassigned historical reports
-              remain in Review; choosing a model does not assign them.
+              Confirm the physical scanner's model. Then the reports in its folder, old and new, are
+              connected to it.
             </p>
             <Button
               variant="outline"

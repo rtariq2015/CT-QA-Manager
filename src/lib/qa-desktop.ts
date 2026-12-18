@@ -38,7 +38,8 @@ export type FolderDiagnostic = { code: string; nativeCode?: number };
 export type FolderStart = { ok: true; id: string; total: number } | { ok: false; error: string; diagnostic: FolderDiagnostic };
 export interface FolderBatch {
   issues?: FolderIssue[];
-  files: { name: string; data: Uint8Array; sourceKey?: string;relativePath?:string }[];
+  /** `savedReportId`: this exact PDF is already saved, but not yet connected to a scanner. */
+  files: { name: string; data: Uint8Array; sourceKey?: string;relativePath?:string; savedReportId?: string }[];
   unreadableFiles: string[];
   unchanged: number;
   done: boolean;

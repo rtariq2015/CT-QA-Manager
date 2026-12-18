@@ -1,6 +1,6 @@
 import { unitLabel } from "@/lib/qa-identity";
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { countByUnit, modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { FailedImports } from "@/components/qa/FailedImports";
 import {
   Dialog,
@@ -182,13 +182,30 @@ function Review() {
       </Button>
     </div>
   );
+  const unitCounts = useMemo(() => {
+    if (active !== "failed")
+      return countByUnit(
+        allPending.filter(
+          (report) =>
+            (reportReviewLane(report) === "filing") === (active === "filing") &&
+            (!month || report.date.startsWith(month)),
+        ),
+        config,
+      );
+    const counts: Record<string, number> = {};
+    for (const { binding } of allFailed) {
+      const id = binding?.unitId ?? "legacy";
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }, [active, allPending, allFailed, config, month]);
   const matching = useMemo(
     () => (current ? matchingReviewReports(current, scoped) : []),
     [current, scoped],
   );
   const filter = active !== "failed" && (
     <div className="flex flex-wrap items-center gap-2">
-      {lane.length > 0 && (!unit || unit === "legacy") && (
+      {lane.length > 0 && unit === "legacy" && (
         <label className="flex w-fit items-center gap-2 text-sm font-medium">
           <span className="sr-only">Scanner model</span>
           <select
@@ -363,6 +380,7 @@ function Review() {
         className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         <UnitFilter
+          counts={unitCounts}
           value={unit}
           onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
         />
@@ -380,6 +398,7 @@ function Review() {
         className="mx-auto max-w-3xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         <UnitFilter
+          counts={unitCounts}
           value={unit}
           onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
         />
@@ -425,6 +444,7 @@ function Review() {
       className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
     >
       <UnitFilter
+        counts={unitCounts}
         value={unit}
         onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
       />
@@ -511,8 +531,8 @@ function Review() {
           >
             {scoped.map((report, index) => (
               <option key={report.id} value={report.id}>
-                {index + 1}/{scoped.length} · {scannerById(report.scanner).name} ·{" "}
-                {report.date.slice(5)} {report.time.slice(0, 5)}
+                {index + 1}/{scoped.length} · {unitLabel(report, config)} · {report.date.slice(5)}{" "}
+                {report.time.slice(0, 5)}
               </option>
             ))}
           </select>

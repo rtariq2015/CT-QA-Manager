@@ -29,6 +29,8 @@ export interface Store {
   reports: Report[];
   /** Every report read so far. During a folder scan `reports` follows up to half a second later. */
   latestReports: () => Report[];
+  /** The saved record itself, without the filing decision the pages show on top of it. */
+  storedReport: (id: string) => Report | undefined;
   classifyReport: (report: Report) => Report;
   addReport: (report: Report) => Report;
   pending: Report[];

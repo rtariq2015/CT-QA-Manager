@@ -69,22 +69,30 @@ function olderLibrary(count = 1) {
   const scan = async (settings = config, folder = settings.sources[0]!) => {
     const catalog = createCatalog(() => library);
     const native = nativeFolderHarness(settings, catalog);
+    return { ...(await run(native, folder)), catalog, again: () => run(native, folder) };
+  };
+  const run = async (native: ReturnType<typeof nativeFolderHarness>, folder: typeof source) => {
     const started = await native.start(folder);
     if (!started.ok) throw new Error("The synthetic scan did not start");
     const result = {
       files: [] as string[],
+      /** Saved reports handed over because they name no scanner yet. */
+      unplaced: [] as string[],
       issues: [] as { name: string; code: string; reason?: string }[],
       unchanged: 0,
       batches: 0,
     };
     for (let done = false; !done; result.batches++) {
       const batch = await native.next(started.id);
-      result.files.push(...batch.files.map((file) => file.name));
+      for (const { name, savedReportId } of batch.files)
+        if (savedReportId) result.unplaced.push(savedReportId);
+        else result.files.push(name);
       result.issues.push(...(batch.issues ?? []));
       result.unchanged += batch.unchanged;
       done = batch.done;
     }
-    return { ...result, catalog };
+    native.end(started.id);
+    return result;
   };
   const read = (item: { metadata: string }) => JSON.parse(fs.readFileSync(item.metadata, "utf8"));
   return { dir, intake, library, unit, source, config, reports, scan, read };
@@ -93,7 +101,8 @@ function olderLibrary(count = 1) {
 it("accepts every older report whose original and saved copy are identical", async () => {
   const f = olderLibrary(20);
   const first = await f.scan();
-  expect(first).toMatchObject({ files: [], issues: [], unchanged: 20 });
+  expect(first).toMatchObject({ files: [], issues: [], unchanged: 0 });
+  expect(first.unplaced.sort()).toEqual(f.reports.map((item) => item.id).sort());
   for (const item of f.reports) {
     const { occurrences, scopedSources, ...rest } = f.read(item);
     // Only where the PDF was seen is added. Report, printed result, path and digest are untouched.
@@ -118,7 +127,11 @@ it("accepts every older report whose original and saved copy are identical", asy
   );
   // The link is saved, so later scans need no further comparison of the originals.
   const before = f.reports.map((item) => fs.readFileSync(item.metadata, "utf8"));
-  expect(await f.scan()).toMatchObject({ files: [], issues: [], unchanged: 20 });
+  const next = await f.scan();
+  expect(next).toMatchObject({ files: [], issues: [], unchanged: 0 });
+  expect(next.unplaced).toHaveLength(20);
+  // One that could not be placed is not read again until the next start.
+  expect(await next.again()).toMatchObject({ files: [], issues: [], unplaced: [], unchanged: 20 });
   expect(f.reports.map((item) => fs.readFileSync(item.metadata, "utf8"))).toEqual(before);
 });
 
@@ -127,7 +140,11 @@ it("accepts an identical older report after its original was touched or moved", 
   fs.utimesSync(f.reports[0]!.original, new Date(), new Date(Date.now() + 5000));
   fs.mkdirSync(path.join(f.intake, "2026"));
   fs.renameSync(f.reports[1]!.original, path.join(f.intake, "2026", f.reports[1]!.name));
-  expect(await f.scan()).toMatchObject({ files: [], issues: [], unchanged: 2 });
+  expect(await f.scan()).toMatchObject({
+    files: [],
+    issues: [],
+    unplaced: expect.arrayContaining(["older-0", "older-1"]),
+  });
   expect(f.read(f.reports[1]!).occurrences[0].relativePath).toBe(
     path.join("2026", f.reports[1]!.name),
   );
@@ -136,12 +153,12 @@ it("accepts an identical older report after its original was touched or moved", 
 it("accepts a newer report again after its folder setting changed but its scanner did not", async () => {
   const f = olderLibrary();
   const item = f.reports[0]!;
-  expect((await f.scan()).unchanged).toBe(1);
+  expect((await f.scan()).unplaced).toEqual([item.id]);
   const revised = {
     ...f.config,
     sources: f.config.sources.map((source) => ({ ...source, bindingRevision: 2 })),
   };
-  expect(await f.scan(revised)).toMatchObject({ issues: [], unchanged: 1 });
+  expect(await f.scan(revised)).toMatchObject({ issues: [], unplaced: [item.id] });
   expect(f.read(item).occurrences).toHaveLength(2);
   expect(f.read(item).report).toEqual(item.older.report);
 });
@@ -251,7 +268,36 @@ it("checks every older record of one PDF before linking any of them", async () =
 it("sends a genuinely new PDF to the ordinary import", async () => {
   const f = olderLibrary();
   fs.writeFileSync(path.join(f.intake, "new.pdf"), "%PDF SYNTHETIC NEW REPORT");
-  expect(await f.scan()).toMatchObject({ files: ["new.pdf"], issues: [], unchanged: 1 });
+  expect(await f.scan()).toMatchObject({
+    files: ["new.pdf"],
+    issues: [],
+    unplaced: ["older-0"],
+  });
+});
+
+it("does not offer a saved report that already has a scanner or an unclear one", async () => {
+  const f = olderLibrary(),
+    item = f.reports[0]!;
+  await f.scan();
+  const linked = f.read(item);
+  for (const identity of [
+    { state: "assigned", unitId: f.unit.id, archiveRoot: f.unit.archiveRoot, printed: [] },
+    { state: "conflict", printed: [] },
+  ]) {
+    fs.writeFileSync(
+      item.metadata,
+      JSON.stringify({ ...linked, report: { ...linked.report, identity } }),
+    );
+    expect(await f.scan()).toMatchObject({ files: [], issues: [], unplaced: [], unchanged: 1 });
+  }
+  fs.writeFileSync(item.metadata, JSON.stringify(linked));
+  const decided = {
+    ...f.config,
+    assignments: {
+      [item.id]: { unitId: f.unit.id, model: "drive" as const, basis: "operator" as const },
+    },
+  };
+  expect(await f.scan(decided)).toMatchObject({ unplaced: [], unchanged: 1 });
 });
 
 it("lists only the saved copies of one PDF when asked by content", () => {

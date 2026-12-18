@@ -295,7 +295,7 @@ function Reports() {
       ) : (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {(!unit || unit === "legacy") && (
+            {unit === "legacy" && (
               <select
                 value={scanner ?? "all"}
                 onChange={(e) => setFilters({ scanner: scannerFilter(e.target.value) })}

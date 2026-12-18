@@ -421,6 +421,7 @@ const sourceBinding = (source) => ({
   bindingRevision: source.bindingRevision,
 });
 const folderScans = new Map();
+const offeredReports = new Set();
 const requesterEpochs = new WeakMap();
 const requestContexts = new WeakMap();
 function invalidateRequester(owner) {
@@ -487,22 +488,38 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
     source: { ...source },
   };
   folderScans.set(owner, state);
+  // A saved report that names no scanner is offered once per start and settings version, so one
+  // that cannot be placed is not read again on every scan.
+  const offerUnplaced = (fingerprint, status) => {
+    if (status?.state !== "verified") return status;
+    const { config } = state;
+    const unplacedReportId = catalog.unplacedReport(status.reportIds, config.assignments);
+    if (!unplacedReportId) return status;
+    const key = createHash("sha256")
+      .update(JSON.stringify([binding, fingerprint, config.nativeSnapshot]))
+      .digest("hex");
+    if (offeredReports.has(key)) return status;
+    offeredReports.add(key);
+    return { ...status, unplacedReportId };
+  };
   let delivered = false;
   try {
     const result = await openSourceFolder(source, async (p) => {
       state.scan = await createFolderScan(
         p,
-        (fingerprint) => catalog.scopedSourceStatus(fingerprint, binding),
+        (fingerprint) =>
+          offerUnplaced(fingerprint, catalog.scopedSourceStatus(fingerprint, binding)),
         (fingerprint, bytes, relativePath) => {
           if (settingsStore.read() !== state.config.nativeSnapshot)
             throw new Error("Settings changed while reading this folder");
-          return catalog.linkSavedSource({
+          const status = catalog.linkSavedSource({
             source: fingerprint,
             bytes,
             binding: { ...binding, relativePath },
             config: state.config,
             validateEvidence: state.config.validateEvidence,
           });
+          return offerUnplaced(fingerprint, status);
         },
       );
       requester.check();

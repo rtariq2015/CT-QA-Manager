@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Source, UnitConfig } from "@/lib/qa-settings";
 import { buildSettingsJson } from "@/lib/qa-settings";
 import type { FolderBatch, FolderStart } from "@/lib/qa-desktop";
@@ -18,6 +18,7 @@ export function nativeFolderHarness(
   catalog: object = {
     scopedSourceStatus: () => ({ state: "unseen" }),
     linkSavedSource: () => ({ state: "unseen" }),
+    unplacedReport: () => undefined,
   },
 ) {
   const handlers = new Map<string, unknown>();
@@ -35,6 +36,7 @@ export function nativeFolderHarness(
     fs,
     schemaModule,
     process: { platform: process.platform },
+    createHash,
     randomUUID,
     createFolderScan,
     realFolder: createRealFolder(),

@@ -31,6 +31,7 @@ vi.mock("@/lib/qa-store", () => ({
     addReport: vi.fn(),
     addFailedImport: state.failed,
     latestReports: () => [],
+    storedReport: () => undefined,
     refreshStoredFailures: async () => {},
     keepSourceIssues: state.keepIssues,
   }),

@@ -28,9 +28,11 @@ it("does startup scanning once but does not reconnect when Settings Save restore
   let native = buildSettingsJson(config),
     block = false,
     release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const hold = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  let gate = hold();
   const start = vi.fn(async () => ({ ok: true, id: "synthetic-scan", total: 0 })),
     end = vi.fn(async () => {}),
     saveLogin = vi.fn(),
@@ -78,4 +80,20 @@ it("does startup scanning once but does not reconnect when Settings Save restore
     window.dispatchEvent(new Event("ctqa:reconnect"));
   });
   await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(h.result.current.reader.busy).toBeNull());
+  // Asked for while a save is still pausing the program: kept, and done once when it may read.
+  gate = hold();
+  act(() => {
+    pending = h.result.current.qa.saveConfig({ ...h.result.current.qa.config, dueDay: 21 });
+  });
+  await waitFor(() => expect(h.result.current.qa.settingsReady).toBe(false));
+  await act(async () => {
+    window.dispatchEvent(new Event("ctqa:reconnect"));
+  });
+  expect(start).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    release();
+    await pending;
+  });
+  await waitFor(() => expect(start).toHaveBeenCalledTimes(3));
 });

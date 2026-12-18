@@ -153,6 +153,8 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
 /**
  * `linkSource` may accept a PDF that older records cannot place, after comparing its bytes
  * with the saved copy. Without it, such PDFs are reported as issues and never read.
+ * A status with `unplacedReportId` is accepted, but that saved report still has no scanner,
+ * so its PDF is handed over to be checked against this folder's scanner.
  */
 async function createFolderScan(dir, sourceStatus, linkSource) {
   const root = await fs.realpath(dir);
@@ -188,7 +190,8 @@ async function createFolderScan(dir, sourceStatus, linkSource) {
             bytes += data.byteLength;
             status = (await linkSource(fingerprint, data, relativePath)) ?? status;
           }
-          if (status === true || status?.state === "verified") {
+          const accepted = status === true || status?.state === "verified";
+          if (accepted && !status.unplacedReportId) {
             const current = await checkedPath(context, file);
             if (!sameIdentity(before, current) || fingerprint !== sourceFingerprint(file, current))
               throw unsafe();
@@ -208,7 +211,13 @@ async function createFolderScan(dir, sourceStatus, linkSource) {
               data = await readStablePdf(context, file, before, fingerprint);
               bytes += data.byteLength;
             }
-            files.push({ name, data, sourceKey: fingerprint, relativePath });
+            files.push({
+              name,
+              data,
+              sourceKey: fingerprint,
+              relativePath,
+              ...(accepted ? { savedReportId: status.unplacedReportId } : {}),
+            });
           }
         } catch (error) {
           unreadableFiles.push(name);

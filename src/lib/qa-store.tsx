@@ -391,6 +391,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     ...calendar,
     reports,
     latestReports: currentReports,
+    storedReport: (id) => reportsRef.current.find((report) => report.id === id),
     classifyReport,
     addReport,
     pending,

@@ -212,6 +212,50 @@ export function preparedDecisionReport(
   }
   return current;
 }
+/**
+ * Connects a report saved without a scanner to the scanner of the linked folder its PDF is in.
+ * The PDF is read again for its printed serial number and must pass the same checks as a new
+ * report. Anything doubtful stays as it was. Readings, filing and the saved copy never change.
+ */
+export async function placeSavedReport(
+  file: File,
+  reportId: string,
+  actions: ImportActions & { storedReport: (id: string) => Report | undefined },
+  sourceKey: string,
+  binding: ImportBinding,
+): Promise<boolean> {
+  return withAdmittedImport(binding, async (gate) => {
+    const reports = actions.reports?.() ?? [],
+      // Not the filed view: writing that back would turn a filing that can be undone into the record.
+      saved = actions.storedReport(reportId);
+    if (!saved || effectiveIdentity(saved, gate.config).state !== "unassigned") return false;
+    const bytes = await file.arrayBuffer(),
+      digest = await sha256Hex(bytes);
+    if (saved.contentDigest && saved.contentDigest !== digest) return false;
+    const { report: parsed } = await readQaPdf(file, bytes, digest);
+    gate.check();
+    if (parsed.scanner !== saved.scanner) return false;
+    const current = identityReport(parsed, digest, gate.config, binding);
+    if (current.identity?.state !== "assigned" || current.identity.basis !== "source") return false;
+    if (
+      identitySetupCandidate(current, gate.config, binding).requiresConfirmation &&
+      !folderSettlesScanner(current, gate.config, reports)
+    )
+      return false;
+    const placed: Report = { ...saved, identity: current.identity, contentDigest: digest };
+    await saveArchivedReport(
+      actions.classifyReport(placed),
+      new Uint8Array(bytes),
+      placed,
+      sourceKey,
+      true,
+      binding,
+    );
+    gate.check();
+    actions.addReport(placed);
+    return true;
+  });
+}
 /** Compatibility primitive; interactive callers use prepare/inspect/confirm/commit explicitly. */
 export async function importQaPdf(
   file: File,

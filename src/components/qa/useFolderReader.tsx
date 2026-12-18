@@ -8,6 +8,7 @@ import { unitDisplayName } from "@/lib/qa-unit-name";
 import { importsReady } from "@/lib/qa-import-gate";
 import { bindingIsCurrent, type ImportBinding } from "@/lib/qa-identity";
 import type { Source } from "@/lib/qa-settings";
+import { placeSavedReport } from "@/lib/qa-pdf";
 import { PdfReadError, pdfReadErrorCode } from "@/lib/qa-read-error";
 import { useEffect, useRef, useState } from "react";
 import { desktop, type DesktopBridge, type FolderIssue } from "@/lib/qa-desktop";
@@ -23,7 +24,7 @@ import { useQa } from "@/lib/qa-store";
 import { startScan } from "@/lib/qa-scan-log";
 import { log, markFolderOpened, recordFolderCheck, setConnection } from "@/lib/qa-logger";
 
-type SourcePdf = File & { sourceKey?: string; relativePath?: string };
+type SourcePdf = File & { sourceKey?: string; relativePath?: string; savedReportId?: string };
 
 type ImportBatch = {
   files: SourcePdf[];
@@ -39,12 +40,18 @@ async function* desktopBatches(bridge: DesktopBridge, id: string): AsyncGenerato
     const start = performance.now();
     const batch = await bridge.nextFolderBatch(id);
     done = batch.done;
+    // Reports saved earlier come first: they never ask a question, and a question about a new PDF
+    // would end this batch before they are read.
+    const files = [...batch.files].sort(
+      (a, b) => Number(Boolean(b.savedReportId)) - Number(Boolean(a.savedReportId)),
+    );
     yield {
-      files: batch.files.map(({ name, data, sourceKey, relativePath }) =>
+      files: files.map(({ name, data, sourceKey, relativePath, savedReportId }) =>
         Object.assign(
           new File([data as BlobPart], name, { type: "application/pdf" }),
           sourceKey ? { sourceKey } : {},
           relativePath ? { relativePath } : {},
+          savedReportId ? { savedReportId } : {},
         ),
       ),
       unreadableFiles: batch.unreadableFiles,
@@ -92,6 +99,10 @@ async function* walk(dir: DirHandle, prefix = ""): AsyncGenerator<SourcePdf> {
 export function useFolderReader(onDone?: () => void, autoConnect = false) {
   const {
     addFailedImport,
+    addReport,
+    classifyReport,
+    latestReports,
+    storedReport,
     keepSourceIssues,
     refreshStoredFailures,
     catalogReadyForScan,
@@ -131,7 +142,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       unidentified = 0,
       saved = 0,
       unsaved = 0,
-      unchanged = 0;
+      unchanged = 0,
+      placed = 0;
     const issueIds = new Set<string>(),
       issuePaths: string[] = [];
     const progress = () =>
@@ -202,6 +214,33 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           try {
             if (!currentBinding(binding))
               throw new Error("Source binding changed; batch discarded");
+            if (file.savedReportId && file.sourceKey) {
+              // Already in the library, so a PDF that cannot be placed is no import issue.
+              const done = await placeSavedReport(
+                file,
+                file.savedReportId,
+                {
+                  classifyReport,
+                  addReport,
+                  addFailedImport,
+                  reports: latestReports,
+                  storedReport,
+                },
+                file.sourceKey,
+                { ...binding, ...(file.relativePath ? { relativePath: file.relativePath } : {}) },
+              ).catch(() => false);
+              if (done) placed++;
+              else
+                log(
+                  "info",
+                  "folder",
+                  `${file.name}: saved earlier, but not clearly from ${source?.name ?? "this folder's scanner"}, so it stays unassigned`,
+                );
+              unchanged++;
+              scan.recordSourceBatch(0, 1);
+              progress();
+              continue;
+            }
             const result = await identification.read(
               file,
               file.sourceKey,
@@ -276,7 +315,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       "folder",
       `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${unidentified} without a chosen scanner, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
     );
-    const message = `${ok} reports read${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unidentified ? ` · ${unidentified} not read: scanner not chosen` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
+    if (placed)
+      log(
+        "info",
+        "folder",
+        `${placed} reports saved earlier are now connected to ${source?.name ?? "their scanner"}`,
+      );
+    const message = `${ok} reports read${placed ? ` · ${placed} earlier reports connected to this scanner` : ""}${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unidentified ? ` · ${unidentified} not read: scanner not chosen` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
     if (bad || unsaved || unidentified) toast.warning(message);
     else if (ok || !unchanged) toast.success(message);
     onDone?.();
@@ -385,7 +430,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       setBusy(null);
       if (reconnectPending.current) {
         reconnectPending.current = false;
-        void connectAll();
+        setRescan(true);
       }
     }
   }
@@ -398,16 +443,14 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       await connectAll();
     };
     let timer: number | undefined;
-    const again = () => {
-      void connectAll().catch((error) => toast.error(String(error)));
-    };
     const schedule = () => {
       window.clearInterval(timer);
       const saved = localStorage.getItem(SETTINGS_KEY);
       if (!saved || !desktop()) return;
       try {
         const { sync } = normalizeConfig(JSON.parse(saved));
-        if (sync !== "launch") timer = window.setInterval(again, Number(sync) * 60_000);
+        if (sync !== "launch")
+          timer = window.setInterval(() => setRescan(true), Number(sync) * 60_000);
       } catch {
         /* leave a malformed schedule inactive */
       }
@@ -415,18 +458,23 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     void loadSettings().then(() => {
       if (active) schedule();
     });
-    window.addEventListener("ctqa:reconnect", again);
     window.addEventListener("ctqa:settings", schedule);
     return () => {
       active = false;
       window.clearInterval(timer);
-      window.removeEventListener("ctqa:reconnect", again);
       window.removeEventListener("ctqa:settings", schedule);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoConnect, catalogReadyForScan]);
 
-  // Saving the chosen scanner pauses reading for a moment, so this waits until it may resume.
+  // Saving settings pauses reading for a moment. A request made meanwhile is kept, not lost.
+  useEffect(() => {
+    if (!autoConnect) return;
+    const again = () => setRescan(true);
+    window.addEventListener("ctqa:reconnect", again);
+    return () => window.removeEventListener("ctqa:reconnect", again);
+  }, [autoConnect]);
+  // A requested reading waits until the program may read, and then uses the current settings.
   useEffect(() => {
     if (!rescan || !catalogReadyForScan || !settingsReady) return;
     setRescan(false);
