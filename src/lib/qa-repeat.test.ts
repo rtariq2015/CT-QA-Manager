@@ -24,6 +24,7 @@ const report = (
     measurements: [],
     printedStatus: sections.some(([, s]) => s === "NOT OK") ? "NOT OK" : "OK",
     printedSections: sections.map(([label, status]) => ({ label, status, page: 1 })),
+    identity: { state: "assigned", unitId: "u1", printed: [] },
     ...extra,
   }) as Report;
 
@@ -48,7 +49,7 @@ describe("a later repeat that passed", () => {
       ]),
       report("edge", "2026-08-03", "11:00:00", [["MTF", "OK"]], { scanner: "edge" }),
       report("unit", "2026-08-03", "12:00:00", [["MTF", "OK"]], {
-        identity: { state: "confirmed", unitId: "u2" },
+        identity: { state: "assigned", unitId: "u2", printed: [] },
       } as unknown as Partial<Report>),
       report("noise", "2026-08-03", "13:00:00", [["Noise", "OK"]]),
     ];
@@ -74,5 +75,20 @@ describe("a later repeat that passed", () => {
     expect(
       laterPassingRepeat(ok, [report("h", "2026-08-03", "08:00:00", [["MTF", "OK"]])]),
     ).toBeUndefined();
+  });
+  it("needs both reports assigned to the same scanner, not Legacy or in conflict", () => {
+    const later = report("b", "2026-08-03", "08:00:00", [["MTF", "OK"]]);
+    const legacy = { identity: { state: "unassigned", printed: [] } } as Partial<Report>;
+    const conflict = {
+      identity: { state: "conflict", unitId: "u1", printed: [] },
+    } as Partial<Report>;
+    const unassigned = (r: Report) => ({ ...r, ...legacy }) as Report;
+    // Two Legacy reports of the same model may come from two different X.cite scanners.
+    expect(laterPassingRepeat(unassigned(failed), [unassigned(later)])).toBeUndefined();
+    expect(laterPassingRepeat(failed, [unassigned(later)])).toBeUndefined();
+    expect(laterPassingRepeat(unassigned(failed), [later])).toBeUndefined();
+    expect(laterPassingRepeat({ ...failed, ...conflict } as Report, [later])).toBeUndefined();
+    expect(laterPassingRepeat(failed, [{ ...later, ...conflict } as Report])).toBeUndefined();
+    expect(laterPassingRepeat(failed, [later])?.id).toBe("b");
   });
 });
