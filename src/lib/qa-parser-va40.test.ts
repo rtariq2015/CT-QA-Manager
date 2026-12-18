@@ -76,6 +76,19 @@ describe("SOMATOM X.cite (VA40A) reports", () => {
     expect(report.measurements).toHaveLength(1);
     expect(report.extractionIncomplete).toBe(false);
   });
+  it("does not count the Siemens address on the last page as a missing slice", () => {
+    const table = [
+      "2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
+      "6 8.21 In Tol.", "7 8.25 In Tol.", footer,
+    ];
+    const address = { page: 8, lines: ["Siemens Healthcare Headquarters", "Henkestr. 127", "91052 Erlangen", "Germany"] };
+    const complete = parseSiemensPages([cover, dailySummary, { page: 7, lines: table }, address], "address.pdf", 10);
+    expect(complete.measurements).toHaveLength(2);
+    expect(complete.extractionIncomplete).toBe(false);
+    // A damaged first row right under the table header still counts.
+    const damaged = [...table.slice(0, 5), "6 — In Tol.", ...table.slice(6)];
+    expect(parseSiemensPages([cover, dailySummary, { page: 7, lines: damaged }, address], "address.pdf", 10).extractionIncomplete).toBe(true);
+  });
   it("retains the printed MTF reference values", () => {
     const page: PdfTextPage = {
       page: 4,
