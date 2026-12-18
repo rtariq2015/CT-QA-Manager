@@ -16,7 +16,10 @@ export function reviewReasonCode(r: Report): keyof typeof reviewLabels | null {
   if (r.printedStatus === "Aborted") return "printed-aborted";
   if (r.measurements.some(isOutOfLimit)) return "outside-printed-limit";
   if (r.printedStatus !== "OK") return "missing-printed-summary";
-  if (!r.measurements.length) return "no-supported-readings";
+  // A non-routine report (such as an acceptance dose test) whose printed OK was read completely
+  // only needs filing, even though none of its tables carry supported readings.
+  if (!r.measurements.length && (r.suggested !== "Other" || r.extractionIncomplete))
+    return "no-supported-readings";
   if (r.extractionIncomplete) return "incomplete-readings";
   if (r.suggested === "Other") return "non-routine-report";
   return null;

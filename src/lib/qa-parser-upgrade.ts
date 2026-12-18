@@ -36,13 +36,27 @@ function missesXciteAddress(report: Report) {
   );
 }
 
+/** Marks a report read again for slice thickness, contrast and table tests (5.9.11). */
+export const MONTHLY_TABLES_NOTE = "Read again for slice thickness, contrast and table tests.";
+
+/**
+ * Before 5.9.11, the slice thickness table ("Result" over "System A"), an unnamed Contrast test and an
+ * X.cite table test without a voltage each counted as incomplete. Any incomplete report may have one.
+ */
+function missesMonthlyTables(report: Report) {
+  return (
+    Boolean(report.extractionIncomplete) && !report.extractionNotes?.includes(MONTHLY_TABLES_NOTE)
+  );
+}
+
 /** Each recheck above, done by the reader of this version. */
-const RECHECK_NOTES = [COMMON_VOLTAGE_NOTE, XCITE_ADDRESS_NOTE];
+const RECHECK_NOTES = [COMMON_VOLTAGE_NOTE, XCITE_ADDRESS_NOTE, MONTHLY_TABLES_NOTE];
 
 export function needsParserRefresh(report: Report, manuallyFiled = false) {
   const revision = report.parserRevision ?? 0;
   if (!report.originalUrl) return false;
-  if (missesCommonVoltage(report) || missesXciteAddress(report)) return true;
+  if (missesCommonVoltage(report) || missesXciteAddress(report) || missesMonthlyTables(report))
+    return true;
   if (revision >= REPORT_PARSER_REVISION) return false;
   if (hasUnassignedMonthlyReadings(report)) return true;
   if (revision >= 1 || manuallyFiled) return false;
@@ -61,7 +75,7 @@ export function needsParserRefresh(report: Report, manuallyFiled = false) {
   );
 }
 
-// The same reading apart from its voltage: a saved one without it is replaced by one with it.
+// The same reading apart from its voltage or kernel: a saved one without them is replaced by one with them.
 const sameReading = (saved: Measurement, parsed: Measurement) =>
   saved.metric === parsed.metric &&
   saved.tube === parsed.tube &&
@@ -73,7 +87,7 @@ const sameReading = (saved: Measurement, parsed: Measurement) =>
   saved.baseline === parsed.baseline &&
   saved.page === parsed.page &&
   saved.mode === parsed.mode &&
-  saved.kernel === parsed.kernel &&
+  (saved.kernel === parsed.kernel || (!saved.kernel && Boolean(parsed.kernel))) &&
   saved.referenceDate === parsed.referenceDate &&
   (saved.kv === parsed.kv || (saved.kv === undefined && parsed.kv !== undefined));
 
@@ -100,7 +114,9 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
       printedSections[index] = { ...section, label };
   }
   const replaced = (m: Measurement) =>
-    m.kv === undefined && parsed.measurements.some((p) => p.kv !== undefined && sameReading(m, p));
+    parsed.measurements.some(
+      (p) => sameReading(m, p) && (m.kv !== p.kv || (m.kernel ?? "") !== (p.kernel ?? "")),
+    );
   const kept = saved.measurements.filter((m) => !replaced(m));
   const covered = saved.measurements.every((m) =>
     parsed.measurements.some((p) => sameReading(m, p)),

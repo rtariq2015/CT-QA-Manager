@@ -24,6 +24,7 @@ import { SCANNERS, scannerById, type ReportType, type ScannerId } from "@/lib/qa
 import { matchingReviewReports, reviewMatchKey } from "@/lib/qa-review-matching";
 import { useQa } from "@/lib/qa-store";
 import { reportReviewLane, reviewAction, reviewReason } from "@/lib/qa-triage";
+import { laterPassingRepeat } from "@/lib/qa-repeat";
 import { PageHeader, ScannerDot } from "@/components/qa/ui";
 import { ReportPreview } from "@/components/qa/ReportPreview";
 import { cn } from "@/lib/utils";
@@ -83,6 +84,7 @@ function Review() {
     filingBusy,
     lastFiling,
     config,
+    reports,
   } = useQa();
   const unit = Route.useSearch().unit;
   const pending = reportsForUnit(allPending, config, unit);
@@ -202,6 +204,10 @@ function Review() {
   const matching = useMemo(
     () => (current ? matchingReviewReports(current, scoped) : []),
     [current, scoped],
+  );
+  const repeat = useMemo(
+    () => (current ? laterPassingRepeat(current, reports) : undefined),
+    [current, reports],
   );
   const filter = active !== "failed" && (
     <div className="flex flex-wrap items-center gap-2">
@@ -614,6 +620,12 @@ function Review() {
                 )}
               </div>
             </div>
+            {repeat && (
+              <p className="text-xs text-muted-foreground" role="note">
+                A later run of the same test passed on {repeat.date} at {repeat.time.slice(0, 5)}.
+                The printed NOT OK still needs your check.
+              </p>
+            )}
             <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer">Review guidance</summary>
               <p className="mt-1">{reviewAction(current)}</p>

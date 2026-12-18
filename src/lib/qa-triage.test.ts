@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { triage, reviewReason } from "./qa-triage";
+import { triage, reviewReason, reviewReasonCode, reportReviewLane } from "./qa-triage";
 import type { Report } from "./qa-data";
 
 const base = { id: "x", scanner: "drive", date: "2026-11-20", time: "07:00", fileName: "a.pdf", sizeKb: 1, type: "Other", suggested: "Daily", confidence: "uncertain", needsReview: true, pages: 2, printedStatus: "OK",
@@ -36,5 +36,20 @@ describe("auto-filing", () => {
   });
   it("still reviews a readable non-routine report", () => {
     expect(reviewReason({ ...base, suggested: "Other" })).not.toBeNull();
+  });
+});
+
+describe("non-routine reports without supported readings", () => {
+  const acceptance = { ...base, suggested: "Other", program: "other", measurements: [] } as Report;
+  it("files a completely read printed OK acceptance test as Other, out of the exceptions", () => {
+    expect(reviewReasonCode(acceptance)).toBe("non-routine-report");
+    expect(reportReviewLane(acceptance)).toBe("filing");
+    expect(triage(acceptance)).toMatchObject({ type: "Other", needsReview: false, autoFiled: true });
+  });
+  it("keeps it an exception when it is incomplete, not OK or a routine report", () => {
+    expect(reviewReasonCode({ ...acceptance, extractionIncomplete: true })).toBe("no-supported-readings");
+    expect(reviewReasonCode({ ...acceptance, printedStatus: "NOT OK" })).toBe("printed-not-ok");
+    expect(reviewReasonCode({ ...acceptance, printedStatus: "Not available" })).toBe("missing-printed-summary");
+    expect(reviewReasonCode({ ...acceptance, suggested: "Monthly" })).toBe("no-supported-readings");
   });
 });

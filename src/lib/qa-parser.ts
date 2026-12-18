@@ -291,6 +291,8 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
   // Constancy reports print one voltage under "Common Parameters", before the section's tests.
   let commonKv: number | undefined;
   let kernel = "";
+  let commonKernel = "";
+  let testPrinted = false;
   let referenceDate: string | undefined;
   let columns: { metric: MetricId; tube: "A" | "B"; position?: string }[] = [];
   for (const p of pages) {
@@ -316,6 +318,8 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
         mode = "";
         kv = undefined;
         commonKv = undefined;
+        commonKernel = "";
+        testPrinted = false;
         kernel = "";
         columns = [];
         referenceDate = undefined;
@@ -324,8 +328,9 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
       if (test) {
         mode = test[1]?.replace(/System A and B$/, "").trim() || "";
         kv = commonKv;
+        testPrinted = true;
         columns = [];
-        kernel = "";
+        kernel = commonKernel;
       }
       const voltage = /^Voltage\s+(\d+)\s*kV/.exec(line);
       if (voltage?.[1]) {
@@ -333,7 +338,10 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
         if (currentTest && !mode) commonKv = kv;
       }
       const k = /^Kernel\s+(\S+)/.exec(line);
-      if (k?.[1]) kernel = k[1];
+      if (k?.[1]) {
+        kernel = k[1];
+        if (currentTest && !mode && !testPrinted) commonKernel = kernel;
+      }
       const ref = /Last IEC Constancy Reference measurement:\s*(\d{4}-\d{2}-\d{2})/.exec(line);
       if (ref?.[1]) referenceDate = ref[1];
       if (/^Continuous Move\s+Stepwise Move$/.test(line)) hasMovementColumns = true;
@@ -360,6 +368,15 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
         const tube = /System B/.test(line) && !/System A/.test(line) ? "B" : "A";
         if (metric) columns = [{ metric, tube }];
         if (/System A.*System B/.test(line) && metric) columns.push({ metric, tube: "B" });
+      }
+      // Slice thickness prints "Result" over "System A" (or "System A   System B"), not "Results for System".
+      if (
+        metric === "slice" &&
+        /^Result$/.test(lines[i - 1] ?? "") &&
+        /^System [AB](?:\s+System B)?$/.test(line)
+      ) {
+        columns = [{ metric, tube: /^System B$/.test(line) ? "B" : "A" }];
+        if (/System A\s+System B/.test(line)) columns.push({ metric, tube: "B" });
       }
       if (/Center\s+Diff\.?3\s+Diff\.?6\s+Diff\.?9\s+Diff\.?12/.test(line)) {
         const tube = columns[0]?.tube ?? "A";
@@ -450,7 +467,7 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
             extractionIncomplete = true;
             return;
           }
-          if (kv === undefined || !mode) extractionIncomplete = true;
+          if (kv === undefined || (!mode && !testPrinted)) extractionIncomplete = true;
           const context = `${kv === undefined ? "Voltage unknown" : `${kv} kV`} · ${mode || "Mode unknown"} · Tube ${col.tube} · Slice ${row.slice}${col.position ? ` · ${col.position}` : ""}${kernel ? ` · ${kernel}` : ""}`;
           measurements.push({
             metric: col.metric,

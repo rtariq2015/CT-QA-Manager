@@ -183,3 +183,24 @@ it.each(["Test", "Mode", "Slice", "Position", "Kern", "Voltage", "Tolerance", "N
     expect({ ...report, identity: null }).toEqual({ ...read(footer), identity: null });
   },
 );
+
+it("reads an X.cite table test complete although it prints no voltage or mode", () => {
+  const summary: PdfTextPage = { page: 2, lines: ["Summary", "Function Start Time Result", "Table Positioning (IEC Constancy) 11/03/2026 7:46:32 AM", " OK", footer] };
+  const rows = ["Position 1 -300.00 -301.00 … -299.00 -300.00 -301.00 … -299.00", "Position 2 0.00 -1.00 … 1.00 0.00 -1.00 … 1.00"];
+  const read = (body: string[]) => parseSiemensPages([{ page: 1, lines: ["SOMATOM X.cite", "IEC Constancy", footer] }, summary, { page: 4, lines: [
+    "1 Table Positioning (IEC Constancy)", "Result", "Position Continuous Move [mm] Stepwise Move [mm]", "Tolerance Tolerance", ...body, footer,
+  ] }], "table.pdf", 5);
+  const r = read(rows);
+  expect(r.measurements.map((m) => [m.metric, m.value, m.lower, m.upper])).toEqual([
+    ["table", -300, -301, -299], ["table", -300, -301, -299], ["table", 0, -1, 1], ["table", 0, -1, 1],
+  ]);
+  expect(r.extractionIncomplete).toBe(false);
+  // A damaged row is still flagged.
+  expect(read([...rows, "Position 3 300.00"]).extractionIncomplete).toBe(true);
+});
+
+it("still flags a missing voltage on X.cite readings other than the table test", () => {
+  const r = parseSiemensPages([cover, dailySummary, { page: 7, lines: ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", footer] }], "noise.pdf", 10);
+  expect(r.measurements).toHaveLength(1);
+  expect(r.extractionIncomplete).toBe(true);
+});
