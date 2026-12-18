@@ -76,6 +76,32 @@ describe("SOMATOM X.cite (VA40A) reports", () => {
     expect(report.measurements).toHaveLength(1);
     expect(report.extractionIncomplete).toBe(false);
   });
+  it("does not count the Siemens address on the last page as a missing slice", () => {
+    const table = [
+      "2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25",
+      "6 8.21 In Tol.", "7 8.25 In Tol.", footer,
+    ];
+    const address = { page: 8, lines: ["Siemens Healthcare Headquarters", "Henkestr. 127", "91052 Erlangen", "Germany"] };
+    const complete = parseSiemensPages([cover, dailySummary, { page: 7, lines: table }, address], "address.pdf", 10);
+    expect(complete.measurements).toHaveLength(2);
+    expect(complete.extractionIncomplete).toBe(false);
+    // Damaged rows still count wherever they are: under the header, out of sequence, alone on a page.
+    expect(parseSiemensPages([cover, dailySummary, { page: 7, lines: ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Voltage 100 kV", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", footer] }, { page: 8, lines: ["7 — In Tol.", footer] }, address], "address.pdf", 10).extractionIncomplete).toBe(true);
+    // A damaged first row right under the table header still counts.
+    const damaged = [...table.slice(0, 5), "6 — In Tol.", ...table.slice(6)];
+    expect(parseSiemensPages([cover, dailySummary, { page: 7, lines: damaged }, address], "address.pdf", 10).extractionIncomplete).toBe(true);
+  });
+  it.each([[1, 2, 4], [4, 6, 7]])("flags a damaged row of a slice-thickness table with slices %i, %i, %i", (...slices) => {
+    const row = (n: number) => `${n} 1.0 1.0 0.8 … 1.2 In Tol.`;
+    const table = (damaged?: number) => [
+      "5 Slice (IEC Constancy)", "5.1.1 Body mode", "Voltage 120 kV", "Slice System A [mm] Status", "Reference Tolerance",
+      ...slices.map((n) => (n === damaged ? `${n} — 1.0 0.8 … 1.2 In Tol.` : row(n))), footer,
+    ];
+    const read = (damaged?: number) => parseSiemensPages([cover, dailySummary, { page: 7, lines: table(damaged) }], "thickness.pdf", 10);
+    expect(read().extractionIncomplete).toBe(false);
+    expect(read().measurements).toHaveLength(3);
+    for (const damaged of slices) expect(read(damaged)).toMatchObject({ extractionIncomplete: true, measurements: { length: 2 } });
+  });
   it("retains the printed MTF reference values", () => {
     const page: PdfTextPage = {
       page: 4,

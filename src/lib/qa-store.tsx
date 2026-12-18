@@ -201,7 +201,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     const organize = () =>
       withQaWriteAdmission(() =>
         rereadSavedReports({
-          currentReports,
+          storedReports: () => reportsRef.current,
           currentOverrides,
           setLocalReports,
           busy: (active) => {

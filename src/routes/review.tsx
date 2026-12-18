@@ -250,7 +250,13 @@ function Review() {
   useEffect(() => {
     undoRef.current = undo;
   }, [undo]);
+  // After an update, saved reports are checked once at start and filing waits for that.
+  const wait = () => toast.info("Saved reports are being checked. Try again in a moment.");
   const undoFiling = async (expectedBatchId?: number) => {
+    if (filingBusy) {
+      wait();
+      return;
+    }
     try {
       const filing = await undoRef.current(expectedBatchId);
       if (filing) setCurrentId(filing.id);
@@ -260,11 +266,18 @@ function Review() {
   };
 
   const doFile = async (type: ReportType, acknowledged = false) => {
-    if (!current || filingBusy || active === "failed") return;
+    if (!current || active === "failed") return;
+    if (filingBusy) {
+      wait();
+      return;
+    }
     const idx = scoped.indexOf(current);
     const next = scoped[idx + 1] ?? scoped[idx - 1];
     try {
-      if (!(await file(current.id, type))) return;
+      if (!(await file(current.id, type))) {
+        wait();
+        return;
+      }
       setCurrentId(next?.id);
       toast.success(acknowledged ? "Report acknowledged" : `Filed as ${type}`, {
         description: current.fileName,
@@ -288,7 +301,11 @@ function Review() {
   };
 
   const confirmBatch = async () => {
-    if (!batch || !batchType || filingBusy) return;
+    if (!batch || !batchType) return;
+    if (filingBusy) {
+      wait();
+      return;
+    }
     const result = await fileMatching(batch.ids, batch.key, batchType);
     setBatch(undefined);
     if (result.stopped)

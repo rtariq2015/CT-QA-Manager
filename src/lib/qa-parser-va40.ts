@@ -29,7 +29,11 @@ const ranges = (s: string) =>
 
 function isIncompleteSliceRow(lines: string[], index: number, rowPattern: RegExp) {
   const line = lines[index] ?? "";
-  if (SLICE_ROW.test(line)) return true;
+  if (SLICE_ROW.test(line)) {
+    // The Siemens address on the last page ("91052 Erlangen") is not a slice: a long number
+    // followed by words only. Anything else, even out of sequence, still counts as damaged.
+    return !/^\d{4,}\s+[^\d—–\-…]+$/.test(line) || MARKER_STATUS.test(line);
+  }
   if (!/^\d+$/.test(line)) return false;
   // A bare number can also be a footer. Count it only inside a sequence of slice rows.
   const slice = Number(line);

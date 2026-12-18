@@ -21,10 +21,28 @@ function missesCommonVoltage(report: Report) {
   );
 }
 
+/** Marks an X.cite report read again for the Siemens address on its last page (5.9.10). */
+export const XCITE_ADDRESS_NOTE = "Read again for the address on the last page.";
+
+/**
+ * Before 5.9.10, the Siemens address on the last page of an X.cite report ("91052 Erlangen") was
+ * taken as a damaged slice row, so almost every X.cite report counted as incomplete.
+ */
+function missesXciteAddress(report: Report) {
+  return (
+    report.scanner === "xcite" &&
+    Boolean(report.extractionIncomplete) &&
+    !report.extractionNotes?.includes(XCITE_ADDRESS_NOTE)
+  );
+}
+
+/** Each recheck above, done by the reader of this version. */
+const RECHECK_NOTES = [COMMON_VOLTAGE_NOTE, XCITE_ADDRESS_NOTE];
+
 export function needsParserRefresh(report: Report, manuallyFiled = false) {
   const revision = report.parserRevision ?? 0;
   if (!report.originalUrl) return false;
-  if (missesCommonVoltage(report)) return true;
+  if (missesCommonVoltage(report) || missesXciteAddress(report)) return true;
   if (revision >= REPORT_PARSER_REVISION) return false;
   if (hasUnassignedMonthlyReadings(report)) return true;
   if (revision >= 1 || manuallyFiled) return false;
@@ -103,8 +121,8 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
       (covered ? false : saved.extractionIncomplete) || parsed.extractionIncomplete,
     ),
     extractionNotes: [
-      ...(parsed.extractionNotes ?? []).filter((note) => note !== COMMON_VOLTAGE_NOTE),
-      COMMON_VOLTAGE_NOTE,
+      ...(parsed.extractionNotes ?? []).filter((note) => !RECHECK_NOTES.includes(note)),
+      ...RECHECK_NOTES,
     ],
   };
 }
