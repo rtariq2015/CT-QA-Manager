@@ -7,19 +7,23 @@ import { startScan } from "./qa-scan-log";
 import { filedReport } from "./qa-store-reports";
 import type { Filings } from "./qa-store-types";
 
-/** Once per start: reads saved PDFs again when this version reads them better than the last one. */
+/**
+ * Once per start: reads saved PDFs again when this version reads them better than the last one.
+ * It works on the saved records, not on the pages' view: writing that back would make a filing
+ * decision or a scanner assignment part of the record, so neither could be undone.
+ */
 export async function rereadSavedReports({
-  currentReports,
+  storedReports,
   currentOverrides,
   setLocalReports,
   busy,
 }: {
-  currentReports: () => Report[];
+  storedReports: () => Report[];
   currentOverrides: { current: Filings };
   setLocalReports: (next: (current: Report[]) => Report[]) => void;
   busy: (active: boolean) => void;
 }) {
-  const candidates = currentReports().filter((report) =>
+  const candidates = storedReports().filter((report) =>
     needsParserRefresh(report, Boolean(Object.hasOwn(currentOverrides.current, report.id))),
   );
   if (!desktop() || !candidates.length) return;
@@ -34,7 +38,7 @@ export async function rereadSavedReports({
       const start = performance.now();
       try {
         const { updated, bytes } = await recoverArchivedReport(report);
-        const current = currentReports().find(({ id }) => id === report.id);
+        const current = storedReports().find(({ id }) => id === report.id);
         if (
           !current ||
           current.originalUrl !== report.originalUrl ||
@@ -61,7 +65,8 @@ export async function rereadSavedReports({
           readMs: Math.round(performance.now() - start),
           saved,
         });
-        if (filed.autoFiled && (!current.autoFiled || filed.type !== current.type)) organized++;
+        const before = filedReport(current, currentOverrides.current);
+        if (filed.autoFiled && (!before.autoFiled || filed.type !== before.type)) organized++;
         readingsRecovered += Math.max(0, filed.measurements.length - report.measurements.length);
       } catch (error) {
         scan.recordFailure(error);

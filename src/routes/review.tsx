@@ -260,11 +260,20 @@ function Review() {
   };
 
   const doFile = async (type: ReportType, acknowledged = false) => {
-    if (!current || filingBusy || active === "failed") return;
+    if (!current || active === "failed") return;
+    // After an update, saved reports are checked once at start and filing waits for that.
+    const wait = () => toast.info("Saved reports are being checked. Try again in a moment.");
+    if (filingBusy) {
+      wait();
+      return;
+    }
     const idx = scoped.indexOf(current);
     const next = scoped[idx + 1] ?? scoped[idx - 1];
     try {
-      if (!(await file(current.id, type))) return;
+      if (!(await file(current.id, type))) {
+        wait();
+        return;
+      }
       setCurrentId(next?.id);
       toast.success(acknowledged ? "Report acknowledged" : `Filed as ${type}`, {
         description: current.fileName,
