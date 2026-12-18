@@ -16,6 +16,8 @@ export interface Store {
   }) => Promise<VerifiedPortableSnapshot>;
   settingsReady: boolean;
   startupError: string | null;
+  /** A filing save failed; reading pauses until it is resolved. */
+  filingError: string | null;
   reloadRequired: boolean;
   saveConfig: (
     config: Config,
