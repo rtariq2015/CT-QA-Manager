@@ -210,7 +210,7 @@ it("cancelled and refused scanner saves preserve committed IDs, paths and views"
     before = f.native.read(),
     old = f.initial.units[0]!;
   fireEvent.click(card(old.id).getByRole("button", { name: "Remove scanner" }));
-  fireEvent.click(page().getByRole("button", { name: "Cancel pending changes" }));
+  fireEvent.click(page().getByRole("button", { name: "Cancel changes" }));
   expect(card(old.id).getByLabelText("Scanner name")).toHaveValue(old.name);
   change(card(old.id).getByLabelText("Scanner name"), "Pending rename");
   change(card(old.id).getByLabelText("Folder path"), f.folders.second);
@@ -265,7 +265,7 @@ it("unrelated Save leaves a legacy unit provisional; explicit card model action 
   expect(f.qa.reports[0]?.id).toBe(legacy.id);
   expect(f.qa.reports[0]?.identity?.state).not.toBe("assigned");
   expect(
-    within(screen.getByTestId("today")).getByText(/saved reports have unresolved scanner identity/),
+    within(screen.getByTestId("today")).getByText(/not matched to a\s+scanner yet/),
   ).toBeInTheDocument();
 });
 
@@ -550,7 +550,7 @@ it.each([true, false])(
       expect(page().getByRole("button", { name: "Add scanner" })).toBeDisabled();
       expect(card(selected.id).getByRole("button", { name: /^Edit/ })).toBeDisabled();
       expect(card(selected.id).getByLabelText("Folder path")).toBeDisabled();
-      expect(page().getByRole("button", { name: "Cancel pending changes" })).toBeDisabled();
+      expect(page().getByRole("button", { name: "Cancel changes" })).toBeDisabled();
       expect(reconnect).not.toHaveBeenCalled();
       card(selected.id).getByRole<HTMLButtonElement>("button", { name: "Save & connect" }).click();
       await act(async () => releaseLogin());

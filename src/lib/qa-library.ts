@@ -211,7 +211,7 @@ export function buildCsv(reports: Report[], config?: Config, inventory?: ExportI
       r.printedStatus ?? "Not available",
       r.measurements.filter((m) => m.value < m.lower || m.value > m.upper).length,
       r.id,
-      config ? unitLabel(r, config) : (r.identity?.unitId ?? "Legacy / unassigned"),
+      config ? unitLabel(r, config) : (r.identity?.unitId ?? "Not matched to a scanner"),
       r.identity?.unitId ?? "",
       r.identity?.state ?? "unassigned",
       path,
@@ -240,7 +240,7 @@ export function buildSummaryHtml(
   const rows = reports
     .map((r) => {
       const item = items.get(r.id)!;
-      return `<tr>${[config ? unitLabel(r, config) : (r.identity?.unitId ?? "Legacy / unassigned"), r.identity?.unitId ?? "", r.identity?.state ?? "unassigned", ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner, `${r.date} ${r.time}`, r.fileName, filingLabel(r), r.printedStatus ?? "Not available", r.id, item.path, item.state, item.reason, item.verification, String(Boolean(r.extractionIncomplete))].map((value) => `<td>${esc(value)}</td>`).join("")}</tr>`;
+      return `<tr>${[config ? unitLabel(r, config) : (r.identity?.unitId ?? "Not matched to a scanner"), r.identity?.unitId ?? "", r.identity?.state ?? "unassigned", ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner, `${r.date} ${r.time}`, r.fileName, filingLabel(r), r.printedStatus ?? "Not available", r.id, item.path, item.state, item.reason, item.verification, String(Boolean(r.extractionIncomplete))].map((value) => `<td>${esc(value)}</td>`).join("")}</tr>`;
     })
     .join("");
   const notOk = reports.filter((r) => r.printedStatus === "NOT OK").length;

@@ -217,14 +217,17 @@ function Reports() {
         value={unit}
         onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
       />
-      <label className="mb-3 block text-sm">
-        Import for physical scanner
+      <details className="mb-3 text-sm" open={importUnit !== ""}>
+        <summary className="cursor-pointer text-muted-foreground">Scanner for opened PDFs</summary>
         <select
-          aria-label="Import for physical scanner"
+          aria-label="Scanner for opened PDFs"
+          className="mt-2 h-9 rounded-md border bg-card px-2"
           value={importUnit}
           onChange={(e) => setImportUnit(e.target.value)}
         >
-          <option value="">Use exact printed identifier, otherwise unassigned</option>
+          <option value="">
+            Match by the serial number printed in each PDF (PDFs without one stay not matched)
+          </option>
           {config.units
             .filter((u) => !u.retired && !u.provisional)
             .map((u) => (
@@ -233,7 +236,7 @@ function Reports() {
               </option>
             ))}
         </select>
-      </label>
+      </details>
       {identification.identification}
       {importMessage && (
         <p role="status" className="mb-4 break-words text-sm">

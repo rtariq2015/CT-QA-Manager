@@ -665,7 +665,7 @@ export function unitLabel(report: Report, config: Config): string {
     unit = config.units?.find((u) => u.id === identity.unitId);
   return identity.state === "assigned" && unit
     ? unitDisplayName(unit, config.units ?? [])
-    : `${identity.state === "conflict" ? "Identity conflict" : "Legacy / unassigned"} — ${scannerById(report.scanner).name}`;
+    : `${identity.state === "conflict" ? "Scanner unclear" : "Not matched to a scanner"} — ${scannerById(report.scanner).name}`;
 }
 export function unitScope(report: Report, config: Config): string | undefined {
   const identity = effectiveIdentity(report, config);

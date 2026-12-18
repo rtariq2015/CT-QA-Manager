@@ -534,21 +534,26 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   };
   const inputEl = (
     <>
-      <label className="text-xs">
-        Folder association
+      <details className="text-sm" open={sourceChoice !== ""}>
+        <summary className="cursor-pointer text-muted-foreground">
+          Scanner for the chosen folder
+        </summary>
         <select
-          aria-label="Folder association"
+          aria-label="Scanner for the chosen folder"
+          className="mt-2 h-9 rounded-md border bg-card px-2"
           value={sourceChoice}
           onChange={(e) => setSourceChoice(e.target.value)}
         >
-          <option value="">Unassigned (no path inferred)</option>
+          <option value="">
+            Match by the serial number printed in each PDF (PDFs without one stay not matched)
+          </option>
           {config.sources.map((s) => (
             <option key={s.id} value={s.id}>
               {sourceUnitName(s)} · {s.path}
             </option>
           ))}
         </select>
-      </label>
+      </details>
       <input
         ref={input}
         type="file"

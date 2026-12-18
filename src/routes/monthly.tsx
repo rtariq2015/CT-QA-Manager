@@ -1,6 +1,6 @@
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { unitFilter,reportsForUnit } from "@/lib/qa-unit-views";
+import { unitFilter,reportsForUnit,defaultUnit } from "@/lib/qa-unit-views";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ChevronRight, CircleDashed, FileText } from "lucide-react";
 import { useMemo } from "react";
@@ -38,7 +38,7 @@ function monthOptions(today: string, reportMonths: string[]) {
 
 function Monthly() {
   const { reports:allReports, today, schedule,config } = useQa();
-  const unit=Route.useSearch().unit;
+  const unit=defaultUnit(Route.useSearch().unit,config);
   const selectedUnit=config.units.find(u=>u.id===unit&&u.model&&!u.provisional);
   const reports=reportsForUnit(allReports,config,selectedUnit?.id,true);
   const { month: monthPick } = Route.useSearch();
@@ -116,7 +116,7 @@ function Monthly() {
         </select>
       </PageHeader>
       {!selectedUnit ? <p role="status" className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">
-        {config.units.some((u) => u.id === unit) ? "Confirm this scanner's model in Settings to see its monthly checklist." : "Choose a physical scanner above to see its monthly checklist."}
+        {config.units.some((u) => u.id === unit) ? "Confirm this scanner's model in Settings to see its monthly checklist." : "Choose a scanner above to see its monthly checklist."}
       </p> : <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">{done} of {items.length} tests recorded</span>

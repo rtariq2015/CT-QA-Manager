@@ -178,7 +178,7 @@ it("report-only keeps future mappings untouched; cancel/unmount retain no report
     unit = f.initial.units[0]!;
   const p = await pending(f, input.f);
   expect(screen.getByText(/Serial number: 000-NEW/)).toHaveTextContent(/page 1/);
-  fireEvent.change(screen.getByLabelText("Physical scanner"), { target: { value: unit.id } });
+  fireEvent.change(screen.getByLabelText("Scanner for this PDF"), { target: { value: unit.id } });
   await act(async () => {
     screen.getByRole<HTMLButtonElement>("button", { name: "Use scanner for this report" }).click();
     await p.result;
@@ -204,7 +204,7 @@ it("explicit remember maps only chosen exact ID; next PDF imports automatically 
   const f = await start(),
     p = await pending(f, file("000-X").f),
     unit = f.initial.units[1]!;
-  fireEvent.change(screen.getByLabelText("Physical scanner"), { target: { value: unit.id } });
+  fireEvent.change(screen.getByLabelText("Scanner for this PDF"), { target: { value: unit.id } });
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Remember this printed identifier for future reports" }),
   );
@@ -336,7 +336,7 @@ it("native scan stops and closes lease before pending identity; no old batch con
     expect(screen.getByRole("button", { name: "Choose scanner" })).toBeInTheDocument();
     expect(imported()).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Choose scanner" }));
-    fireEvent.change(screen.getByLabelText("Physical scanner"), {
+    fireEvent.change(screen.getByLabelText("Scanner for this PDF"), {
       target: { value: f.initial.units[0]!.id },
     });
     await act(async () =>
@@ -368,7 +368,7 @@ it("StrictMode and failed durable settings write retain the pending PDF/draft wi
     p = await pending(f, file("FAIL-PERSIST").f);
   const before = localStorage.getItem(SETTINGS_KEY),
     unit = f.initial.units[0]!;
-  fireEvent.change(screen.getByLabelText("Physical scanner"), { target: { value: unit.id } });
+  fireEvent.change(screen.getByLabelText("Scanner for this PDF"), { target: { value: unit.id } });
   const original = Storage.prototype.setItem;
   let failures = 0;
   const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
@@ -389,7 +389,7 @@ it("StrictMode and failed durable settings write retain the pending PDF/draft wi
       expect(screen.getByRole("button", { name: "Use scanner for this report" })).toBeEnabled(),
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/Synthetic settings denied/);
-    expect(screen.getByLabelText("Physical scanner")).toHaveValue(unit.id);
+    expect(screen.getByLabelText("Scanner for this PDF")).toHaveValue(unit.id);
     expect(f.qa.reports).toHaveLength(0);
     expect(f.qa.config.assignments).toEqual({});
     expect(localStorage.getItem(SETTINGS_KEY)).toBe(before);
@@ -401,7 +401,7 @@ it("StrictMode and failed durable settings write retain the pending PDF/draft wi
   }
 });
 
-const physicalChoice = () => screen.getByLabelText<HTMLSelectElement>("Physical scanner");
+const physicalChoice = () => screen.getByLabelText<HTMLSelectElement>("Scanner for this PDF");
 function choosePhysical(id: string) {
   fireEvent.change(physicalChoice(), { target: { value: id } });
 }

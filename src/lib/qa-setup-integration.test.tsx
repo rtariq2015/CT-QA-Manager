@@ -188,7 +188,7 @@ it("reserves Restore before file reading and throughout persistence, preventing 
     expect(readOnce).toHaveBeenCalledTimes(1);
     expect(duplicate).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel pending changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel changes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add scanner" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Add another existing folder", hidden: true }),
@@ -202,7 +202,7 @@ it("reserves Restore before file reading and throughout persistence, preventing 
         "Add scanner",
         "Add another existing folder",
         "Saving…",
-        "Cancel pending changes",
+        "Cancel changes",
       ])
         screen
           .getByRole<HTMLButtonElement>("button", {
@@ -512,7 +512,7 @@ it("retains dirty edits on an external settings update and makes reload required
   expect(current!.settingsReady).toBe(false);
   expect(importsReady()).toBe(false);
   expect(current!.config).toEqual(initial);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
   expect(screen.getByLabelText("Scanner name")).toHaveValue("External committed");
   expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
   expect(current!.reloadRequired).toBe(true);

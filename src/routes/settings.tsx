@@ -36,21 +36,21 @@ function Settings() {
       <div className="sticky top-0 z-10 bg-background py-2">
         <PageHeader eyebrow="Settings" title="Settings">
           <Button
-            variant="outline"
+            variant={draft.dirty ? "default" : "outline"}
             disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
             onClick={() => void save()}
           >
             {saving ? "Saving…" : "Save"}
           </Button>
           <Button variant="outline" disabled={saving} onClick={cancel}>
-            Cancel pending changes
+            Cancel changes
           </Button>
         </PageHeader>
       </div>
       <p className="mb-3 text-sm">
-        Changes stay pending until you save. Choose existing folders; no folders are created. Save
-        &amp; connect saves everything, including an entered password, and checks that folder; no
-        separate Save is needed. Passwords stay on this computer.
+        Changes are kept only after you press Save. Choose existing folders; no folders are created.
+        For a network folder, Save &amp; connect saves everything, including the password, and
+        checks the folder; no separate Save is needed. Passwords stay on this computer.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">

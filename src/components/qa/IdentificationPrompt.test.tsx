@@ -211,7 +211,7 @@ it("asks on any page when the automatic scan meets an unknown scanner, and reads
   expect(screen.getByText("Which scanner is this PDF from?")).toBeInTheDocument();
   await click("Choose scanner");
   // A PDF in Room 1's folder can only be Room 1's, so no other scanner is offered.
-  const choice = screen.getByLabelText<HTMLSelectElement>("Physical scanner");
+  const choice = screen.getByLabelText<HTMLSelectElement>("Scanner for this PDF");
   expect(choice).toHaveValue(a!.id);
   expect([...choice.options].map((option) => option.value)).toEqual(["", a!.id]);
   expect(screen.queryByRole("button", { name: "Add as a new scanner" })).toBeNull();

@@ -118,7 +118,7 @@ it("Cancel puts the saved folder back, and a failed save keeps the chosen one", 
   const f = await start(),
     native = f.native.read();
   await choose(f, f.folders.second);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel pending changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
   expect(folder()).toHaveValue(f.folders.original);
   expect(screen.queryByText(pending)).toBeNull();
   await choose(f, f.folders.second);

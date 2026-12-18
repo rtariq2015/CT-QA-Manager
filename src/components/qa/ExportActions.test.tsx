@@ -163,9 +163,9 @@ it.each([
     });
     expect(
       screen.getByText(
-        format === "csv" ? /Metadata-only spreadsheet/ : /Metadata-only HTML summary/,
+        format === "csv" ? /A spreadsheet of every report/ : /ready to print for your binder/,
       ),
-    ).toHaveTextContent("PDF inclusion is not checked");
+    ).toHaveTextContent("PDFs are not included");
     expect(() => fireEvent.click(button)).not.toThrow();
     expect(button).toBeEnabled();
     expect(generate).toHaveBeenCalledTimes(1);
@@ -175,7 +175,7 @@ it.each([
     if (outcome === "success") expect(state.error).not.toHaveBeenCalled();
     else
       expect(state.error).toHaveBeenCalledWith(
-        `Could not prepare or request the ${format === "csv" ? "CSV" : "HTML"} metadata export. PDF inclusion and download delivery were not confirmed.`,
+        `Could not download the ${format === "csv" ? "report list" : "summary"}. Please try again.`,
       );
     if (outcome === "generate-throw") expect(state.download).not.toHaveBeenCalled();
     else

@@ -8,6 +8,11 @@ export function unitFilter(value: unknown): string | undefined {
       ? value
       : "__invalid__";
 }
+/** The scanner a one-scanner page opens on when none is chosen: the first in Settings. */
+export function defaultUnit(unit: string | undefined, config: Config): string | undefined {
+  if (unit !== undefined) return unit;
+  return config.units?.find((u) => u.model && !u.provisional && !u.retired)?.id;
+}
 /**
  * Two scanners can share a model, so a model is only a filter for reports with no scanner.
  * Everything else is chosen by physical scanner.
