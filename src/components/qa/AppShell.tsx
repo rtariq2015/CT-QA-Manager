@@ -13,6 +13,7 @@ import { ScannerLights } from "./FolderStatus";
 import { Button } from "@/components/ui/button";
 import { log } from "@/lib/qa-logger";
 import { useFolderReader } from "./useFolderReader";
+import { StartupCheckNotice } from "./StartupCheckNotice";
 import { desktop } from "@/lib/qa-desktop";
 import { Library } from "lucide-react";
 
@@ -124,6 +125,7 @@ export function AppShell() {
           </div>
         </header>
         <main className="min-w-0 flex-1 px-4 pb-24 pt-6 md:px-8 md:pb-10 md:pt-8">
+          <StartupCheckNotice />
           {identification}
           {today && <Outlet />}
         </main>

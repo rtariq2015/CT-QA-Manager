@@ -403,6 +403,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     file,
     catalogReadyForScan:
       catalogReadyForScan && settingsReady && !startupError && !filingError && !reloadRequired,
+    filingError,
     fileMatching,
     undo,
     filingBusy,
