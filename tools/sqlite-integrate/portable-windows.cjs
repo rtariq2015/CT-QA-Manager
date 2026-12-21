@@ -19,9 +19,11 @@ async function prepare() {
   const old = path.join(base, "legacy"),
     library = path.join(old, "QA Library");
   fs.mkdirSync(old);
+  const samples = path.join(base, "Sample reports");
+  fs.mkdirSync(samples);
   const config = schema.validateConfig({
     ...seed.snapshot.config,
-    sources: [],
+    sources: [{ ...seed.snapshot.config.sources[0], path: samples }],
     assignments: {},
     identifierMappings: [],
   });
@@ -113,6 +115,16 @@ function verify() {
         .map((r) => [r.report_id, JSON.parse(r.payload)]),
     );
     assert.equal(rows.size, 120);
+    if (!filed) {
+      const occurrences = rows.get(ref.files[0].id).occurrences;
+      assert.deepEqual(occurrences.map((o) => o.relativePath).sort(), [
+        "Duplicate_Test.pdf.pdf",
+        "Synthetic-QA.pdf",
+      ]);
+      console.log(
+        "Verified both renamed source files retained under the single original report ID",
+      );
+    }
     for (const f of ref.files) {
       const item = rows.get(f.id);
       assert.equal(item.report.identity.unitId, f.unit);
@@ -183,6 +195,9 @@ async function exercise() {
     }
     await until(
       "window.ctqaPortableEnabled && document.body.innerText.includes('Synthetic scanner 0')",
+    );
+    await until(
+      "JSON.parse(localStorage.getItem('qa-scan-history') || '[]').some(s=>s.found===2 && s.failed===0)",
     );
     assert.equal(await evaluate("window.ctqaDesktop.listCatalog().then(rows=>rows.length)"), 120);
     await evaluate("location.hash='#/review'");

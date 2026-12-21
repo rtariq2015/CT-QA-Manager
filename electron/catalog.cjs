@@ -410,6 +410,35 @@ function createCatalog(libraryRoot, persistence = () => null) {
             "This source occurrence already belongs to a historical report under another or unresolved unit. No record was relabelled or duplicated",
         };
       }
+      // A renamed copy gets a different parser ID. Reuse the original ID and
+      // filing only after checking source provenance and the archived bytes.
+      if (incomingUnit && validKey.test(incoming.contentDigest)) {
+        const copies = all.filter(
+          (item) =>
+            item.report.id.startsWith("report-v2-") &&
+            item.digest === incoming.contentDigest &&
+            item.report.scanner === incoming.scanner &&
+            item.report.date === incoming.date &&
+            item.report.time === incoming.time &&
+            (assignments?.[item.report.id]
+              ? decidedUnit(item)
+              : item.report.identity?.state === "assigned" &&
+                item.report.identity.unitId === incomingUnit),
+        );
+        if (copies.length > 1)
+          return { conflict: "Several saved reports match these bytes and scanner. Existing filings were preserved." };
+        if (copies.length === 1) {
+          const copy = copies[0];
+          if (!verifiedPdf(copy))
+            return { conflict: "The matching archived PDF could not be verified. No duplicate was created." };
+          return {
+            report: {
+              ...copy.report,
+              originalUrl: `${url}saved-report/${hash(copy.report.id)}.pdf`,
+            },
+          };
+        }
+      }
       if (
         incoming.identity?.state !== "assigned" &&
         all.some(

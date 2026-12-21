@@ -108,6 +108,18 @@ it("retains native legacy IDs and metadata, rejects ambiguous reuse, and scopes 
         bindingRevision: 2,
       }),
     ).toBe(false);
+    const renamed = identityReport(
+      { ...parser, fileName: "Duplicate_Test.pdf.pdf", id: "local-Duplicate_Test.pdf.pdf" },
+      digest,
+      c,
+      { unitId: a.id },
+    );
+    expect(renamed.id).not.toBe(incoming.id);
+    expect(separate.importCandidate(renamed, {}, "ctqa://app/").report?.id).toBe(incoming.id);
+    const changed = identityReport(parser, "a".repeat(64), c, { unitId: a.id });
+    expect(separate.importCandidate(changed, {}, "ctqa://app/")).toEqual({
+      contentVariantOf: [incoming.id],
+    });
     const other = identityReport({ ...parser, scanner: "xcite" }, digest, c, {
       unitId: b.id,
     });
