@@ -54,7 +54,8 @@ export function FolderEditor({
   const kind = kindOf(s);
   const mapped =
     kind === "network" &&
-    (accessChoice === "mapped" || (!accessChoice && /^[a-z]:[\\/]/i.test(s.path.trim())));
+    (accessChoice === "mapped" ||
+      (!accessChoice && !s.user?.trim() && /^[a-z]:[\\/]/i.test(s.path.trim())));
   const check = folderCheck(conn, s);
   const configured = hasFolderPath(s);
   const key = loginKey(s);

@@ -346,3 +346,30 @@ it("explicit Network exposes credentials on a Windows drive path before UNC entr
   expect(screen.getByLabelText("Username")).toHaveValue("synthetic-account");
   expect(screen.getByLabelText("Password")).toHaveValue("");
 });
+
+it("reopens a drive-letter network folder with its saved account visible until Mapped is explicitly chosen", async () => {
+  state.config!.sources[0]!.path = String.raw`C:\Users\Synthetic\AppData\Local\Temp\qa`;
+  state.config!.sources[0]!.user = "synthetic-user";
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "saved" } });
+  render(<Component />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-user");
+  expect(screen.getByLabelText("Password")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Mapped Windows drive" }));
+  expect(screen.queryByLabelText("Username")).toBeNull();
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByText(/configured account is retained/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-user");
+  expect(state.save).not.toHaveBeenCalled();
+});
