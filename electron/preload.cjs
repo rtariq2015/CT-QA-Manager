@@ -45,7 +45,8 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   compareSettings: (expected, next) => ipcRenderer.invoke("ctqa:compareSettings", expected, next),
   readSettings: () => ipcRenderer.invoke("ctqa:readSettings"),
   saveSettings: (json) => ipcRenderer.invoke("ctqa:saveSettings", json),
-  saveLogin: (source, password) => ipcRenderer.invoke("ctqa:saveLogin", source, password),
+  saveLogin: (source, password, remember) => ipcRenderer.invoke("ctqa:saveLogin", source, password, remember),
+  forgetLogin: (source) => ipcRenderer.invoke("ctqa:forgetLogin", source),
   approveLegacyLogin: (source) => ipcRenderer.invoke("ctqa:approveLegacyLogin", source),
   loginStatus: (source) => ipcRenderer.invoke("ctqa:loginStatus", source),
   saveCopy: (rel, data, previous, metadata) => ipcRenderer.invoke("ctqa:saveCopy", rel, data, previous, metadata),
@@ -58,7 +59,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   startFolderScan: (source) => ipcRenderer.invoke("ctqa:startFolderScan", source),
   nextFolderBatch: (id) => ipcRenderer.invoke("ctqa:nextFolderBatch", id),
   endFolderScan: (id) => ipcRenderer.invoke("ctqa:endFolderScan", id),
-  testFolder: (source) => ipcRenderer.invoke("ctqa:testFolder", source),
+  testFolder: (source, password) => ipcRenderer.invoke("ctqa:testFolder", source, password),
 });
 
 if (process.argv.includes("--ctqa-portable")) {

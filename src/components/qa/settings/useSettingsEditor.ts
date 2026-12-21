@@ -210,11 +210,13 @@ export function useSettingsEditor() {
     }
   };
   const setKind = (i: number, kind: FolderKind) => setSrc(i, { kind, kindMode: "manual" });
-  const checkConnection = async (source: Source, prefix = "") => {
+  const checkConnection = async (source: Source, prefix = "", trial?: string) => {
     try {
       const bridge = desktop();
       if (!bridge) throw Error("NO_DESKTOP");
-      const result = await bridge.testFolder(source);
+      const result = trial
+        ? await bridge.testFolder(source, trial)
+        : await bridge.testFolder(source);
       recordFolderCheck(source, result.ok);
       showOutcome(
         source,
@@ -236,14 +238,14 @@ export function useSettingsEditor() {
     setSaving(true);
     setTesting(index);
     try {
-      await checkConnection(source);
+      await checkConnection(source, "", pw[passwordKey(source)]);
     } finally {
       setTesting(undefined);
       savingRef.current = false;
       setSaving(false);
     }
   };
-  const save = async (connectSourceId?: string) => {
+  const save = async (connectSourceId?: string, remember = false) => {
     if (savingRef.current) return;
     const missing = draftRef.current.value.units.find(
       (u) => !u.retired && !u.model && !qa.config.units.some((old) => old.id === u.id),
@@ -297,7 +299,7 @@ export function useSettingsEditor() {
           actual.sources.some((source) => kindOf(source) === "network" && pw[passwordKey(source)])
         )
           toast.warning(
-            "The network password is not saved yet. Press Connect & Save on that folder to save it.",
+            "The network password is not saved yet. Use Connect & Save on that folder to sign in.",
           );
         toast.success(
           desktop()
@@ -317,7 +319,7 @@ export function useSettingsEditor() {
       const bridge = desktop();
       if (!bridge) throw Error("NO_DESKTOP");
       if (kindOf(published) === "network" && password) {
-        await bridge.saveLogin(published, password);
+        await bridge.saveLogin(published, password, remember);
         setPw((current) => ({ ...current, [passwordKey(selected)]: "" }));
         setLoginRevision((value) => value + 1);
       }
@@ -361,20 +363,31 @@ export function useSettingsEditor() {
   const sourceCommitted = (source: Source) =>
     JSON.stringify(qa.config.sources.find((current) => current.id === source.id)) ===
     JSON.stringify(source);
-  const saveNetworkLogin = async (source: Source) => {
+  const forgetLogin = async (source: Source) => {
+    const bridge = desktop();
+    if (!bridge || savingRef.current || !sourceCommitted(source)) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
-      if (!sourceCommitted(source))
-        throw Error("Save scanner settings before saving this network login.");
-      const bridge = desktop(),
-        password = pw[passwordKey(source)];
-      if (!bridge || !password) return;
-      await bridge.saveLogin(source, password);
+      await bridge.forgetLogin(source);
       setPw((current) => ({ ...current, [passwordKey(source)]: "" }));
       setLoginRevision((value) => value + 1);
-      requestFolderRefresh();
-      toast.success("Network login saved");
+      const current = draftRef.current;
+      installDraft(
+        editSetupDraft(current, {
+          sources: current.value.sources.map((x) =>
+            x.id === source.id ? { ...x, user: "", credentialTarget: "" } : x,
+          ),
+        }),
+      );
+      toast.success(
+        "Login removed for this share and account. Click Connect & Save to use Windows access.",
+      );
     } catch {
-      toast.error("Could not save the network login.");
+      toast.error("Could not remove this login. Check the saved folder and try again.");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
   const approveLogin = async (source: Source) => {
@@ -415,7 +428,7 @@ export function useSettingsEditor() {
     saved,
     sourceCommitted,
     testConnection,
-    saveNetworkLogin,
+    forgetLogin,
     approveLogin,
     save,
     cancel,

@@ -22,13 +22,16 @@ function read(file) {
 }
 
 function createNetworkLogins(file, legacyFile, encryption) {
+  const session = new Map();
   function selection(source) {
     const root = source?.kind === "network" && shareRoot(source.path);
     if (!root) return { status: "none" };
     const key = scope(root, source.user);
+    if (session.has(key)) return { status: "session", login: session.get(key), root };
     const entries = read(file);
     const current = entries.get(key);
     if (isLogin(current)) return { status: "saved", entry: current, root };
+    if (!account(source.user)) return { status: "none", root };
     const legacy = read(legacyFile).get(source.name);
     if (isLogin(legacy) && account(legacy.user) === account(source.user)) return { status: "legacy", entry: legacy, root };
     if (isLogin(legacy) || [...entries.values()].some((entry) => entry?.name === source.name)) return { status: "required", root };
@@ -37,11 +40,14 @@ function createNetworkLogins(file, legacyFile, encryption) {
 
   function saveEntry(source, root, entry) {
     const entries = read(file);
-    entries.set(scope(root, source.user), { name: source.name, ...entry });
+    const key = scope(root, source.user);
+    if (entry) entries.set(key, { name: source.name, ...entry });
+    else entries.delete(key);
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
       fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(entries)), { flag: "wx" });
       fs.renameSync(temp, file);
+      session.delete(key);
     } finally {
       fs.rmSync(temp, { force: true });
     }
@@ -49,10 +55,20 @@ function createNetworkLogins(file, legacyFile, encryption) {
 
   return {
     status(source) { return selection(source).status; },
-    save(source, password) {
+    forget(source) {
+      const root = source?.kind === "network" && shareRoot(source.path);
+      if (!root) throw Error("Invalid network folder");
+      saveEntry(source, root, null);
+    },
+    save(source, password, remember = true) {
       const root = source?.kind === "network" && shareRoot(source.path);
       if (!root) throw new Error("Enter a network path with a server and share before saving the login.");
       if (typeof password !== "string" || !password) throw new Error("Enter the network password.");
+      if (!account(source.user)) throw Error("Enter a username for this password.");
+      if (!remember) {
+        session.set(scope(root, source.user), { user: source.user.trim(), password });
+        return;
+      }
       if (!encryption.isEncryptionAvailable()) throw new Error("Windows encryption is not available.");
       saveEntry(source, root, { user: (source.user ?? "").trim(), pass: encryption.encryptString(password).toString("base64") });
     },
@@ -63,7 +79,8 @@ function createNetworkLogins(file, legacyFile, encryption) {
       return true;
     },
     connection(source) {
-      const { status, entry, root } = selection(source);
+      const { status, entry, root, login } = selection(source);
+      if (status === "session") return { status, root, login };
       if (status !== "saved") return { status, root };
       try {
         const password = encryption.decryptString(Buffer.from(entry.pass, "base64"));

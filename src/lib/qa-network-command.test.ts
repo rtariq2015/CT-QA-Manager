@@ -9,11 +9,11 @@ it.each([
   [1326, "network-login-failed"],
   [86, "network-login-failed"],
   [1219, "credential-conflict"],
-  [5, "network-login-unknown"],
+  [5, "folder-access-denied"],
 ])("classifies Windows error %s without exposing output", async (code, expected) => {
   const exec = vi.fn((_cmd, _args, options, done) => {
     expect(options.timeout).toBe(8000);
-    done({}, "", `System error ${code} has occurred. synthetic-only`);
+    done({ code }, "", `System error ${code} has occurred. synthetic-only`);
   });
   expect(
     await createNetUse(exec, "win32")("synthetic", { user: "synthetic", password: "synthetic" }),
@@ -43,4 +43,23 @@ it("native login storage rejects drive-letter credentials before encryption or p
     ),
   ).toThrow(/network path with a server and share/);
   expect(encryptString).not.toHaveBeenCalled();
+});
+
+it("passes credentials over stdin only and accepts Unicode without shell parsing", async () => {
+  const root = String.raw`\\192.0.2.10\QA`;
+  const user = String.raw`TEST\example`,
+    password = "synthetic & é\n'";
+  const end = vi.fn();
+  const exec = vi.fn((cmd, args, _opts, done) => {
+    expect(cmd).toMatch(/NetworkLogin\.exe$/);
+    expect(args).toEqual([]);
+    done(null);
+    return { stdin: { on: vi.fn(), end } };
+  });
+  expect(await createNetUse(exec, "win32")(root, { user, password })).toBe("ok");
+  expect(
+    end.mock.calls[0]![0].trim()
+      .split("\n")
+      .map((x: string) => Buffer.from(x, "base64").toString()),
+  ).toEqual([root, user, password]);
 });

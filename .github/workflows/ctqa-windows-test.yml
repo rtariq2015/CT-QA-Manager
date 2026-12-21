@@ -39,6 +39,13 @@ jobs:
         id: package
         if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
         run: npm run package:windows
+      - name: Preserve pristine Windows beta package before launch
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctqa-beta-windows
+          path: electron-release/CT QA Manager 6 Beta-win32-x64/
+          if-no-files-found: error
+          retention-days: 3
       - name: Populated Windows app and removable filesystem tests
         if: "${{ !cancelled() && steps.package.outcome == 'success' }}"
         shell: pwsh

@@ -51,6 +51,7 @@ export async function setupDesktop(
     saveFailedImport: unsupported,
     openFailedImport: unsupported,
     reviewFailedImport: unsupported,
+    forgetLogin: vi.fn(async () => {}),
     saveLogin: vi.fn(async () => {}),
     approveLegacyLogin: vi.fn(async () => false),
     loginStatus: async () => "none",

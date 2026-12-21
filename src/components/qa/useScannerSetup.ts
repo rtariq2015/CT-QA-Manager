@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { desktop } from "@/lib/qa-desktop";
-import { buildSettingsJson, parseSettingsJson, type UnitConfig } from "@/lib/qa-settings";
+import { toSettingsJson } from "../../../electron/unit-schema.mjs";
+import { parseSettingsJson, type UnitConfig } from "@/lib/qa-settings";
 import {
   editSetupDraft,
   settingsBaseToken,
@@ -44,7 +45,8 @@ export function useScannerSetup(context: Context) {
         "Settings changed elsewhere; reload before previewing or saving. Pending edits were retained.",
       );
     const reconciled = reconcileConfig(ctx.current.committed, current.value, ctx.current.reports);
-    return parseSettingsJson(buildSettingsJson(reconciled));
+    // Validate the machine-local draft. Only the portable writer removes account fields.
+    return parseSettingsJson(toSettingsJson(reconciled));
   }
   function selectModel(id: string, model: ScannerId) {
     const current = ctx.current.current();

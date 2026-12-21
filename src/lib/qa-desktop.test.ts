@@ -74,6 +74,12 @@ it("binds saved credentials to the approved network share and username", () => {
     store.save(second, "placeholder");
     expect(store.connection(second)).toMatchObject({ status: "saved", login: { user: second.user } });
     expect(store.status(first)).toBe("saved");
+    expect(store.status({...first,user:""})).toBe("none");
+    store.save(second,"temporary",false);
+    expect(store.connection(second)).toMatchObject({status:"session",login:{password:"temporary"}});
+    store.forget(second);
+    expect(store.connection(second).login).toBeUndefined();
+    expect(store.status(first)).toBe("saved");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

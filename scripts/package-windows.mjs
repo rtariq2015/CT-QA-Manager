@@ -37,3 +37,27 @@ await packager({
   ignore: (file) =>
     !appPaths.has(file) && !file.startsWith("/electron/") && !file.startsWith("/dist/client/"),
 });
+
+// Build an isolated, noninteractive network helper beside the main process.
+if (process.platform === "win32") {
+  const { execFileSync } = await import("node:child_process");
+  const compiler = path.join(
+    process.env.SystemRoot,
+    "Microsoft.NET",
+    "Framework64",
+    "v4.0.30319",
+    "csc.exe",
+  );
+  const helper = path.join(previousBuild, "resources/app/electron/NetworkLogin.exe");
+  execFileSync(compiler, [
+    "/nologo",
+    "/optimize+",
+    "/out:" + helper,
+    path.join(root, "scripts/NetworkLogin.cs"),
+  ]);
+  execFileSync(helper, [], {
+    input:
+      ["", "fixture", "synthetic"].map((x) => Buffer.from(x).toString("base64")).join("\n") + "\n",
+    timeout: 8000,
+  });
+}

@@ -33,7 +33,7 @@ export interface CatalogMetadata {
   binding?: import("./qa-identity").ImportBinding;
 }
 
-export type LoginStatus = "none" | "saved" | "legacy" | "required";
+export type LoginStatus = "session" | "none" | "saved" | "legacy" | "required";
 export type FolderDiagnostic = { code: string; nativeCode?: number };
 export type FolderStart = { ok: true; id: string; total: number } | { ok: false; error: string; diagnostic: FolderDiagnostic };
 export interface FolderBatch {
@@ -91,7 +91,8 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   compareSettings?(expected: string | null, next: string | null): Promise<void>;
   readSettings(): Promise<string | null>;
   saveSettings(json: string): Promise<void>;
-  saveLogin(source: Source, password: string): Promise<void>;
+  forgetLogin(source: Source): Promise<void>;
+  saveLogin(source: Source, password: string, remember?: boolean): Promise<void>;
   approveLegacyLogin(source: Source): Promise<boolean>;
   loginStatus(source: Source): Promise<LoginStatus>;
   saveCopy(rel: string, data: Uint8Array, previous?: string[], metadata?: CatalogMetadata): Promise<{ ok: boolean; path?: string; existed?: boolean; error?: string; catalogError?: string; originalUrl?: string }>;
@@ -101,7 +102,7 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   chooseBackupDestination(): Promise<string | null>;
   disconnectBackupDestination(): Promise<void>;
   writeOffsiteBackup(settings?: string): Promise<string>;
-  testFolder(s: Source): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
+  testFolder(s: Source, password?: string): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
   startFolderScan(s: Source): Promise<FolderStart>;
   nextFolderBatch(id: string): Promise<FolderBatch>;
   endFolderScan(id: string): Promise<void>;

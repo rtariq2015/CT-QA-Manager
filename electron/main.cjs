@@ -187,7 +187,7 @@ const setupGuarded = new Set([
   "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
   "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder",
   "ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport",
-  "ctqa:writeOffsiteBackup", "ctqa:recoverLibrary", "ctqa:openLibrary", "ctqa:saveLogin",
+  "ctqa:writeOffsiteBackup", "ctqa:recoverLibrary", "ctqa:openLibrary", "ctqa:saveLogin", "ctqa:forgetLogin",
   "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
 ]);
 // Opening a scanner folder writes nothing and can wait for a network folder to time out. The
@@ -281,15 +281,26 @@ handleAppMessage("ctqa:saveSettings", (_event, json) => settingsStore.write(json
 handleAppMessage("ctqa:compareSettings", (_event, expected, next) => settingsStore.write(next, expected));
 
 // Windows protects saved passwords. The network share and account identify each login.
-const networkLogins = () => createNetworkLogins(
+let machineLogins;
+const networkLogins = () => machineLogins ??= createNetworkLogins(
   path.join(app.getPath("userData"), "network-logins.json"),
   path.join(app.getPath("userData"), "logins.json"),
   safeStorage,
 );
 handleAppMessage("ctqa:loginStatus", (_e, source) => networkLogins().status(source));
 const failedNetworkAccounts = new Map();
-handleAppMessage("ctqa:saveLogin", (_e, source, password) => {
-  networkLogins().save(source, password);
+handleAppMessage("ctqa:forgetLogin", async (event, source) => {
+  const request = captureRequester(event);
+  await bindingConfig(sourceBinding(source), source);
+  request.check();
+  networkLogins().forget(source);
+  failedNetworkAccounts.delete(networkAccountKey(source));
+});
+handleAppMessage("ctqa:saveLogin", async (event, source, password, remember) => {
+  const request = captureRequester(event);
+  await bindingConfig(sourceBinding(source), source);
+  request.check();
+  networkLogins().save(source, password, remember);
   failedNetworkAccounts.delete(networkAccountKey(source));
 });
 handleAppMessage("ctqa:approveLegacyLogin", (_e, source) => networkLogins().approveLegacy(source));
@@ -299,14 +310,20 @@ function folderFailure(source, code, message, nativeCode) {
   return { ok: false, error: `${source.name}: ${message}`, diagnostic: { code, nativeCode } };
 }
 
-async function openSourceFolder(source, open) {
+async function openSourceFolder(source, open, trialPassword) {
   let loginResult;
   if (source.enabled === false) return folderFailure(source, "folder-unavailable", "Folder disabled in Settings.");
   try {
     const rawPath = String(source.path || "");
     const p = process.platform === "win32" ? rawPath.trim() : rawPath;
     if (source.kind === "network") {
-      const { status, root, login } = networkLogins().connection(source);
+      const stored = networkLogins().connection(source);
+      const { root } = stored;
+      if (trialPassword && (!root || !source.user?.trim()))
+        return folderFailure(source, "network-login-approval", "Enter a server, share and username.");
+      const { status, login } = trialPassword
+        ? { status: "trial", login: { user: source.user.trim(), password: trialPassword } }
+        : stored;
       if (status === "legacy" || status === "required" || (source.user?.trim() && !login)) {
         return folderFailure(
           source,
@@ -315,7 +332,7 @@ async function openSourceFolder(source, open) {
         );
       }
       const accountKey = networkAccountKey(source);
-      if (login && failedNetworkAccounts.has(accountKey)) return folderFailure(source, failedNetworkAccounts.get(accountKey), "Sign-in is paused for this account. Check Windows access and update the saved login before retrying.");
+      if (login && !trialPassword && failedNetworkAccounts.has(accountKey)) return folderFailure(source, failedNetworkAccounts.get(accountKey), "Sign-in is paused for this account. Check Windows access and update the saved login before retrying.");
       loginResult = await netUse(root, login);
       if (["network-login-failed", "network-login-unknown"].includes(loginResult?.code)) failedNetworkAccounts.set(accountKey, loginResult.code);
       if (loginResult?.code === "credential-conflict") return folderFailure(source, loginResult.code, "Windows is using another account. Resolve the account conflict in Windows; no mappings were removed.", loginResult.nativeCode);
@@ -461,14 +478,14 @@ function captureRequester(event) {
   requestContexts.set(event, current);
   return current;
 }
-handleAppMessage("ctqa:testFolder", async (_e, source) => {
+handleAppMessage("ctqa:testFolder", async (_e, source, trialPassword) => {
   const requester = captureRequester(_e);
   const binding = sourceBinding(source);
   await bindingConfig(binding, source);
   requester.check();
   const result = await openSourceFolder(source, async (p) => {
     await fs.promises.readdir(p);
-  });
+  }, trialPassword);
   requester.check();
   await bindingConfig(binding, source, { fresh: true });
   requester.check();

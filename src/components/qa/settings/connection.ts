@@ -30,6 +30,12 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     "source-unsafe": "The folder identity or containment could not be verified.",
     "folder-limit": "The folder exceeds the supported reading limits.",
   };
+  if (diagnostic?.nativeCode === 53)
+    return "Windows cannot reach the server. Check the server name or IP and network access (Windows error 53).";
+  if (diagnostic?.nativeCode === 67)
+    return "Windows cannot find this share. Check the shared folder name (Windows error 67).";
+  if (diagnostic?.nativeCode === 1909)
+    return "Windows reports this account is locked. Contact IT before retrying (Windows error 1909).";
   const reason =
     diagnostic && Object.hasOwn(reasons, diagnostic.code)
       ? reasons[diagnostic.code]!

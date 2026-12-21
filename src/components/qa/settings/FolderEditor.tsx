@@ -77,6 +77,23 @@ export function FolderEditor({
   const key = loginKey(s);
   const login = saved[key];
   const secretKey = passwordKey(s);
+  const [remember, setRemember] = useState(false);
+  const unc = /^\\\\([^\\]*)(?:\\(.*))?$/.exec(s.path.replaceAll("/", "\\"));
+  const host = unc?.[1] ?? "";
+  const share = unc?.[2] ?? "";
+  const changePath = (path: string) => {
+    if (
+      host &&
+      share &&
+      path.split("\\").slice(0, 4).join("\\") !== s.path.split("\\").slice(0, 4).join("\\")
+    ) {
+      setPw((current) => ({ ...current, [secretKey]: "" }));
+      setRemember(false);
+    }
+    setSrc(i, { path });
+  };
+  const invalidNetwork = method === "network" && (!host || !share.trim() || share.startsWith("\\"));
+  const missingUser = method === "network" && !!pw[secretKey] && !s.user?.trim();
   return (
     <div
       data-source-id={s.id}
@@ -162,12 +179,43 @@ export function FolderEditor({
               " A configured account is retained. Choose Network to clear it or enter its share path."}
           </p>
         </div>
+        {method === "network" && (
+          <div className="grid gap-2 sm:grid-cols-2 sm:col-span-3">
+            <label className="text-sm">
+              Server name or IP address
+              <input
+                className={inp}
+                value={host}
+                placeholder="192.0.2.10"
+                onChange={(e) =>
+                  changePath("\\\\" + e.target.value.trim().replace(/[\\/]/g, "") + "\\" + share)
+                }
+              />
+            </label>
+            <label className="text-sm">
+              Shared folder and optional subfolder
+              <input
+                className={inp}
+                value={share}
+                placeholder={"QA\\Daily"}
+                onChange={(e) =>
+                  changePath(
+                    "\\\\" + host + "\\" + e.target.value.replaceAll("/", "\\").replace(/^\\+/, ""),
+                  )
+                }
+              />
+            </label>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              Enter both fields above or paste the full path below.
+            </p>
+          </div>
+        )}
         <label className="text-sm sm:col-span-3">
           Folder path
           <input
             className={`${inp} mt-1 font-mono`}
             value={s.path}
-            onChange={(e) => setSrc(i, { path: e.target.value })}
+            onChange={(e) => changePath(e.target.value)}
             placeholder={example}
             aria-describedby={hintId}
           />
@@ -227,7 +275,59 @@ export function FolderEditor({
                 onChange={(e) => setPw((o) => ({ ...o, [secretKey]: e.target.value }))}
               />
             </label>
-            <details className="sm:col-span-2">
+            {isDesktop && (
+              <>
+                <label className="text-sm sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                  />{" "}
+                  Remember password on this computer
+                </label>
+                <p className="text-xs sm:col-span-2">
+                  {invalidNetwork
+                    ? "Enter a server and shared folder. An IP address alone is incomplete."
+                    : missingUser
+                      ? "Enter a username with the password."
+                      : login === "saved"
+                        ? "A login is saved. Forget it to remove the saved password for this account and share."
+                        : login === "session"
+                          ? "Using a temporary login until the app closes."
+                          : "Leave both fields blank for Windows access. A new password is temporary unless you choose to remember it."}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                  <Button
+                    variant="outline"
+                    disabled={
+                      !sourceCommitted(s) ||
+                      testing !== undefined ||
+                      invalidNetwork ||
+                      !!missingUser ||
+                      s.enabled === false
+                    }
+                    onClick={() => void testConnection(s, i)}
+                  >
+                    Test Connection
+                  </Button>
+                  {(login === "saved" || login === "session") && (
+                    <Button
+                      variant="outline"
+                      disabled={!sourceCommitted(s)}
+                      onClick={() => void editor.forgetLogin(s)}
+                    >
+                      Forget Login
+                    </Button>
+                  )}
+                  {!sourceCommitted(s) && (
+                    <span className="text-xs">
+                      Save the folder before testing, or use Connect &amp; Save to do both.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            <details className="sm:col-span-2" hidden={login !== "legacy" && login !== "required"}>
               <summary>Saved login options</summary>
               {!sourceCommitted(s) && (
                 <p className="text-sm">
@@ -265,10 +365,12 @@ export function FolderEditor({
               qa.reloadRequired ||
               draft.conflict ||
               !configured ||
+              !!missingUser ||
+              (invalidNetwork && !!window.ctqaPortableEnabled) ||
               (mapped && !/^[a-z]:[\\/]/i.test(s.path.trim())) ||
               s.enabled === false
             }
-            onClick={() => void save(s.id)}
+            onClick={() => void save(s.id, remember)}
           >
             Connect &amp; Save
           </Button>

@@ -427,3 +427,32 @@ it("requires a model and stages only the detected model on the new scanner and i
     detect.mockRestore();
   }
 });
+
+it("keeps the account through portable Connect & Save and builds a UNC path from separate fields", async () => {
+  const saveLogin = vi.fn(),
+    testFolder = vi.fn(async () => ({ ok: true }));
+  Object.assign(window, {
+    ctqaPortableEnabled: true,
+    ctqaDesktop: { loginStatus: async () => "none", saveLogin, testFolder },
+  });
+  try {
+    render(<Component />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
+    change("Server name or IP address", "192.0.2.10");
+    change("Shared folder and optional subfolder", "QA\\Daily");
+    change("Username", "TEST\\fixture");
+    change("Password", "synthetic-only");
+    fireEvent.click(screen.getByLabelText("Remember password on this computer"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Connect & Save" }));
+    });
+    const source = state.save.mock.calls[0]?.[0].sources[0];
+    expect(source).toMatchObject({ path: "\\\\192.0.2.10\\QA\\Daily", user: "TEST\\fixture" });
+    expect(saveLogin).toHaveBeenCalledWith(source, "synthetic-only", true);
+    expect(testFolder).toHaveBeenCalledWith(source);
+  } finally {
+    Reflect.deleteProperty(window, "ctqaPortableEnabled");
+  }
+});
