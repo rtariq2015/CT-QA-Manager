@@ -26,3 +26,21 @@ it("classifies a killed command as transient and canonicalizes share/account ali
     networkAccountKey({ path: String.raw`\\server\share\two`, user: "user" }),
   );
 });
+
+it("native login storage rejects drive-letter credentials before encryption or persistence", () => {
+  const { createNetworkLogins } = createRequire(import.meta.url)(
+    "../../electron/network-logins.cjs",
+  );
+  const encryptString = vi.fn();
+  const logins = createNetworkLogins("/synthetic-unused-logins", "/synthetic-unused-legacy", {
+    isEncryptionAvailable: () => true,
+    encryptString,
+  });
+  expect(() =>
+    logins.save(
+      { kind: "network", path: String.raw`C:\Users\Synthetic\Temp\qa`, user: "synthetic" },
+      "synthetic-only",
+    ),
+  ).toThrow(/network path with a server and share/);
+  expect(encryptString).not.toHaveBeenCalled();
+});

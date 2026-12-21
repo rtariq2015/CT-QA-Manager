@@ -382,6 +382,7 @@ async function bindingConfig(binding = {}, suppliedSource, { fresh = false } = {
     const unit = config.units.find((u) => u.id === source?.unitId);
     if (
       !source ||
+      source.enabled === false ||
       !unit ||
       unit.retired ||
       source.unitId !== binding.unitId ||

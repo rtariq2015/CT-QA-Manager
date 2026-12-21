@@ -276,7 +276,10 @@ it("mapped network folders offer Windows access without requesting UNC credentia
   render(<Component />);
   fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
   expect(screen.queryByLabelText("Password")).toBeNull();
-  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 });
 
 it("hides clean desktop save controls and infers new folder paths until type is explicitly chosen", async () => {
@@ -315,4 +318,31 @@ it("hides clean desktop save controls and infers new folder paths until type is 
   );
   expect(folder.getByLabelText("Folder path")).toHaveValue(String.raw`\\synthetic\qa`);
   expect(folder.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("explicit Network exposes credentials on a Windows drive path before UNC entry and Mapped stays distinct", async () => {
+  state.config!.sources[0]!.path = String.raw`C:\Users\Synthetic\AppData\Local\Temp\qa`;
+  state.config!.sources[0]!.kind = "local";
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "none" } });
+  render(<Component />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Password")).toBeVisible();
+  change("Password", "SYNTHETIC-ONLY-SECRET");
+  change("Username", "synthetic-account");
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  change("Folder path", String.raw`\\synthetic\qa`);
+  expect(screen.getByLabelText("Password")).toHaveValue("SYNTHETIC-ONLY-SECRET");
+  fireEvent.click(screen.getByRole("button", { name: "Mapped Windows drive" }));
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByText(/No password is submitted/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-account");
+  expect(screen.getByLabelText("Password")).toHaveValue("");
 });

@@ -48,9 +48,13 @@ export function FolderEditor({
     save,
   } = editor;
   const [editing, setEditing] = useState(!sourceCommitted(s) || !hasFolderPath(s));
+  const [accessChoice, setAccessChoice] = useState<"local" | "network" | "mapped">();
   const conn = useConnection();
   const i = cfg.sources.indexOf(s);
   const kind = kindOf(s);
+  const mapped =
+    kind === "network" &&
+    (accessChoice === "mapped" || (!accessChoice && /^[a-z]:[\\/]/i.test(s.path.trim())));
   const check = folderCheck(conn, s);
   const configured = hasFolderPath(s);
   const key = loginKey(s);
@@ -67,10 +71,7 @@ export function FolderEditor({
           <p
             className={`text-xs font-medium ${s.enabled === false ? "text-muted-foreground" : check?.ok || opened ? "text-ok" : check?.ok === false ? "text-destructive" : "text-warn"}`}
           >
-            {kind === "network" && /^[a-z]:[\\/]/i.test(s.path)
-              ? "Mapped Windows drive"
-              : KIND_LABEL[kind]}{" "}
-            ·{" "}
+            {mapped ? "Mapped Windows drive" : KIND_LABEL[kind]} ·{" "}
             {s.enabled === false
               ? "Disabled"
               : check?.ok
@@ -166,15 +167,27 @@ export function FolderEditor({
               <button
                 key={k}
                 type="button"
-                aria-pressed={kind === k}
-                onClick={() => setKind(i, k)}
-                className={`rounded px-3 py-1.5 text-sm font-medium ${kind === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                aria-pressed={kind === k && !mapped}
+                onClick={() => {
+                  setAccessChoice(k);
+                  setKind(i, k);
+                }}
+                className={`rounded px-3 py-1.5 text-sm font-medium ${kind === k && !mapped ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               >
                 {KIND_LABEL[k]}
               </button>
             ))}
           </div>
-          <Button size="sm" variant="outline" onClick={() => setKind(i, "network")}>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={mapped}
+            onClick={() => {
+              setAccessChoice("mapped");
+              setPw((current) => ({ ...current, [secretKey]: "" }));
+              setKind(i, "network");
+            }}
+          >
             Mapped Windows drive
           </Button>
           <span className="text-xs text-muted-foreground">
@@ -202,7 +215,7 @@ export function FolderEditor({
             </time>
           )}
         </div>
-        {kind === "network" && (!/^[a-z]:[\\/]/i.test(s.path.trim()) || Boolean(s.user)) && (
+        {kind === "network" && !mapped && (
           <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
             <p className="text-xs text-muted-foreground sm:col-span-2">
               Optional: leave the account blank to use existing Windows access. An entered account
@@ -268,6 +281,15 @@ export function FolderEditor({
             </details>
           </div>
         )}
+        {mapped && (
+          <p className="text-xs text-muted-foreground">
+            Enter a mapped drive path such as Z:\QA to use its existing Windows connection. No
+            password is submitted.{" "}
+            {s.user
+              ? "A configured account is retained; choose Network to clear it explicitly or enter its UNC share before connecting."
+              : ""}
+          </p>
+        )}
         {isDesktop && (
           <Button
             disabled={
@@ -275,6 +297,7 @@ export function FolderEditor({
               qa.reloadRequired ||
               draft.conflict ||
               !configured ||
+              (mapped && !/^[a-z]:[\\/]/i.test(s.path.trim())) ||
               s.enabled === false
             }
             onClick={() => void save(s.id)}

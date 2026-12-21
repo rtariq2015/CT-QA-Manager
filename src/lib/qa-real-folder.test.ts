@@ -7,7 +7,6 @@ const { createRealFolder } = createRequire(import.meta.url)("../../electron/real
   createRealFolder(options?: {
     realpath?: (folder: string) => string | Promise<string>;
     now?: () => number;
-    timeoutMs?: number;
   }): (folder: string, options?: { fresh?: boolean }) => Promise<string | undefined>;
 };
 const offline = () => Promise.reject(new Error("SYNTHETIC_OFFLINE"));
@@ -132,12 +131,25 @@ it("does not count its own slow answer as a pause", async () => {
   expect(await realFolder("/synthetic/off")).toBeUndefined();
 });
 
-it("bounds a cold offline check so a healthy mixed folder can still be read", async () => {
-  const realFolder = createRealFolder({
-    timeoutMs: 10,
-    realpath: (folder) =>
-      folder.endsWith("offline") ? new Promise<string>(() => {}) : Promise.resolve(folder),
-  });
-  expect(await realFolder("/synthetic/offline")).toBeUndefined();
-  expect(await realFolder("/synthetic/healthy")).toBe("/synthetic/healthy");
+it("awaits a slow identity answer past five seconds for both cold and fresh checks", async () => {
+  vi.useFakeTimers();
+  try {
+    const realFolder = createRealFolder({
+      realpath: async () =>
+        new Promise<string>((resolve) => setTimeout(() => resolve("/synthetic/alias"), 6_000)),
+    });
+    for (const fresh of [false, true]) {
+      let settled = false;
+      const pending = realFolder("/synthetic/slow", { fresh }).then((answer) => {
+        settled = true;
+        return answer;
+      });
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(await pending).toBe("/synthetic/alias");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
