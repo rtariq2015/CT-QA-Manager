@@ -133,9 +133,12 @@ it("failed acknowledgement publication leaves the warning and raw artifacts inta
   const native = nativeInboxHarness(f.root),
     warning = (await native.list())[0]!,
     before = fs.readFileSync(f.json);
-  const spy = vi.spyOn(fs, "linkSync").mockImplementation(() => {
-    throw Error("SYNTHETIC acknowledgement denied");
-  });
+  const target = path.join(f.inbox, ".recovery-acks", hash(JSON.stringify([warning.id, warning.inboxToken])) + ".json"),
+    open = fs.openSync;
+  const spy = vi.spyOn(fs, "openSync").mockImplementation(((...args: Parameters<typeof fs.openSync>) => {
+    if (args[0] === target) throw Error("SYNTHETIC exclusive acknowledgement publication denied");
+    return open(...args);
+  }) as typeof fs.openSync);
   await expect(native.ack(warning.id, warning.inboxToken)).rejects.toThrow();
   spy.mockRestore();
   expect((await nativeInboxHarness(f.root).list()).map((f) => f.id)).toContain(warning.id);
@@ -163,16 +166,24 @@ it("does not turn a committed acknowledgement into a reported failure on a later
       ".recovery-acks",
       hash(JSON.stringify([warning.id, warning.inboxToken])) + ".json",
     ),
-    open = fs.openSync;
+    open = fs.openSync, unlink = fs.unlinkSync;
+  let committed = false;
+  const commitSpy = vi.spyOn(fs, "unlinkSync").mockImplementation((file) => {
+    const result = unlink(file);
+    if (file === target + ".pending") committed = true;
+    return result;
+  });
   const spy = vi.spyOn(fs, "openSync").mockImplementation(((
     ...args: Parameters<typeof fs.openSync>
   ) => {
-    if (args[0] === target)
+    if (args[0] === target && committed)
       throw Object.assign(Error("SYNTHETIC later read denied"), { code: "EACCES" });
     return open(...args);
   }) as typeof fs.openSync);
   await expect(native.ack(warning.id, warning.inboxToken)).resolves.toBeUndefined();
+  expect(committed).toBe(true);
   spy.mockRestore();
+  commitSpy.mockRestore();
   expect(await nativeInboxHarness(f.root).list()).toEqual([]);
   expect(fs.readFileSync(f.json).toString()).toBe("{");
   expect(fs.readFileSync(f.pdf)).toEqual(f.bytes);
@@ -182,8 +193,10 @@ it("retains the warning when acknowledgement staging cannot be committed", async
   fs.writeFileSync(f.json, "{");
   const native = nativeInboxHarness(f.root),
     warning = (await native.list())[0]!;
-  const spy = vi.spyOn(fs, "unlinkSync").mockImplementation(() => {
-    throw Error("SYNTHETIC staging unlink denied");
+  const unlink = fs.unlinkSync;
+  const spy = vi.spyOn(fs, "unlinkSync").mockImplementation((file) => {
+    if (String(file).endsWith(".json.pending")) throw Error("SYNTHETIC acknowledgement commit denied");
+    return unlink(file);
   });
   await expect(native.ack(warning.id, warning.inboxToken)).rejects.toThrow();
   spy.mockRestore();

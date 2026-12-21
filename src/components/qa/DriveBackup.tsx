@@ -9,24 +9,35 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    void desktop()?.backupDestination().then(setFolder).catch(() => setError("Could not load the saved destination."));
+    void desktop()
+      ?.backupDestination()
+      .then(setFolder)
+      .catch(() => setError("Could not load the saved destination."));
   }, []);
 
-  async function run(action: "choose" | "disconnect" | "test" | "backup") {
+  async function run(action: "choose" | "disconnect" | "test" | "backup" | "recover") {
     const bridge = desktop();
     if (!bridge || busy) return;
     setBusy(true);
     setStatus("");
     setError("");
     try {
-      if (action === "choose") setFolder(await bridge.chooseBackupDestination());
+      if (action === "recover") {
+        const result = await bridge.recoverLibrary?.();
+        if (result)
+          setStatus(
+            `Verified ${result.reports} reports in ${result.target}. Copy QA Library and QA State together into a fresh, unopened 6.0 program folder. Keep your current folder intact. Backup location — ${result.backup}`,
+          );
+      } else if (action === "choose") setFolder(await bridge.chooseBackupDestination());
       else if (action === "disconnect") {
         await bridge.disconnectBackupDestination();
         setFolder(null);
         setStatus("Destination disconnected.");
       } else {
-        const file = await bridge.writeOffsiteBackup(action === "backup" ? backupJson() : undefined);
-        setStatus(`Saved ${file}. Check Google Drive to confirm syncing has finished.`);
+        const file = await bridge.writeOffsiteBackup(
+          action === "backup" ? backupJson() : undefined,
+        );
+        setStatus(`Saved ${file}. If you chose Google Drive, check that syncing finishes.`);
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Backup action failed.";
@@ -37,25 +48,73 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
   }
 
   return (
-    <section className="mb-4 space-y-3 rounded-lg border bg-card p-4" aria-labelledby="drive-backup-title">
-      <h2 id="drive-backup-title" className="font-medium">Google Drive backup (beta)</h2>
-      <p className="text-sm text-muted-foreground">Open Google Drive in the Windows folder picker and choose or create a folder for the backup. CT QA Manager finds your QA Library automatically.</p>
-      <p className="text-sm text-muted-foreground">If Google Drive is missing from the picker, open Google Drive for desktop and sign in to your approved account first.</p>
-      {folder && <p className="break-all text-sm"><strong className="font-medium">Destination</strong> {folder}</p>}
+    <section
+      className="mb-4 space-y-3 rounded-lg border bg-card p-4"
+      aria-labelledby="drive-backup-title"
+    >
+      <h2 id="drive-backup-title" className="font-medium">
+        Full library backup and recovery
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        Save reports, scanner settings, filing history and the Review Inbox to a private folder.
+        Network logins stay on this computer.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        To migrate or restore, close the older app and choose its 5.9.15 program folder or a full
+        6.0 backup. Recovery creates a separate copy and leaves your current library open. Allow
+        space for two copies when migrating.
+      </p>
+      {folder && (
+        <p className="break-all text-sm">
+          <strong className="font-medium">Destination</strong> {folder}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={busy} onClick={() => void run("choose")}>{folder ? "Change destination" : "Choose Google Drive folder"}</Button>
-        {folder && (<>
-          <Button variant="outline" disabled={busy} onClick={() => void run("test")}>Write test file</Button>
-          <Button disabled={busy} onClick={() => void run("backup")}>Back up now</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => void run("disconnect")}>Disconnect</Button>
-        </>)}
+        <Button variant="outline" disabled={busy} onClick={() => void run("choose")}>
+          {folder ? "Change destination" : "Choose backup folder"}
+        </Button>
+        {desktop()?.recoverLibrary && (
+          <Button variant="outline" disabled={busy} onClick={() => void run("recover")}>
+            Migrate or restore a copy
+          </Button>
+        )}
+        {folder && (
+          <>
+            <Button variant="outline" disabled={busy} onClick={() => void run("test")}>
+              Write test file
+            </Button>
+            <Button disabled={busy} onClick={() => void run("backup")}>
+              Back up now
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => void run("disconnect")}>
+              Disconnect
+            </Button>
+          </>
+        )}
       </div>
-      {busy && <p role="status" className="text-sm text-muted-foreground">Working…</p>}
-      {status && <p role="status" className="break-all text-sm">{status}</p>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {busy && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Working…
+        </p>
+      )}
+      {status && (
+        <p role="status" className="break-all text-sm">
+          {status}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <details className="text-sm text-muted-foreground">
         <summary className="cursor-pointer">Restore a full backup</summary>
-        <p className="mt-2">Download a completed backup folder from Drive. With CT QA Manager closed, copy its entire QA Library into a fresh Windows installation next to the executable. Open that copy of the app and use Restore backup above to import CTQA-backup.json.</p>
+        <p className="mt-2">
+          Choose Migrate or restore a copy and select the complete backup folder. Wait for
+          verification. Copy QA Library and QA State together from the recovered folder into a
+          fresh, unopened 6.0 installation. Keep the original folder until you have checked the
+          restored reports.
+        </p>
       </details>
     </section>
   );

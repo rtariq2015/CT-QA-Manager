@@ -432,3 +432,9 @@ export function useQa() {
   if (!v) throw new Error("useQa outside QaProvider");
   return v;
 }
+
+/** Explicit dependency boundary for non-shipping data-source integration tests.
+ * The normal QaProvider and its persistence are unchanged. */
+export function QaStoreBoundary({ value, children }: { value: Store; children: ReactNode }) {
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

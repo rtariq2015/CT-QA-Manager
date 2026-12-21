@@ -355,6 +355,7 @@ it.each(["model", "identifier"] as const)(
       );
       const store = evaluate(chunk + "\nreturn settingsStore;", {
         app: { isPackaged: false },
+        desktopSqlite: undefined, // Exercise the existing file-backed validator fixture.
         require: () => ({ createSettingsStore }),
         settingsPath: () => file,
         schemaModule,

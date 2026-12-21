@@ -3,8 +3,9 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 
 /** Compare-and-swap Settings.json with exact recoverable preimages, including absence. */
-function createSettingsStore(file, validate, { preimageDirectory } = {}) {
+function createSettingsStore(file, validate, { preimageDirectory, persistence = () => null } = {}) {
   const read = () => {
+    const storage = persistence(); if (storage) return storage.read();
     try {
       return fs.readFileSync(file(), "utf8");
     } catch (e) {
@@ -35,6 +36,7 @@ function createSettingsStore(file, validate, { preimageDirectory } = {}) {
       writing = true;
       try {
         await preflight(next, expected);
+        const storage = persistence(); if (storage) { storage.write(next, expected); return; }
         const target = file(),
           directory = path.dirname(target);
         const backupDirectory = preimageDirectory ? preimageDirectory() : directory;

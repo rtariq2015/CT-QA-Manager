@@ -1,0 +1,496 @@
+{
+  "synthetic": true,
+  "snapshot": {
+    "config": {
+      "schemaVersion": 3,
+      "units": [
+        {
+          "id": "unit-c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+          "name": "Synthetic scanner 0",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-0--Synthetic-room-0--c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 0",
+            "locationAtCreation": "Synthetic room 0"
+          },
+          "location": "Synthetic room 0"
+        },
+        {
+          "id": "unit-68a5ea54-95e5-4b0d-9510-bfd9a2ec7f66",
+          "name": "Synthetic scanner 1",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-1--Synthetic-room-1--68a5ea54-95e5-4b0d-9510-bfd9a2ec7f66",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 1",
+            "locationAtCreation": "Synthetic room 1"
+          },
+          "location": "Synthetic room 1"
+        },
+        {
+          "id": "unit-bab16d5d-8bc0-4128-9835-e92e5a7aac25",
+          "name": "Synthetic scanner 2",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-2--Synthetic-room-2--bab16d5d-8bc0-4128-9835-e92e5a7aac25",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 2",
+            "locationAtCreation": "Synthetic room 2"
+          },
+          "location": "Synthetic room 2"
+        },
+        {
+          "id": "unit-b712a6f8-e649-4e9c-9768-14fae2ceeeb9",
+          "name": "Synthetic scanner 3",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-3--Synthetic-room-3--b712a6f8-e649-4e9c-9768-14fae2ceeeb9",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 3",
+            "locationAtCreation": "Synthetic room 3"
+          },
+          "location": "Synthetic room 3"
+        },
+        {
+          "id": "unit-a37a5f21-1831-4ec2-8b0e-afe784914de0",
+          "name": "Synthetic scanner 4",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-4--Synthetic-room-4--a37a5f21-1831-4ec2-8b0e-afe784914de0",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 4",
+            "locationAtCreation": "Synthetic room 4"
+          },
+          "location": "Synthetic room 4"
+        },
+        {
+          "id": "unit-9954b599-fd12-4279-b164-875655a7e7a7",
+          "name": "Synthetic scanner 5",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-5--Synthetic-room-5--9954b599-fd12-4279-b164-875655a7e7a7",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 5",
+            "locationAtCreation": "Synthetic room 5"
+          },
+          "location": "Synthetic room 5"
+        },
+        {
+          "id": "unit-c6f649cd-f3bf-47ec-aa53-cd0f7d0f1285",
+          "name": "Synthetic scanner 6",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-6--Synthetic-room-6--c6f649cd-f3bf-47ec-aa53-cd0f7d0f1285",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 6",
+            "locationAtCreation": "Synthetic room 6"
+          },
+          "location": "Synthetic room 6"
+        },
+        {
+          "id": "unit-c08c7d60-885e-44ae-8826-31a2a0ea439e",
+          "name": "Synthetic scanner 7",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-7--Synthetic-room-7--c08c7d60-885e-44ae-8826-31a2a0ea439e",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 7",
+            "locationAtCreation": "Synthetic room 7"
+          },
+          "location": "Synthetic room 7"
+        },
+        {
+          "id": "unit-dd7c3255-c04b-475f-8024-fefebbf1ff14",
+          "name": "Synthetic scanner 8",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-8--Synthetic-room-8--dd7c3255-c04b-475f-8024-fefebbf1ff14",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 8",
+            "locationAtCreation": "Synthetic room 8"
+          },
+          "location": "Synthetic room 8"
+        },
+        {
+          "id": "unit-84facd1e-da9a-4ccd-b146-99bf06e2c074",
+          "name": "Synthetic scanner 9",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-9--Synthetic-room-9--84facd1e-da9a-4ccd-b146-99bf06e2c074",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 9",
+            "locationAtCreation": "Synthetic room 9"
+          },
+          "location": "Synthetic room 9"
+        },
+        {
+          "id": "unit-4bbf71eb-500c-46f6-820b-d592a9c59b40",
+          "name": "Synthetic scanner 10",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-10--Synthetic-room-10--4bbf71eb-500c-46f6-820b-d592a9c59b40",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 10",
+            "locationAtCreation": "Synthetic room 10"
+          },
+          "location": "Synthetic room 10"
+        },
+        {
+          "id": "unit-c599af00-6ca3-4360-bc66-9466ba148d3f",
+          "name": "Synthetic scanner 11",
+          "model": "drive",
+          "archiveRoot": "Synthetic-scanner-11--Synthetic-room-11--c599af00-6ca3-4360-bc66-9466ba148d3f",
+          "archiveNaming": {
+            "version": 1,
+            "nameAtCreation": "Synthetic scanner 11",
+            "locationAtCreation": "Synthetic room 11"
+          },
+          "location": "Synthetic room 11"
+        }
+      ],
+      "identifierMappings": [],
+      "sources": [
+        {
+          "name": "Synthetic scanner 0",
+          "path": "synthetic-only/folder-0-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-ca814b18-f00b-4df9-a5e6-2e4be350ecd5",
+          "unitId": "unit-c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 0",
+          "path": "synthetic-only/folder-0-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-434fefe7-0689-4149-a74e-cd4813c95a2b",
+          "unitId": "unit-c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 1",
+          "path": "synthetic-only/folder-1-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-76dadbcd-299a-4f6b-9c07-fc6becfed84a",
+          "unitId": "unit-68a5ea54-95e5-4b0d-9510-bfd9a2ec7f66",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 1",
+          "path": "synthetic-only/folder-1-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-f581b9be-ec6c-4d29-a06b-cd93818f6400",
+          "unitId": "unit-68a5ea54-95e5-4b0d-9510-bfd9a2ec7f66",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 2",
+          "path": "synthetic-only/folder-2-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-d299d657-60e3-47d6-8831-a9f7f1f156ad",
+          "unitId": "unit-bab16d5d-8bc0-4128-9835-e92e5a7aac25",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 2",
+          "path": "synthetic-only/folder-2-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-15878405-6f57-4ee3-958a-197cd423e680",
+          "unitId": "unit-bab16d5d-8bc0-4128-9835-e92e5a7aac25",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 3",
+          "path": "synthetic-only/folder-3-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-aa6ace0f-d178-4a8f-b366-4d853cf88edb",
+          "unitId": "unit-b712a6f8-e649-4e9c-9768-14fae2ceeeb9",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 3",
+          "path": "synthetic-only/folder-3-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-0ddd3bbb-c841-4f02-9a50-b4f7d18e35e3",
+          "unitId": "unit-b712a6f8-e649-4e9c-9768-14fae2ceeeb9",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 4",
+          "path": "synthetic-only/folder-4-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-5a7f69b4-3fe4-48e3-971c-ba2418c4a64c",
+          "unitId": "unit-a37a5f21-1831-4ec2-8b0e-afe784914de0",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 4",
+          "path": "synthetic-only/folder-4-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-cf11552e-6a25-490a-bc9f-dafacb83ab4b",
+          "unitId": "unit-a37a5f21-1831-4ec2-8b0e-afe784914de0",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 5",
+          "path": "synthetic-only/folder-5-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-6121e1fd-4d63-42ce-843c-70ccbba61f31",
+          "unitId": "unit-9954b599-fd12-4279-b164-875655a7e7a7",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 5",
+          "path": "synthetic-only/folder-5-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-56744140-5ee5-4b3a-9824-f572dcb515d4",
+          "unitId": "unit-9954b599-fd12-4279-b164-875655a7e7a7",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 6",
+          "path": "synthetic-only/folder-6-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-855076db-59df-40df-8157-42d3f77670bc",
+          "unitId": "unit-c6f649cd-f3bf-47ec-aa53-cd0f7d0f1285",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 6",
+          "path": "synthetic-only/folder-6-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-8f5e4087-5f54-46a1-99f4-fed440d6da5d",
+          "unitId": "unit-c6f649cd-f3bf-47ec-aa53-cd0f7d0f1285",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 7",
+          "path": "synthetic-only/folder-7-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-43ff0c0b-94a4-43ad-9738-8d2e1fa6e3e1",
+          "unitId": "unit-c08c7d60-885e-44ae-8826-31a2a0ea439e",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 7",
+          "path": "synthetic-only/folder-7-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-e9a1eeb0-e7d0-40ad-9fea-15582bed8fb2",
+          "unitId": "unit-c08c7d60-885e-44ae-8826-31a2a0ea439e",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 8",
+          "path": "synthetic-only/folder-8-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-898e9be9-3e61-4995-8ff2-29d6f4b99638",
+          "unitId": "unit-dd7c3255-c04b-475f-8024-fefebbf1ff14",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 8",
+          "path": "synthetic-only/folder-8-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-e74ea886-d4a4-4d5a-b60a-575ff84925b7",
+          "unitId": "unit-dd7c3255-c04b-475f-8024-fefebbf1ff14",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 9",
+          "path": "synthetic-only/folder-9-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-4f9427b0-c30e-4ecf-9663-91d4b2af5314",
+          "unitId": "unit-84facd1e-da9a-4ccd-b146-99bf06e2c074",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 9",
+          "path": "synthetic-only/folder-9-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-615d8027-7010-4bfc-818f-57a715d02814",
+          "unitId": "unit-84facd1e-da9a-4ccd-b146-99bf06e2c074",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 10",
+          "path": "synthetic-only/folder-10-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-9428795a-c242-49de-983e-6c5121766dba",
+          "unitId": "unit-4bbf71eb-500c-46f6-820b-d592a9c59b40",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 10",
+          "path": "synthetic-only/folder-10-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-6b81cef0-466e-471b-806a-8b433cca69e6",
+          "unitId": "unit-4bbf71eb-500c-46f6-820b-d592a9c59b40",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 11",
+          "path": "synthetic-only/folder-11-a",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-a51cdac4-bbc9-48fe-b02e-dc0107fa3870",
+          "unitId": "unit-c599af00-6ca3-4360-bc66-9466ba148d3f",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        },
+        {
+          "name": "Synthetic scanner 11",
+          "path": "synthetic-only/folder-11-b",
+          "scanner": "drive",
+          "kind": "local",
+          "id": "source-53aa87ae-825e-4abd-9f1d-be13a0fc440a",
+          "unitId": "unit-c599af00-6ca3-4360-bc66-9466ba148d3f",
+          "bindingRevision": 1,
+          "credentialTarget": ""
+        }
+      ],
+      "assignments": {
+        "legacy-synthetic-report": {
+          "unitId": "unit-c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+          "model": "drive",
+          "basis": "operator"
+        }
+      },
+      "dueDay": 10,
+      "days": "every",
+      "sync": "launch"
+    }
+  },
+  "incoming": {
+    "report": {
+      "identity": {
+        "modelEvidence": [
+          {
+            "kind": "model",
+            "model": "drive",
+            "value": "SOMATOM Drive",
+            "page": 1,
+            "ruleId": "vb.header.model.v1"
+          }
+        ],
+        "printed": [
+          {
+            "kind": "serial",
+            "value": "SYNTH-P3",
+            "page": 1,
+            "model": "drive",
+            "ruleId": "vb.header.serial.v1"
+          }
+        ],
+        "state": "assigned",
+        "unitId": "unit-c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+        "archiveRoot": "Synthetic-scanner-0--Synthetic-room-0--c6a40823-940b-4e5a-8e18-ebe37e1e7d5d",
+        "basis": "operator"
+      },
+      "id": "report-v2-afa7b3636713f8a3ea2f252995913fc387a27b773c24b78ab408492203e87c21",
+      "scanner": "drive",
+      "date": "2026-12-21",
+      "time": "14:05:14",
+      "fileName": "p4-new.pdf",
+      "sizeKb": 0.966796875,
+      "type": "Other",
+      "suggested": "Other",
+      "program": "constancy",
+      "confidence": "uncertain",
+      "needsReview": true,
+      "measurements": [
+        {
+          "metric": "table",
+          "context": "Position 1 · Continuous",
+          "value": -10,
+          "unit": "mm",
+          "lower": -11,
+          "upper": -9,
+          "baseline": null,
+          "page": 1,
+          "referenceTest": false,
+          "limitSource": "printed"
+        },
+        {
+          "metric": "table",
+          "context": "Position 1 · Stepwise",
+          "value": -8,
+          "unit": "mm",
+          "lower": -10.5,
+          "upper": -9.5,
+          "baseline": null,
+          "page": 1,
+          "referenceTest": false,
+          "limitSource": "printed"
+        }
+      ],
+      "pages": 1,
+      "source": "uploaded",
+      "printedStatus": "NOT OK",
+      "printedSections": [
+        {
+          "label": "Table Position",
+          "page": 1,
+          "status": "NOT OK"
+        }
+      ],
+      "software": "syngo CT VB30A_SP10",
+      "extractionIncomplete": false,
+      "extractionNotes": [
+        "Readings are extracted from supported tables with printed limits. See the original PDF for the complete report.",
+        "Printed result read from the test details."
+      ],
+      "contentDigest": "c3bcf23cd867abc1a9aa5a379b5076006c64f5ae923945d9f962379f87e8494a"
+    },
+    "document": {
+      "id": "Imported/report-v2-afa7b3636713f8a3ea2f252995913fc387a27b773c24b78ab408492203e87c21.pdf",
+      "path": "Imported/report-v2-afa7b3636713f8a3ea2f252995913fc387a27b773c24b78ab408492203e87c21.pdf",
+      "base64": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9Db3VudCAxIC9LaWRzIFszIDAgUl0gPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA0NDYgPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiA0MCA3NDAgVGQgKENUUUEgU1lOVEhFVElDIE9OTFkpIFRqIDAgLTE2IFRkIChQcm9kdWN0IE5hbWUgU09NQVRPTSBEcml2ZSkgVGogMCAtMTYgVGQgKFNlcmlhbCBOdW1iZXI6IFNZTlRILVAzKSBUaiAwIC0xNiBUZCAoU29mdHdhcmUgVmVyc2lvbiBzeW5nbyBDVCBWQjMwQV9TUDEwKSBUaiAwIC0xNiBUZCAoMjAyNi0xMi0yMSAxNDowNToxNCkgVGogMCAtMTYgVGQgKFF1YWxpdHkgSUVDIENvbnN0YW5jeSBUYWJsZSBQb3NpdGlvbikgVGogMCAtMTYgVGQgKFRlc3QgUmVzdWx0cyBOT1QgT0spIFRqIDAgLTE2IFRkIChDb250aW51b3VzIE1vdmUgU3RlcHdpc2UgTW92ZSkgVGogMCAtMTYgVGQgKFBvc2l0aW9uIDEgLTEwLjAgbW0gLTguMCBtbSkgVGogMCAtMTYgVGQgKFRvbGVyYW5jZSAtMTEuMCAuLi4gLTkuMCBtbSAtMTAuNSAuLi4gLTkuNSBtbSkgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDA3MzcgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo4MDcKJSVFT0YK",
+      "size": 990,
+      "digest": "c3bcf23cd867abc1a9aa5a379b5076006c64f5ae923945d9f962379f87e8494a"
+    }
+  }
+}

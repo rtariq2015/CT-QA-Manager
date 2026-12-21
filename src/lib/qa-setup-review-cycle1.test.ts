@@ -91,6 +91,7 @@ async function fixture() {
     "schemaModule",
     "realFolder",
     "app",
+    "desktopSqlite",
     chunk + "\nreturn settingsStore;",
   )(
     () => ({ createSettingsStore }),
@@ -100,6 +101,7 @@ async function fixture() {
     schemaModule,
     createRealFolder(),
     { isPackaged: false },
+    undefined, // Keep this legacy recovery fixture file-backed.
   );
   await native.write(buildSettingsJson(before), null);
   const unit = newUnit("New Xcite", "xcite"),

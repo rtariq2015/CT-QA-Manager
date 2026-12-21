@@ -1,7 +1,7 @@
 const fsIdentity = require("./fs-identity.cjs");
 const fs = require("node:fs"),
   path = require("node:path");
-const { createHash, randomUUID } = require("node:crypto");
+const { createHash } = require("node:crypto");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const hex = /^[a-f0-9]{64}$/;
 // Covers the escaped 4096-character relative path and 512-character name with
@@ -158,7 +158,7 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
           after.ctimeMs !== stat.ctimeMs
         )
           throw Error("Artifact changed");
-        return { safe: true, present: true, bytes, stamp: hash(bytes) };
+        return { safe: true, present: true, bytes, stamp: hash(bytes), stat: after };
       } finally {
         fs.closeSync(fd);
       }
@@ -202,7 +202,19 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
   function ackPath(id, token) {
     return path.join(".recovery-acks", hash(JSON.stringify([id, token])) + ".json");
   }
+  function pendingAbsent(ctx, relative) {
+    try {
+      check(ctx);
+      fsIdentity.lstatSync(path.join(ctx.root, relative + ".pending"));
+      return false;
+    } catch (error) {
+      if (error.code !== "ENOENT") return false;
+      try { check(ctx); return true; } catch { return false; }
+    }
+  }
   function acknowledged(ctx, entry) {
+    const relative = ackPath(entry.id, entry.inboxToken);
+    if (!pendingAbsent(ctx, relative)) return false;
     const a = artifact(ctx, ackPath(entry.id, entry.inboxToken), "ack");
     if (!a.safe || !a.bytes) return false;
     try {
@@ -212,7 +224,8 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
         v.id === entry.id &&
         v.token === entry.inboxToken &&
         v.acknowledged === true &&
-        Object.keys(v).length === 4
+        Object.keys(v).length === 4 &&
+        pendingAbsent(ctx, relative)
       );
     } catch {
       return false;
@@ -468,39 +481,65 @@ function createInboxStore(rootPath, guard = () => {}, isSaved = () => false) {
     )
       throw Error("Acknowledgement storage is unsafe");
     const relative = ackPath(id, entry.inboxToken),
-      target = path.join(ctx.root, relative);
-    if (fs.existsSync(target)) throw Error("Existing acknowledgement needs recovery");
-    const temporary = target + "." + randomUUID() + ".tmp",
+      target = path.join(ctx.root, relative),
+      pending = target + ".pending",
       data = JSON.stringify({ version: 1, id, token: entry.inboxToken, acknowledged: true });
     if (Buffer.byteLength(data) > JSON_LIMITS.ack)
       throw Error("Acknowledgement exceeds verification policy");
-    const fd = exclusive(ctx, temporary, data, true);
-    let committed = false;
+    // Reserve the commit barrier before creating a readable v1 candidate. It is
+    // deterministic so all readers refuse the candidate until the barrier is gone.
+    // Existing pending/candidate files are never adopted, truncated or cleaned up.
+    if (fs.existsSync(target) || !pendingAbsent(ctx, relative))
+      throw Error("Existing acknowledgement needs recovery");
+    const pendingFd = exclusive(ctx, pending, data, true);
+    let targetFd, committed = false;
     try {
+      const pendingStat = fsIdentity.fstatSync(pendingFd);
+      const directoryStat = fsIdentity.lstatSync(directory);
+      const verify = () => {
+        check(ctx);
+        const currentDirectory = fsIdentity.lstatSync(directory),
+          currentPending = fsIdentity.lstatSync(pending);
+        if (currentDirectory.isSymbolicLink() || !same(stat, currentDirectory) ||
+            !same(directoryStat, currentDirectory) ||
+            path.relative(path.join(ctx.canonical, ".recovery-acks"), fs.realpathSync(directory)) ||
+            currentPending.isSymbolicLink() || currentPending.nlink !== 1 ||
+            !same(pendingStat, currentPending) || currentPending.size !== pendingStat.size ||
+            currentPending.mtimeMs !== pendingStat.mtimeMs || currentPending.ctimeMs !== pendingStat.ctimeMs)
+          throw Error("Acknowledgement reservation changed");
+      };
+      verify();
+      // O_EXCL inside exclusive() is the destination race guard, not existsSync.
+      targetFd = exclusive(ctx, target, data, true);
+      const targetStat = fsIdentity.fstatSync(targetFd);
+      const candidate = artifact(ctx, relative, "ack"),
+        staged = artifact(ctx, relative + ".pending", "ack");
+      if (!candidate.safe || !candidate.bytes?.equals(Buffer.from(data)) ||
+          !staged.safe || !staged.bytes?.equals(Buffer.from(data)))
+        throw Error("Acknowledgement publication could not be verified");
       const latest = collect().items.find((i) => i.entry.id === id);
       if (!latest || latest.entry.inboxToken !== entry.inboxToken)
         throw Error("Inbox artifacts changed; acknowledgement not published");
-      const opened = fsIdentity.fstatSync(fd),
-        staged = fsIdentity.lstatSync(temporary);
-      if (staged.isSymbolicLink() || !same(staged, opened) || staged.nlink !== 1)
-        throw Error("Acknowledgement staging identity changed");
-      fs.linkSync(temporary, target);
+      verify();
       const published = fsIdentity.lstatSync(target);
-      if (published.isSymbolicLink() || !same(published, opened) || published.nlink !== 2)
+      if (published.isSymbolicLink() || published.nlink !== 1 || !same(targetStat, published) ||
+          published.size !== candidate.stat.size || published.mtimeMs !== candidate.stat.mtimeMs ||
+          published.ctimeMs !== candidate.stat.ctimeMs)
         throw Error("Acknowledgement publication identity changed");
-      check(ctx);
-      // Readers reject the two-link staging state. Removing the staging link
-      // commits the verified, fsynced acknowledgement; no fallible reads follow.
-      fs.unlinkSync(temporary);
+      // Commit: until this atomic unlink succeeds, even a complete candidate
+      // remains unacknowledged. No later verification or cleanup may report failure.
+      fs.unlinkSync(pending);
       committed = true;
     } finally {
-      try {
-        fs.closeSync(fd);
-      } catch (error) {
-        if (!committed) throw error;
+      let closeError;
+      for (const fd of [targetFd, pendingFd]) {
+        if (fd === undefined) continue;
+        try { fs.closeSync(fd); } catch (error) { closeError ??= error; }
       }
+      if (!committed && closeError) throw closeError;
     }
   }
+
   function open(id) {
     const { ctx, items } = collect(),
       item = items.find((i) => i.entry.id === id);

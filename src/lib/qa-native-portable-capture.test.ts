@@ -363,6 +363,7 @@ it.each([
   "residual-setup",
   "foreign-history",
   "damaged-ack",
+  "pending-ack",
 ])("strict inventory refuses %s without repair/filtering", async (kind) => {
   const f = await fixture();
   try {
@@ -386,6 +387,18 @@ it.each([
               acknowledged: true,
             }),
       );
+    }
+    if (kind === "pending-ack") {
+      const nativeFs: typeof import("node:fs") = require("node:fs");
+      const ack = f.h.native.inboxStore.save("pending.pdf", "invalid-pdf", new Uint8Array([9, 1]))!;
+      const unlink = nativeFs.unlinkSync;
+      const denied = vi.spyOn(nativeFs, "unlinkSync").mockImplementation((file) => {
+        if (String(file).endsWith(".json.pending")) throw Error("SYNTHETIC commit denied");
+        return unlink(file);
+      });
+      try { expect(() => f.h.native.inboxStore.review(ack.id, ack.inboxToken)).toThrow(); }
+      finally { denied.mockRestore(); }
+      expect(f.h.native.inboxStore.list().some((entry) => typeof entry === "object" && entry !== null && "id" in entry && entry.id === ack.id)).toBe(true);
     }
     if (kind === "unknown-catalog")
       fs.writeFileSync(path.join(f.library, ".catalog", "unknown.tmp"), "unfinished");
@@ -1146,3 +1159,34 @@ it.each([false, true])(
     }
   },
 );
+
+it.each(["queued", "committed"])("Inbox acknowledgement requester revocation at %s respects its commit boundary", async (phase) => {
+  const f = await fixture();
+  try {
+    const entry = f.h.native.inboxStore.save("revocation.pdf", "invalid-pdf", new Uint8Array([8, 2]))!;
+    const nativeFs: typeof import("node:fs") = require("node:fs");
+    const unlink = nativeFs.unlinkSync;
+    let committed = false;
+    const commit = vi.spyOn(nativeFs, "unlinkSync").mockImplementation((file) => {
+      const result = unlink(file);
+      if (String(file).endsWith(".json.pending")) {
+        committed = true;
+        if (phase === "committed") f.h.revoke();
+      }
+      return result;
+    });
+    try {
+      const operation = f.h.bridge.reviewFailedImport(entry.id, entry.inboxToken);
+      if (phase === "queued") {
+        f.h.revoke();
+        await expect(operation).rejects.toThrow(/requester changed/);
+        expect(committed).toBe(false);
+        expect(f.h.native.inboxStore.list().some((item) => typeof item === "object" && item !== null && "id" in item && item.id === entry.id)).toBe(true);
+      } else {
+        await expect(operation).resolves.toBeUndefined();
+        expect(committed).toBe(true);
+        expect(f.h.native.inboxStore.list()).toEqual([]);
+      }
+    } finally { commit.mockRestore(); }
+  } finally { await f.close(); }
+});

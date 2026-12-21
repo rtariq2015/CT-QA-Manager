@@ -88,6 +88,10 @@ export function usePdfIdentification(onRescan?: () => void) {
     setNotice("");
     let prepared: PreparedPdf | undefined;
     try {
+      if (current.current.importLocalPdf) {
+        const report = await current.current.importLocalPdf(file, binding);
+        return { report, cached: false, readMs: 0, saved: true };
+      }
       prepared = await prepareQaPdf(file, actions(), sourceKey, binding);
       if (!alive.current) return null;
       const candidate = await inspectPreparedPdf(prepared, current.current.latestReports());

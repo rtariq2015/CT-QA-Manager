@@ -33,9 +33,9 @@ function validReport(report) {
     (report.extractionNotes === undefined || (Array.isArray(report.extractionNotes) && report.extractionNotes.every((note) => typeof note === "string")));
 }
 
-function createCatalog(libraryRoot) {
+function createCatalog(libraryRoot, persistence = () => null) {
   const directory = () => path.join(libraryRoot(), ".catalog");
-  let records;
+  let records, loadedStorage, loadedGeneration;
   const loadedBytes = new Map();
   // Lookup only: every match is re-read from `records` and verified before use.
   const bySource = new Map(),
@@ -66,25 +66,24 @@ function createCatalog(libraryRoot) {
   }
 
   function load() {
+    const storage = persistence(), generation = storage?.generation();
+    if (records && (storage !== loadedStorage || generation !== loadedGeneration)) {
+      records = undefined; loadedBytes.clear(); bySource.clear(); byScope.clear(); byDigest.clear(); damaged = false;
+    }
     if (records) return records;
     const found = new Map();
-    if (fs.existsSync(directory())) {
-      for (const entry of fs.readdirSync(directory(), { withFileTypes: true })) {
-        if (!entry.isFile() || !validKey.test(entry.name.slice(0, -5)) || !entry.name.endsWith(".json")) continue;
-        try {
-          const raw = fs.readFileSync(path.join(directory(), entry.name));
-          const item = JSON.parse(raw);
-          if (item.version !== 1 || !validReport(item.report) || typeof item.path !== "string" ||
-              entry.name !== `${hash(item.report.id)}.json`) {damaged=true;continue;}
-          const key = hash(item.report.id);
-          found.set(key, item);
-          loadedBytes.set(entry.name, raw);
-          indexRecord(key, item);
-        } catch { damaged=true; /* retain files; native startup barrier reports the recovery failure */ }
-      }
+    const artifacts = storage ? storage.entries() : fs.existsSync(directory())
+      ? fs.readdirSync(directory(), { withFileTypes: true }).filter(e => e.isFile()).map(e => ({ name: e.name, bytes: () => fs.readFileSync(path.join(directory(), e.name)) })) : [];
+    for (const artifact of artifacts) {
+      if (!validKey.test(artifact.name.slice(0, -5)) || !artifact.name.endsWith(".json")) continue;
+      try {
+        const raw = typeof artifact.bytes === "function" ? artifact.bytes() : artifact.bytes;
+        const item = JSON.parse(raw);
+        if (item.version !== 1 || !validReport(item.report) || typeof item.path !== "string" || artifact.name !== `${hash(item.report.id)}.json`) { damaged = true; continue; }
+        const key = hash(item.report.id); found.set(key, item); loadedBytes.set(artifact.name, raw); indexRecord(key, item);
+      } catch { damaged = true; }
     }
-    records = found;
-    return records;
+    loadedStorage = storage; loadedGeneration = generation; records = found; return records;
   }
 
   function localPdf(record) {
@@ -118,14 +117,17 @@ function createCatalog(libraryRoot) {
       scopedSources:[...new Set([...(previous?.scopedSources??[]),...(binding?.sourceId&&source?[hash(JSON.stringify([binding.sourceId,binding.unitId,binding.bindingRevision,source]))]:[])])],
       path: path.relative(libraryRoot(), target), digest, sources,
     };
-    fs.mkdirSync(directory(), { recursive: true });
-    const temporary = path.join(directory(), `${randomUUID()}.tmp`);
-    try {
-      fs.writeFileSync(temporary, JSON.stringify(entry), { flag: "wx" });
-      fs.renameSync(temporary, path.join(directory(), `${key}.json`));
-    } finally {
-      fs.rmSync(temporary, { force: true });
+    const storage = persistence();
+    if (storage) storage.put(key, entry);
+    else {
+      fs.mkdirSync(directory(), { recursive: true });
+      const temporary = path.join(directory(), `${randomUUID()}.tmp`);
+      try {
+        fs.writeFileSync(temporary, JSON.stringify(entry), { flag: "wx" });
+        fs.renameSync(temporary, path.join(directory(), `${key}.json`));
+      } finally { fs.rmSync(temporary, { force: true }); }
     }
+    loadedStorage = storage; loadedGeneration = storage?.generation();
     if (previous) unindexRecord(key, previous);
     indexRecord(key, entry);
     index.set(key, entry);

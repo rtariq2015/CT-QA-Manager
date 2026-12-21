@@ -50,6 +50,7 @@ function createQaState({
   hasLibrary = () => false,
   beforeCreate = () => {},
   libraryDirectory = () => path.join(path.resolve(programRoot), "QA Library"),
+  database,
 }) {
   const place = locations(programRoot);
   function project(values) {
@@ -216,6 +217,7 @@ function createQaState({
       fail("QA_STATE_PENDING");
   }
   function read() {
+    if (database) return database.read();
     if (!fs.existsSync(place.state)) return null;
     directory();
     if (!fs.existsSync(place.file)) return null;
@@ -259,6 +261,7 @@ function createQaState({
     };
   }
   function write(doc, expected) {
+    if (database) return database.write(doc, expected);
     const before = read();
     if (JSON.stringify(before?.token ?? null) !== JSON.stringify(expected))
       fail("QA_STATE_CONFLICT");
@@ -371,6 +374,7 @@ function createQaState({
       return write({ version: 1, rootId: randomUUID(), revision: 1, values: project({}) }, null);
     },
     bootstrap(legacy) {
+      database?.beforeBootstrap(legacy);
       if (
         legacy !== undefined &&
         (!legacy ||

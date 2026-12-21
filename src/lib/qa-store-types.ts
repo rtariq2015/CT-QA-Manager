@@ -10,6 +10,8 @@ export type Schedule = Pick<Config, "days" | "dueDay">;
 
 /** What every page can read and do through `useQa()`. */
 export interface Store {
+  /** Explicit test-only data-source import boundary; absent in the normal provider. */
+  importLocalPdf?: (file: File, binding?: import("./qa-identity").ImportBinding) => Promise<Report>;
   config: UnitConfig;
   capturePortableSnapshot: (options?: {
     signal?: AbortSignal;

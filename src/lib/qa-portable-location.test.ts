@@ -23,7 +23,9 @@ const { createCatalog } = require("../../electron/catalog.cjs");
 const roots: string[] = [];
 const hash = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 const wrapper = ({ children }: { children: ReactNode }) => createElement(QaProvider, { children });
-afterEach(() => {
+const shutdowns: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const shutdown of shutdowns.splice(0)) await shutdown();
   cleanup();
   vi.restoreAllMocks();
   pauseImports();
@@ -446,6 +448,18 @@ it("settings preimages default beside target, optional machine destination, refu
   expect(fs.readFileSync(occupied, "utf8")).toBe("sentinel");
 });
 
+function savedDatabaseState(program: string) {
+  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(path.join(program, "QA State", "ctqa.sqlite"), { readOnly: true });
+  try {
+    const row = db.prepare("SELECT document FROM state WHERE id = 1").get();
+    expect(typeof row?.["document"]).toBe("string");
+    return JSON.parse(String(row?.["document"]));
+  } finally {
+    db.close();
+  }
+}
+
 const NO_PROFILE = { values: {}, journalPending: false, cacheKey: null };
 /** Runs the actual main-process startup as a packaged Windows launch, without Electron. */
 async function packagedLaunch({
@@ -462,7 +476,7 @@ async function packagedLaunch({
   fs.mkdirSync(profile, { recursive: true });
   fs.mkdirSync(path.join(appDir, "dist", "client"), { recursive: true });
   fs.writeFileSync(path.join(appDir, "dist", "client", "index.html"), "synthetic");
-  const callbacks = new Map<string, () => void>(),
+  const callbacks = new Map<string, (event?: { preventDefault(): void }) => void>(),
     events: string[] = [];
   const handlers = new Set<string>();
   const quit = vi.fn(),
@@ -481,7 +495,9 @@ async function packagedLaunch({
       setWindowOpenHandler: () => {},
       getURL: () => this.url,
       executeJavaScript: async (code: string) =>
-        code.includes("ctqaPortableEnabled === true") ? true : snapshot,
+        code.includes("ctqaPortableEnabled === true") || code.includes("ctqaPrepareShutdown")
+          ? true
+          : snapshot,
     };
     constructor(options: { show?: boolean }) {
       this.migration = options.show === false;
@@ -549,11 +565,22 @@ async function packagedLaunch({
   // A refusal is reported by the app's own handler, which callers assert through `error`.
   await ready?.catch(() => {});
   await new Promise((resolve) => setTimeout(resolve));
-  return { base, program, profile, callbacks, events, handlers, quit, error, ask, live };
+  let closed = false;
+  async function shutdown() {
+    if (closed) return;
+    closed = true;
+    const calls = quit.mock.calls.length;
+    callbacks.get("before-quit")!({ preventDefault() {} });
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(calls + 1));
+    expect(error).not.toHaveBeenCalled();
+  }
+  if (live.size) shutdowns.push(shutdown);
+  return { base, program, profile, callbacks, events, handlers, quit, error, ask, live, shutdown };
 }
 
 it("actual packaged first-launch callbacks keep the migration window alive until main exists, then preserve normal last-window quit", async () => {
-  const { program, callbacks, events, handlers, quit, error, live } = await packagedLaunch();
+  const { program, callbacks, events, handlers, quit, error, live, shutdown } =
+    await packagedLaunch();
   expect(error).not.toHaveBeenCalled();
   expect(quit).not.toHaveBeenCalled();
   expect(events.indexOf("main-created")).toBeLessThan(events.indexOf("migration-destroyed"));
@@ -572,9 +599,11 @@ it("actual packaged first-launch callbacks keep the migration window alive until
   ])
     expect(handlers.has("ctqa:" + name)).toBe(true);
   expect(typeof callbacks.get("before-quit")).toBe("function");
-  expect(fs.existsSync(path.join(program, "QA State", "qa-state.json"))).toBe(true);
+  expect(fs.existsSync(path.join(program, "QA State", "qa-state.json"))).toBe(false);
   [...live][0]!.destroy();
   expect(quit).toHaveBeenCalledTimes(1);
+  await shutdown();
+  expect(savedDatabaseState(program).revision).toBe(1);
 });
 
 const usedElsewhere = (profile: string) =>
@@ -591,6 +620,13 @@ const earlier = () => ({
 
 it.each([
   ["bound to a deleted folder", NO_PROFILE, usedElsewhere],
+  [
+    "holding an older native journal",
+    NO_PROFILE,
+    (profile: string) => {
+      fs.writeFileSync(path.join(profile, "ctqa-setup-journal.json"), "earlier");
+    },
+  ],
   ["holding settings from an older version", earlier(), () => {}],
   ["holding an interrupted older save", { ...earlier(), journalPending: true }, () => {}],
 ])(
@@ -609,9 +645,9 @@ it.each([
     expect(h.ask.mock.calls[0]![0].detail).toContain("Recycle Bin");
     expect(h.error).not.toHaveBeenCalled();
     expect(h.live.size).toBe(1);
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(h.program, "QA State", "qa-state.json"), "utf8"),
-    );
+    await h.shutdown();
+    const saved = savedDatabaseState(h.program);
+    expect(Object.keys(saved.values).sort()).toEqual([...KEYS].sort());
     expect(Object.values(saved.values).every((value) => value === null)).toBe(true);
     expect(tree(h.profile)).toEqual(before);
     // Once chosen, the same folder opens normally without asking again.
@@ -619,6 +655,8 @@ it.each([
     expect(again.ask).not.toHaveBeenCalled();
     expect(again.error).not.toHaveBeenCalled();
     expect(again.live.size).toBe(1);
+    await again.shutdown();
+    expect(savedDatabaseState(h.program)).toEqual(saved);
   },
 );
 
@@ -662,6 +700,7 @@ it.each([
     expect(h.error.mock.calls[0]![1]).toMatch(/Reason: QA_[A-Z_]+\n/);
     expect(h.live.size).toBe(0);
     expect(fs.existsSync(path.join(h.program, "QA State", "qa-state.json"))).toBe(false);
+    expect(fs.existsSync(path.join(h.program, "QA State", "ctqa.sqlite"))).toBe(false);
   },
 );
 

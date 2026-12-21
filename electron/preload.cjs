@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   loginStatus: (source) => ipcRenderer.invoke("ctqa:loginStatus", source),
   saveCopy: (rel, data, previous, metadata) => ipcRenderer.invoke("ctqa:saveCopy", rel, data, previous, metadata),
   openLibrary: () => ipcRenderer.invoke("ctqa:openLibrary"),
+  recoverLibrary: () => ipcRenderer.invoke("ctqa:recoverLibrary"),
   backupDestination: () => ipcRenderer.invoke("ctqa:backupDestination"),
   chooseBackupDestination: () => ipcRenderer.invoke("ctqa:chooseBackupDestination"),
   disconnectBackupDestination: () => ipcRenderer.invoke("ctqa:disconnectBackupDestination"),

@@ -1,0 +1,74 @@
+name: CT QA SQLite Windows checks
+on:
+  push:
+    branches: [test/ctqa60-win-20261221]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Use canonical temporary folders
+        shell: pwsh
+        run: |
+          node -e 'const fs=require("node:fs");const p=fs.realpathSync(process.env.RUNNER_TEMP);fs.appendFileSync(process.env.GITHUB_ENV,"TEMP="+p+"\nTMP="+p+"\n");'
+      - run: node scripts/check-windows-filesystem.mjs
+      - name: SQLite recovery, migration and Windows paths
+        run: node --test tools/sqlite-integrate/review.test.cjs tools/sqlite-integrate/transfer.test.cjs
+      - name: Independent writer and stored report checks
+        if: '${{ !cancelled() }}'
+        run: node tools/sqlite-integrate/store-check.cjs
+      - name: Prepare dependencies
+        id: deps
+        if: '${{ !cancelled() }}'
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Application suite
+        if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
+        run: npm test
+      - name: Type check
+        if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
+        run: node node_modules/typescript/bin/tsc --noEmit
+      - name: Build disposable Windows package
+        id: package
+        if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
+        run: npm run package:windows
+      - name: Packaged startup, shutdown, database integrity and reopen
+        if: "${{ !cancelled() && steps.package.outcome == 'success' }}"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $PWD 'electron-release/CT QA Manager-win32-x64'
+          $exe = Join-Path $folder 'CT QA Manager.exe'
+          $db = Join-Path $folder 'QA State/ctqa.sqlite'
+          $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
+          $title = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
+          if (!$title -or (Test-Path -LiteralPath $db)) { throw 'Fresh package expected' }
+          $id = $null
+          foreach ($run in 1,2) {
+            $profile = Join-Path $env:RUNNER_TEMP "CTQA synthetic profile $run"
+            $p = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`"" -PassThru
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 60; $i++) {
+                Start-Sleep -Seconds 1
+                $p.Refresh()
+                if ($p.HasExited) { throw 'Early exit' }
+                if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq $title -and (Test-Path -LiteralPath $db)) { $ready = $true; break }
+              }
+              if (!$ready) { throw "Startup timed out. Title $($p.MainWindowTitle)" }
+              if (!$p.CloseMainWindow() -or !$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw 'Shutdown failed' }
+            } finally {
+              if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+            }
+            $current = node -e 'const db=new (require("node:sqlite").DatabaseSync)(process.argv[1],{readOnly:true}); const a=require("node:assert/strict"); a.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok"); a.equal(db.prepare("SELECT COUNT(*) n FROM owner").get().n,0); const doc=JSON.parse(db.prepare("SELECT document FROM state WHERE id=1").get().document); a.ok(doc.rootId); console.log(doc.rootId); db.close()' $db
+            if ($LASTEXITCODE -ne 0 -or !$current -or ($id -and $current -ne $id)) { throw 'Workspace identity or integrity failure' }
+            $id = $current
+            Write-Host "Launch $run closed cleanly with verified SQLite state."
+          }

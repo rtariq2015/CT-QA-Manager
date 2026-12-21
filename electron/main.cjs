@@ -21,7 +21,7 @@ const APP_SCHEME = "ctqa";
 const APP_HOST = "app";
 const APP_URL = `${APP_SCHEME}://${APP_HOST}/`;
 const portable = require("./portable-location.cjs");
-let qaStore, appSession, mainWindow, migrationWindow, qaFailure;
+let qaStore, appSession, mainWindow, migrationWindow, qaFailure, desktopSqlite;
 // Codes only: messages can contain folder paths or report names.
 const failureCode = (error) => error instanceof SyntaxError ? "QA_DATA_UNREADABLE" : /^QA_[A-Z_]+$/.test(error?.message) ? error.message : /^[A-Z][A-Z0-9_]+$/.test(error?.code) ? error.code : "QA_STARTUP_FAILED";
 const programRoot = () => app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData");
@@ -37,9 +37,9 @@ async function getQaStore() {
   if (!qaStore) {
     const schema = await import("./unit-schema.mjs");
     const root = programRoot();
-    qaStore = portable.createQaState({ programRoot: root, schema,
+    qaStore = portable.createQaState({ programRoot: root, schema, database: desktopSqlite?.state,
       nativeText: () => settingsStore.read(), hasLibrary: () => catalog.reports(APP_URL).length > 0, libraryDirectory: libraryRoot,
-      pending: () => fs.existsSync(qaSetupJournalPath()) || (!fs.existsSync(path.join(root, "QA State", "qa-state.json")) && fs.existsSync(path.join(app.getPath("userData"), "ctqa-setup-journal.json"))),
+      pending: () => fs.existsSync(qaSetupJournalPath()) || (!desktopSqlite && !fs.existsSync(path.join(root, "QA State", "qa-state.json")) && fs.existsSync(path.join(app.getPath("userData"), "ctqa-setup-journal.json"))),
       beforeCreate: () => {
         if (!app.isPackaged) return;
         const file = path.join(app.getPath("userData"), "qa-profile-migration.json");
@@ -132,7 +132,7 @@ async function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, "preload.cjs"),
-      ...(app.isPackaged ? { session: appSession, additionalArguments: ["--ctqa-portable"] } : {}),
+      ...((app.isPackaged || desktopSqlite) ? { ...(app.isPackaged ? { session: appSession } : {}), additionalArguments: ["--ctqa-portable"] } : {}),
     },
   });
 
@@ -168,7 +168,7 @@ async function createWindow() {
   win.webContents.on("destroyed", clearFolderScan);
   mainWindow = win;
   win.on("close", (event) => { if (app.isPackaged && !captureShutdownComplete) { event.preventDefault(); app.quit(); } });
-  if (app.isPackaged) {
+  if (app.isPackaged || desktopSqlite) {
     await win.loadURL(`${APP_URL}qa-bootstrap`);
     if (!(await win.webContents.executeJavaScript("window.ctqaPortableEnabled === true"))) throw new Error("QA_BOOTSTRAP_FAILED");
   }
@@ -187,7 +187,7 @@ const setupGuarded = new Set([
   "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
   "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder",
   "ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport",
-  "ctqa:writeOffsiteBackup", "ctqa:openLibrary", "ctqa:saveLogin",
+  "ctqa:writeOffsiteBackup", "ctqa:recoverLibrary", "ctqa:openLibrary", "ctqa:saveLogin",
   "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
 ]);
 // Opening a scanner folder writes nothing and can wait for a network folder to time out. The
@@ -217,7 +217,10 @@ function handleAppMessage(channel, handler) {
       if (offsiteWrite && archiveWrites.has(channel)) await offsiteWrite.catch(() => {});
       requester.check();
       const result = await handler(event, ...args);
-      requester.check();
+      // This void acknowledgement has already crossed its durable commit point.
+      // A later requester invalidation must not report that commit as failed.
+      // Authentication/admission checks above still run before the write.
+      if (channel !== "ctqa:reviewFailedImport") requester.check();
       return result;
       },
       { alongside: folderOpening.has(channel) },
@@ -271,7 +274,7 @@ const settingsStore = require("./settings-store.cjs").createSettingsStore(
       known.set(real, source);
     }
   },
-  app.isPackaged ? { preimageDirectory: () => path.join(app.getPath("userData"), "QA Settings Preimages", portable.locations(programRoot()).cacheKey) } : {},
+  { ...(app.isPackaged ? { preimageDirectory: () => path.join(app.getPath("userData"), "QA Settings Preimages", portable.locations(programRoot()).cacheKey) } : {}), persistence: () => desktopSqlite?.native ?? null },
 );
 handleAppMessage("ctqa:readSettings", () => settingsStore.read());
 handleAppMessage("ctqa:saveSettings", (_event, json) => settingsStore.write(json, settingsStore.read()));
@@ -564,7 +567,7 @@ handleAppMessage("ctqa:endFolderScan", (event, id) => {
 const libraryRoot = () => app.isPackaged
   ? path.join(path.dirname(process.execPath), "QA Library")
   : path.join(app.getPath("userData"), "QA Library");
-const catalog = createCatalog(libraryRoot);
+const catalog = createCatalog(libraryRoot, () => desktopSqlite?.catalog ?? null);
 folderPicker = require("./folder-picker.cjs").createFolderPicker({
   journalPath: qaSetupJournalPath,
   picker: async () => {
@@ -611,7 +614,7 @@ handleAppMessage("ctqa:chooseBackupDestination", async (event) => {
   try { current = savedBackupDestination(); }
   catch { /* The picker can replace unreadable destination settings. */ }
   const selection = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
-    title: "Choose where Google Drive should save the backup",
+    title: "Choose a private backup folder outside the program folder",
     defaultPath: current ?? app.getPath("home"),
     buttonLabel: "Use as backup destination",
     properties: ["openDirectory", "createDirectory"],
@@ -634,13 +637,40 @@ handleAppMessage("ctqa:disconnectBackupDestination", () => {
   if (offsiteWrite) throw new Error("Wait for the current backup to finish.");
   fs.rmSync(offsiteConfig(), { force: true });
 });
+async function recoverLibrary(source) {
+  if (!source) {
+    const chosen = await dialog.showOpenDialog({
+      title: "Choose a closed 5.9.15 program folder or a verified CT QA backup",
+      properties: ["openDirectory"],
+    });
+    if (chosen.canceled) return null;
+    source = chosen.filePaths[0];
+  }
+  const output = await dialog.showOpenDialog({
+    title: "Choose where to create a separate library. Existing files will stay in place.",
+    properties: ["openDirectory", "createDirectory"],
+    buttonLabel: "Create separate copy",
+  });
+  if (output.canceled) return null;
+  const destination = fs.realpathSync(output.filePaths[0]);
+  for (const dir of [libraryRoot(), path.join(programRoot(), "QA State")]) {
+    const rel = path.relative(dir, destination);
+    if (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep))
+      throw Error("Choose a location outside the active library and state folders.");
+  }
+  return require("./library-transfer.cjs").recover(source, destination, await import("./unit-schema.mjs"));
+}
+handleAppMessage("ctqa:recoverLibrary", () => recoverLibrary());
 handleAppMessage("ctqa:writeOffsiteBackup", async (_event, settings) => {
   if (offsiteWrite) throw new Error("A backup is already running.");
   if (settings !== undefined && typeof settings !== "string") throw new Error("Invalid backup settings.");
   const destination = savedBackupDestination();
   if (!destination) throw new Error("Choose a backup folder first.");
   fs.mkdirSync(libraryRoot(), { recursive: true });
-  offsiteWrite = writeOffsiteBackup(destination, libraryRoot(), settings);
+  const schema = await import("./unit-schema.mjs");
+  offsiteWrite = desktopSqlite && settings !== undefined
+    ? require("./library-transfer.cjs").backup(programRoot(), destination, schema, desktopSqlite)
+    : writeOffsiteBackup(destination, libraryRoot(), settings);
   try {
     return await offsiteWrite;
   } finally {
@@ -739,7 +769,8 @@ handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata)
     let target = destination;
     for (let suffix = 2; ; suffix++) {
       try {
-        fs.writeFileSync(target, buf, { flag: "wx" });
+        const fd = fs.openSync(target, "wx", 0o600);
+        try { fs.writeFileSync(fd, buf); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
         break;
       } catch (err) {
         if (err.code !== "EEXIST") throw err;
@@ -846,7 +877,7 @@ async function confirmEmptyStart() {
     type: "question",
     title: "CT QA Manager",
     message: "This copy has no saved reports or settings",
-    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder, or copy QA Library, QA State and Settings.json from it into this folder. If it has no QA State folder, keep using the earlier folder. If it was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
+    detail: "CT QA Manager was used on this PC before. Its reports and settings are saved inside that earlier program folder, not in this one.\n\nTo keep using them, choose Close. Then open the earlier folder with its original version of CT QA Manager. If it was deleted, check the Recycle Bin.\n\nStarting with an empty library does not change the earlier folder.",
     buttons: ["Start with an empty library", "Close"],
     defaultId: 1,
     cancelId: 1,
@@ -861,30 +892,59 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  const schema = await import("./unit-schema.mjs");
   protocol.handle(APP_SCHEME, serveApp);
-  if (app.isPackaged) {
-    const store = await getQaStore();
-    const cache = profileCache();
-    if (!store.read()) {
+  if (app.isPackaged && fs.existsSync(settingsPath()) &&
+      fs.existsSync(path.join(programRoot(), "QA State", "qa-state.json")) &&
+      !fs.existsSync(path.join(programRoot(), "QA State", "ctqa.sqlite"))) {
+    const choice = await dialog.showMessageBox({
+      type: "question", title: "CT QA Manager", message: "Create a separate 6.0 library?",
+      detail: "Close the older program first. This will make a verified backup and a separate converted copy. The original folder stays unchanged. Choose a private location with room for both copies.",
+      buttons: ["Create separate copy", "Close"], defaultId: 1, cancelId: 1,
+    });
+    if (choice.response === 0) {
+      const result = await recoverLibrary(programRoot());
+      if (result) await dialog.showMessageBox({
+        type: "info", message: "Verified " + result.reports + " reports",
+        detail: "Copy QA Library and QA State together from " + result.target + " into a fresh, unopened 6.0 program folder. Never replace an existing library. Backup saved in " + result.backup,
+      });
+    }
+    app.quit();
+    return;
+  }
+  // SQLite seeds a document on creation. Check the old profile first so that
+  // choosing Close leaves a fresh program folder completely untouched.
+  if (app.isPackaged && !fs.existsSync(settingsPath())) {
+    const empty = (dir) => !fs.existsSync(dir) ||
+      (!fs.lstatSync(dir).isSymbolicLink() && fs.readdirSync(dir).length === 0);
+    if (empty(path.join(programRoot(), "QA State")) && empty(libraryRoot())) {
       migrationWindow = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.defaultSession } });
       await migrationWindow.loadURL(`${APP_URL}qa-bootstrap`);
       const snapshot = await migrationWindow.webContents.executeJavaScript(`(() => { const values = {}; for (const key of ${JSON.stringify(portable.KEYS)}) values[key] = localStorage.getItem(key); return {values, journalPending: Boolean(localStorage.getItem("qa-settings-preimage-v2")), cacheKey: localStorage.getItem("qa-portable-cache-root")}; })()`);
-      // A blank folder at a path used before was replaced, even when its profile still matches.
-      let replaced = store.blank() && fs.existsSync(cache);
-      if (!replaced) {
-        try { store.bootstrap(snapshot); }
-        catch (error) {
-          // Filesystem errors, and any folder holding saved work, still stop here.
-          if (error.code || !store.blank()) throw error;
-          replaced = true;
+      const profile = app.getPath("userData");
+      const priorUse = fs.existsSync(profileCache()) ||
+        fs.existsSync(path.join(profile, "qa-profile-migration.json")) ||
+        fs.existsSync(path.join(profile, "ctqa-setup-journal.json")) ||
+        snapshot.journalPending || snapshot.cacheKey !== null ||
+        Object.values(snapshot.values).some((value) => value !== null);
+      if (priorUse) {
+        if (!(await confirmEmptyStart())) {
+          migrationWindow.destroy();
+          migrationWindow = undefined;
+          app.quit();
+          return;
         }
-      }
-      if (replaced) {
-        if (!(await confirmEmptyStart())) { migrationWindow.destroy(); migrationWindow = undefined; app.quit(); return; }
         setAsideCache();
-        store.startEmpty();
       }
     }
+  }
+  // The normal app window requires SQLite. Never fall back to JSON.
+  desktopSqlite = require("./sqlite-store.cjs").createSqliteStore({ programRoot: programRoot(), libraryRoot: libraryRoot(), schema });
+  qaStore = undefined;
+  if (app.isPackaged) {
+    const store = await getQaStore();
+    if (!store.read()) throw new Error("QA_SQLITE_STATE_MISSING");
+    const cache = profileCache();
     fs.mkdirSync(cache, { recursive: true });
     appSession = session.fromPath(cache);
     appSession.protocol.handle(APP_SCHEME, serveApp);
@@ -914,12 +974,13 @@ app.on("before-quit", (event) => {
   if (captureShutdownPending) return;
   captureShutdownPending = true;
   void nativeCapture.shutdown().then(async () => {
-    if (app.isPackaged && mainWindow && !mainWindow.isDestroyed()) {
+    if ((app.isPackaged || desktopSqlite) && mainWindow && !mainWindow.isDestroyed()) {
       const flushed = await mainWindow.webContents.executeJavaScript("window.ctqaPrepareShutdown ? window.ctqaPrepareShutdown() : window.ctqaFlushPortableState?.()");
       if (flushed !== true) throw new Error("QA_STATE_SHUTDOWN_PENDING");
       await nativeWrites.drain();
       folderPicker.assertAvailable();
     }
+    desktopSqlite?.close();
     captureShutdownComplete = true;
     app.quit();
   }).catch(() => {
