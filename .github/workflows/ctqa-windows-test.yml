@@ -39,6 +39,10 @@ jobs:
         id: package
         if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
         run: npm run package:windows
+      - name: Populated Windows app and removable filesystem tests
+        if: "${{ !cancelled() && steps.package.outcome == 'success' }}"
+        shell: pwsh
+        run: ./tools/sqlite-integrate/portable-windows.ps1
       - name: Packaged startup, shutdown, database integrity and reopen
         if: "${{ !cancelled() && steps.package.outcome == 'success' }}"
         shell: pwsh

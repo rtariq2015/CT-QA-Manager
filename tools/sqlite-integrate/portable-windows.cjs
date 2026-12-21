@@ -1,0 +1,215 @@
+"use strict";
+const fs = require("node:fs"),
+  path = require("node:path"),
+  assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { DatabaseSync } = require("node:sqlite");
+const { setTimeout: delay } = require("node:timers/promises");
+const { createCatalog } = require("../../electron/catalog.cjs");
+const { createQaState } = require("../../electron/portable-location.cjs");
+const { recover } = require("../../electron/library-transfer.cjs");
+const seed = require("../sqlite-phase4/synthetic-seed.json");
+assert.equal(seed.synthetic, true);
+const [action, base, folder, param] = process.argv.slice(2);
+assert.ok(path.basename(base).startsWith("ctqa-portable-"));
+const hash = (b) => createHash("sha256").update(b).digest("hex");
+const expected = path.join(base, "expected.json");
+async function prepare() {
+  const schema = await import("../../electron/unit-schema.mjs");
+  const old = path.join(base, "legacy"),
+    library = path.join(old, "QA Library");
+  fs.mkdirSync(old);
+  const config = schema.validateConfig({
+    ...seed.snapshot.config,
+    sources: [],
+    assignments: {},
+    identifierMappings: [],
+  });
+  const native = schema.toSettingsJson(config);
+  fs.writeFileSync(path.join(old, "Settings.json"), native, { flag: "wx" });
+  const cat = createCatalog(() => library);
+  const files = [];
+  for (const [i, unit] of config.units.entries()) {
+    for (let day = 1; day <= 10; day++) {
+      const serial = "SYNTH-" + String(i).padStart(2, "0");
+      const date = "2026-12-" + String(day).padStart(2, "0");
+      const report = structuredClone(seed.incoming.report);
+      const original = Buffer.from(seed.incoming.document.base64, "base64");
+      const bytes = Buffer.from(
+        original.toString("latin1").replaceAll("SYNTH-P3", serial).replaceAll(report.date, date),
+        "latin1",
+      );
+      assert.equal(original.length, bytes.length);
+      const digest = hash(bytes),
+        name = date + ".pdf";
+      Object.assign(report, {
+        date,
+        fileName: name,
+        id: "report-v2-" + digest,
+        contentDigest: digest,
+        parserRevision: 2,
+      });
+      Object.assign(report.identity, { unitId: unit.id, archiveRoot: unit.archiveRoot });
+      report.identity.printed[0].value = serial;
+      const rel = path.join(unit.archiveRoot, "2026", "12", "Other", name);
+      const target = path.join(library, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, bytes, { flag: "wx" });
+      cat.save({ reportId: report.id, report, target, bytes });
+      files.push({ id: report.id, digest, rel, unit: unit.id });
+    }
+  }
+  assert.equal(new Set(files.map((f) => f.digest)).size, 120);
+  const id = files[0].id;
+  const values = {
+    "qa-settings": JSON.stringify(config),
+    "qa-filings": JSON.stringify({ [id]: "Monthly" }),
+    "qa-filing-history-v1": JSON.stringify({
+      version: 1,
+      coverage: "available-since-upgrade",
+      entries: [{ id, type: "Monthly", at: 1 }],
+    }),
+  };
+  createQaState({ programRoot: old, schema, nativeText: () => native }).bootstrap({
+    values,
+    cacheKey: null,
+    journalPending: false,
+  });
+  const converted = await recover(old, base, schema);
+  assert.equal(converted.reports, 120);
+  for (const name of ["QA State", "QA Library"])
+    fs.cpSync(path.join(converted.target, name), path.join(folder, name), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+    });
+  const db = new DatabaseSync(path.join(folder, "QA State", "ctqa.sqlite"), { readOnly: true });
+  const rootId = JSON.parse(db.prepare("SELECT document FROM state").get().document).rootId;
+  db.close();
+  fs.writeFileSync(expected, JSON.stringify({ files, rootId, units: config.units }), {
+    flag: "wx",
+  });
+  console.log("Migrated 120 distinct synthetic reports across 12 scanners");
+}
+function verify() {
+  const ref = JSON.parse(fs.readFileSync(expected));
+  const db = new DatabaseSync(path.join(folder, "QA State", "ctqa.sqlite"), { readOnly: true });
+  try {
+    assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    assert.equal(db.prepare("SELECT count(*) n FROM owner").get().n, 0);
+    const doc = JSON.parse(db.prepare("SELECT document FROM state").get().document);
+    assert.equal(doc.rootId, ref.rootId);
+    assert.deepEqual(JSON.parse(doc.values["qa-settings"]).units, ref.units);
+    const filed = param === "filed";
+    assert.deepEqual(
+      JSON.parse(doc.values["qa-filings"]),
+      filed ? { [ref.files[0].id]: "Monthly" } : {},
+    );
+    assert.equal(JSON.parse(doc.values["qa-filing-history-v1"]).entries.length, filed ? 1 : 0);
+    const rows = new Map(
+      db
+        .prepare("SELECT report_id,payload FROM catalog")
+        .all()
+        .map((r) => [r.report_id, JSON.parse(r.payload)]),
+    );
+    assert.equal(rows.size, 120);
+    for (const f of ref.files) {
+      const item = rows.get(f.id);
+      assert.equal(item.report.identity.unitId, f.unit);
+      assert.equal(item.report.printedStatus, "NOT OK");
+      assert.deepEqual(item.report.measurements, seed.incoming.report.measurements);
+      assert.equal(item.digest, f.digest);
+      assert.equal(path.normalize(item.path), f.rel);
+      assert.equal(hash(fs.readFileSync(path.join(folder, "QA Library", f.rel))), f.digest);
+    }
+    console.log(
+      "Verified integrity, clean shutdown, stable identity, 12 scanners, 120 report rows, printed limits and exact PDF bytes. Filing:",
+      param,
+    );
+  } finally {
+    db.close();
+  }
+}
+async function exercise() {
+  const port = Number(param);
+  assert.ok(port > 0 && port < 65536);
+  const endpoint = "http://127.0.0.1:" + port;
+  let page;
+  for (let i = 0; i < 60 && !page; i++) {
+    const pages = await fetch(endpoint + "/json/list", { signal: AbortSignal.timeout(1000) })
+      .then((r) => r.json())
+      .catch(() => []);
+    page = pages.find((p) => p.type === "page" && p.url.startsWith("ctqa://app/#/"));
+    if (!page) await delay(500);
+  }
+  assert.ok(page, "No app page");
+  assert.equal(new URL(page.webSocketDebuggerUrl).host, "127.0.0.1:" + port);
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  const timer = setTimeout(() => {
+    console.error("App UI timeout");
+    process.exit(1);
+  }, 45000);
+  try {
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = reject;
+    });
+    let id = 0;
+    function evaluate(expression) {
+      return new Promise((resolve, reject) => {
+        ws.onmessage = (e) => {
+          const msg = JSON.parse(e.data);
+          if (msg.id !== id) return;
+          if (msg.error || msg.result.exceptionDetails)
+            return reject(Error(JSON.stringify(msg.error || msg.result.exceptionDetails)));
+          resolve(msg.result.result.value);
+        };
+        ws.send(
+          JSON.stringify({
+            id: ++id,
+            method: "Runtime.evaluate",
+            params: { expression, awaitPromise: true, returnByValue: true },
+          }),
+        );
+      });
+    }
+    async function until(expr) {
+      for (let i = 0; i < 80; i++) {
+        if (await evaluate(expr)) return;
+        await delay(250);
+      }
+      console.error(await evaluate("document.body.innerText.slice(0,700)"));
+      throw Error("UI did not settle: " + expr);
+    }
+    await until(
+      "window.ctqaPortableEnabled && document.body.innerText.includes('Synthetic scanner 0')",
+    );
+    assert.equal(await evaluate("window.ctqaDesktop.listCatalog().then(rows=>rows.length)"), 120);
+    await evaluate("location.hash='#/review'");
+    await until("document.body.innerText.toLowerCase().includes('printed not ok')");
+    const button =
+      "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Undo last filing')";
+    if (action === "undo") {
+      await until("Boolean((" + button + ")&&!(" + button + ").disabled)");
+      await evaluate("(" + button + ").click()");
+    }
+    await until(
+      "!(" +
+        button +
+        ") && JSON.parse(localStorage.getItem('qa-filing-history-v1')).entries.length===0",
+    );
+    console.log("Packaged Review showed synthetic NOT OK reports. Verified", action);
+  } finally {
+    clearTimeout(timer);
+    ws.close();
+  }
+}
+(async () => {
+  if (action === "prepare") await prepare();
+  else if (action === "verify") verify();
+  else if (["undo", "reopen"].includes(action)) await exercise();
+  else throw Error("Unexpected test action");
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
