@@ -323,7 +323,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     log(
       bad || unsaved || unidentified ? "warning" : "success",
       "folder",
-      `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${unidentified} without a chosen scanner, ${summary.queuedForReview} for review, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
+      `Finished "${folder}": ${ok} read, ${unchanged} unchanged, ${bad} failed, ${skipped} empty, ${unidentified} without a chosen scanner, ${summary.queuedForReview} ${summary.queuedForReview === 1 ? "report" : "reports"} for review, ${summary.duplicateReads ?? 0} ${summary.duplicateReads === 1 ? "duplicate" : "duplicates"}, ${summary.cached} cached, ${saved} saved, ${unsaved} archive failures, ${summary.durationMs} ms total`,
     );
     if (placed)
       log(

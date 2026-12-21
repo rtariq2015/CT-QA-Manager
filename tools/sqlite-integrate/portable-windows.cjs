@@ -206,6 +206,33 @@ async function exercise() {
       "JSON.parse(localStorage.getItem('qa-scan-history') || '[]').some(s=>s.found===2 && s.failed===0)",
     );
     assert.equal(await evaluate("window.ctqaDesktop.listCatalog().then(rows=>rows.length)"), 120);
+    if (action === "undo") {
+      const scan = await evaluate("JSON.parse(localStorage.getItem('qa-scan-history')).at(-1)");
+      assert.equal(scan.duplicateReads, 1);
+      assert.equal(scan.queuedForReview, 0);
+      await evaluate("location.hash='#/settings'");
+      const add =
+        "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Add scanner')";
+      await until("Boolean((" + add + ") && !(" + add + ").disabled)");
+      await evaluate("(" + add + ").click()");
+      await until(`!!document.querySelector('[aria-label="Sample QA PDF"]')`);
+      await evaluate(`(()=>{
+        const file=new File([Uint8Array.from(atob(${JSON.stringify(seed.incoming.document.base64)}),c=>c.charCodeAt(0))],"misleading-xcite.pdf",{type:"application/pdf"});
+        const data=new DataTransfer(); data.items.add(file);
+        const input=document.querySelector('[aria-label="Sample QA PDF"]');
+        input.files=data.files;
+        input.dispatchEvent(new Event("change",{bubbles:true}));
+      })()`);
+      await until("document.body.innerText.includes('Detected SOMATOM Drive')");
+      assert.equal(await evaluate("window.ctqaDesktop.listCatalog().then(rows=>rows.length)"), 120);
+      await evaluate(
+        "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Cancel changes').click()",
+      );
+      await until("!document.body.innerText.includes('Unsaved settings changes')");
+      console.log(
+        "Verified local PDF detection without import, draft cancel and distinct scan counts",
+      );
+    }
     await evaluate("location.hash='#/review'");
     await until("document.body.innerText.toLowerCase().includes('printed not ok')");
     const button =

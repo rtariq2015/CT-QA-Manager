@@ -159,6 +159,7 @@ function createQaState({
               "filedForReview",
               "cached",
               "queuedForReview",
+              "duplicateReads",
               "printedNotOk",
               "saved",
               "archiveFailed",
@@ -177,6 +178,7 @@ function createQaState({
                   typeof e !== "object" ||
                   typeof e.at !== "string" ||
                   Object.keys(e).some((k) => !fields.includes(k)) ||
+                  (e.duplicateReads !== undefined && (!Number.isSafeInteger(e.duplicateReads) || e.duplicateReads < 0)) ||
                   !["local", "network", "selected-files", "saved-catalog"].includes(e.source) ||
                   (e.sourceError &&
                     Object.keys(e.sourceError).some((k) => !["code", "nativeCode"].includes(k))),

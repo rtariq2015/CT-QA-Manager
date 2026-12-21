@@ -52,8 +52,8 @@ function Settings() {
         </PageHeader>
       </div>
       <p className="mb-3 text-sm">
-        Add a scanner, then choose its report folders. Connect &amp; Save checks access and keeps
-        your changes.
+        Add a scanner, detect its model from a QA PDF, then choose its report folders. Connect &amp;
+        Save checks access and saves your changes.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">

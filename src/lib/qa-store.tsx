@@ -231,7 +231,10 @@ export function QaProvider({ children }: { children: ReactNode }) {
   const addReport = useCallback(
     (report: Report) => {
       const filed = classifyReport(report);
-      const action = filed.needsReview
+      const reused = reportsRef.current.some((saved) => saved.id === report.id);
+      const action = reused
+        ? `reused existing report${filed.needsReview ? `; review still required: ${reviewReason(filed) ?? "needs a look"}` : `; filed as ${filed.type}`}`
+        : filed.needsReview
         ? `sent to Review: ${reviewReason(filed) ?? "needs a look"}`
         : `${filed.autoFiled ? "auto-filed" : "filed"} as ${filed.type}`;
       log(filed.needsReview ? "warning" : "info", "filing", `${report.fileName} ${action}`);
@@ -240,7 +243,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
       );
       return filed;
     },
-    [classifyReport, setLocalReports],
+    [classifyReport, setLocalReports, reportsRef],
   );
 
   const saveConfig = async (

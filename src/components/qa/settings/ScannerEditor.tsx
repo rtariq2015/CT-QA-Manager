@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useConnection } from "@/components/qa/LiveLog";
 import { Button } from "@/components/ui/button";
@@ -18,11 +19,21 @@ export function ScannerEditor({
 }) {
   const { qa, cfg, editorId, openEditor, addFolder, editUnit, set, setIdentifier } = editor;
   const conn = useConnection();
+  const picker = useRef<HTMLInputElement>(null);
+  const [detected, setDetected] = useState<ScannerId>();
+  const [reading, setReading] = useState(false);
+  const isNew = !qa.config.units.some((old) => old.id === unit.id);
+  const card = useRef<HTMLElement>(null);
+  const expanded = editorId === unit.id;
+  useEffect(() => {
+    if (expanded && isNew) card.current?.scrollIntoView?.({ block: "start" });
+  }, [expanded, isNew]);
   return (
     <section
+      ref={card}
       aria-label={`Scanner ${unit.name}`}
       data-unit-id={unit.id}
-      className="space-y-3 rounded-lg border bg-card p-4"
+      className="scroll-mt-28 space-y-3 rounded-lg border bg-card p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
@@ -43,34 +54,42 @@ export function ScannerEditor({
           Edit {unit.name}
         </Button>
       </div>
-      <div className="space-y-2">
-        {folderRows(cfg.sources, conn.opened)
-          .filter(({ source }) => source.unitId === unit.id)
-          .map((row) => (
-            <FolderEditor
-              key={row.source.id}
-              editor={editor}
-              source={row.source}
-              opened={Boolean(row.opened)}
-              unitName={unit.name}
-            />
-          ))}
-        {unit.provisional && (
-          <p className="text-sm text-warn">
-            Choose and confirm the scanner model in Edit before adding another folder.
-          </p>
-        )}
-        <Button
-          variant="outline"
-          disabled={unit.provisional}
-          onClick={() => {
-            addFolder(unit.id);
-          }}
-        >
-          <span aria-hidden="true">＋</span> Add Folder
-        </Button>
-      </div>
       <div hidden={editorId !== unit.id} className="space-y-3" data-scanner-editor={unit.id}>
+        {isNew && (
+          <div className="rounded-lg bg-muted/50 p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="outline" onClick={() => picker.current?.click()}>
+                {reading ? "Reading PDF…" : "Detect model from PDF"}
+              </Button>
+              <input
+                hidden
+                type="file"
+                ref={picker}
+                aria-label="Sample QA PDF"
+                accept=".pdf,application/pdf"
+                onChange={async (e) => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (!file) return;
+                  setReading(true);
+                  setDetected(await editor.setup.detect(unit.id, file));
+                  setReading(false);
+                }}
+              />
+              <span className="text-sm" role="status">
+                {detected && unit.model === detected
+                  ? "Detected " +
+                    SCANNERS.find((m) => m.id === detected)?.model +
+                    ". Check the model before saving."
+                  : "Choose one QA PDF from this scanner or select its model below."}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The PDF stays on this computer. This step only reads the model. Choose the report
+              folder below to import reports.
+            </p>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="block">
             Scanner name
@@ -86,24 +105,10 @@ export function ScannerEditor({
               className={inp}
               value={unit.model ?? ""}
               disabled={qa.config.units.some((old) => old.id === unit.id && !old.provisional)}
-              onChange={(e) =>
-                set({
-                  units: cfg.units.map((item) =>
-                    item.id === unit.id
-                      ? {
-                          ...item,
-                          model: e.target.value as ScannerId,
-                          provisional: false,
-                        }
-                      : item,
-                  ),
-                  sources: cfg.sources.map((source) =>
-                    source.unitId === unit.id
-                      ? { ...source, scanner: e.target.value as ScannerId }
-                      : source,
-                  ),
-                })
-              }
+              onChange={(e) => {
+                setDetected(undefined);
+                editor.setup.selectModel(unit.id, e.target.value as ScannerId);
+              }}
             >
               <option value="" disabled>
                 Choose model
@@ -137,6 +142,35 @@ export function ScannerEditor({
             </Button>
           </div>
         )}
+      </div>
+      <div className="space-y-2">
+        {folderRows(cfg.sources, conn.opened)
+          .filter(({ source }) => source.unitId === unit.id)
+          .map((row) => (
+            <FolderEditor
+              key={row.source.id}
+              editor={editor}
+              source={row.source}
+              opened={Boolean(row.opened)}
+              unitName={unit.name}
+            />
+          ))}
+        {unit.provisional && (
+          <p className="text-sm text-warn">
+            Choose and confirm the scanner model in Edit before adding another folder.
+          </p>
+        )}
+        <Button
+          variant="outline"
+          disabled={unit.provisional || !unit.model}
+          onClick={() => {
+            addFolder(unit.id);
+          }}
+        >
+          <span aria-hidden="true">＋</span> Add Folder
+        </Button>
+      </div>
+      <div hidden={editorId !== unit.id} className="space-y-3">
         <details className="space-y-2 text-sm">
           <summary>Advanced scanner details</summary>
           <label className="block">

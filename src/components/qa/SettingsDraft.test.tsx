@@ -70,6 +70,7 @@ it("retains rename and schedule when adding and linking until a single global Sa
   change("Monthly due day", "19");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Synthetic second");
+  change("Scanner model", "xcite");
   change("Folder path", "/synthetic/second");
   expect(state.save).not.toHaveBeenCalled();
   const names = screen.getAllByLabelText("Scanner name");
@@ -154,6 +155,7 @@ it("keeps pending edits and allocated IDs across invalid input, failed save and 
   const allocate = vi.spyOn(crypto, "randomUUID");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Pending unit");
+  change("Scanner model", "xcite");
   change("Folder path", "/synthetic/pending");
   const ids = () =>
     Array.from(document.querySelectorAll("[data-unit-id]")).map(
@@ -188,6 +190,7 @@ it("allocates one draft card and refuses an empty name before persistence", asyn
   const allocate = vi.spyOn(crypto, "randomUUID");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", " ");
+  change("Scanner model", "xcite");
   const ids = [...document.querySelectorAll("section[data-unit-id]")].map((node) =>
     node.getAttribute("data-unit-id"),
   );
@@ -372,4 +375,47 @@ it("reopens a drive-letter network folder with its saved account visible until M
   fireEvent.click(screen.getByRole("button", { name: "Network" }));
   expect(screen.getByLabelText("Username")).toHaveValue("synthetic-user");
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("requires a model and stages only the detected model on the new scanner and its folders", async () => {
+  const pdf = await import("@/lib/qa-pdf");
+  const detect = vi
+    .spyOn(pdf, "detectSetupModel")
+    .mockResolvedValueOnce("drive")
+    .mockRejectedValueOnce(Error("ambiguous"));
+  try {
+    render(<Component />);
+    fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
+    const model = screen.getAllByLabelText("Scanner model").at(-1)!;
+    expect(model).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(state.save).not.toHaveBeenCalled();
+    const select = () =>
+      fireEvent.change(screen.getByLabelText("Sample QA PDF"), {
+        target: { files: [new File(["test"], "xcite.pdf")] },
+      });
+    await act(async () => {
+      select();
+    });
+    expect(model).toHaveValue("drive");
+    expect(screen.getByText(/Detected SOMATOM Drive/)).toBeVisible();
+    expect(state.save).not.toHaveBeenCalled();
+    await act(async () => {
+      select();
+    });
+    expect(screen.getByText(/Could not confirm one printed/)).toBeVisible();
+    expect(model).toHaveValue("drive");
+    change("Folder path", "/synthetic/second");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    expect(state.save.mock.calls[0]?.[0]).toMatchObject({
+      units: [{ model: "xcite" }, { model: "drive" }],
+      sources: [{ scanner: "xcite" }, { scanner: "drive" }],
+      assignments: {},
+      identifierMappings: [],
+    });
+  } finally {
+    detect.mockRestore();
+  }
 });

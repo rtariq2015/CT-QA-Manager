@@ -381,6 +381,7 @@ it("commits one coherent Settings draft through the real provider and delayed na
     change("Monthly due day", "19");
     fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
     change("Scanner name", "Second synthetic");
+    change("Scanner model", "xcite");
     const second = (document.querySelectorAll("[data-unit-id]")[1] as HTMLElement).dataset[
       "unitId"
     ]!;

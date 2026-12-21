@@ -21,6 +21,8 @@ export interface ScanSummary {
   automaticallyFiled: Partial<Record<ReportType, number>>;
   filedForReview: number;
   cached: number;
+  /** Repeated report IDs read in this scan; file totals still include these reads. */
+  duplicateReads?: number;
   queuedForReview: number;
   printedNotOk: number;
   saved: number;
@@ -52,9 +54,12 @@ export function clearScanHistory() {
 export function startScan(source: ScanSummary["source"], sourceReadMs = 0, configuredFolder?: number, unchanged = 0) {
   const start = performance.now();
   const timings: number[] = [];
+  const seenReports = new Set<string>();
+  const reviewReports = new Set<string>();
+  const filedReviewReports = new Set<string>();
   const summary: ScanSummary = {
     at: new Date().toISOString(), source, sourceReadMs, durationMs: 0, found: 0, read: 0,
-    failed: 0, empty: 0, automaticallyFiled: {}, filedForReview: 0, cached: 0, queuedForReview: 0, printedNotOk: 0, saved: 0, archiveFailed: 0,
+    failed: 0, empty: 0, automaticallyFiled: {}, filedForReview: 0, cached: 0, duplicateReads: 0, queuedForReview: 0, printedNotOk: 0, saved: 0, archiveFailed: 0,
     readTimingMs: null, readErrors: {}, reviewReasons: {}, reportsByScanner: {},
     ...(unchanged ? { unchanged } : {}),
     ...(configuredFolder === undefined ? {} : { configuredFolder }),
@@ -66,13 +71,19 @@ export function startScan(source: ScanSummary["source"], sourceReadMs = 0, confi
     },
     recordRead({ report, cached, readMs, saved, archiveError }: PdfImportResult) {
       summary.read++;
+      if (seenReports.has(report.id)) summary.duplicateReads = (summary.duplicateReads ?? 0) + 1;
+      seenReports.add(report.id);
       if (report.autoFiled) increment(summary.automaticallyFiled, report.type);
-      if (report.autoFiled && report.needsReview) summary.filedForReview++;
+      if (report.autoFiled && report.needsReview && !filedReviewReports.has(report.id)) {
+        filedReviewReports.add(report.id);
+        summary.filedForReview++;
+      }
       increment(summary.reportsByScanner, report.scanner);
       if (cached) summary.cached++;
       else timings.push(readMs);
       if (report.printedStatus === "NOT OK") summary.printedNotOk++;
-      if (report.needsReview) {
+      if (report.needsReview && !reviewReports.has(report.id)) {
+        reviewReports.add(report.id);
         summary.queuedForReview++;
         increment(summary.reviewReasons, reviewReasonCode(report) ?? "review-required");
       }

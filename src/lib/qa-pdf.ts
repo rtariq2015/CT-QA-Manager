@@ -449,6 +449,20 @@ function splitCells(parts: Part[]): string[] {
   return cells.map((cell) => cell.trim());
 }
 
+/** Preview the printed model only. No cache, import, filing or scanner assignment. */
+export async function detectSetupModel(file: File) {
+  const report = await readInner("preview.pdf", await file.arrayBuffer());
+  const evidence = report.identity?.modelEvidence;
+  if (
+    !evidence?.length ||
+    report.identity?.evidenceIncomplete ||
+    evidence.some((item) => item.model !== report.scanner) ||
+    report.identity?.printed.some((item) => item.model && item.model !== report.scanner)
+  )
+    throw Error("A single printed scanner model is required.");
+  return report.scanner;
+}
+
 async function readInner(filename: string, bytes: ArrayBuffer) {
   const sizeKb = Math.round(bytes.byteLength / 1024);
   const { pdfjs, task, close } = await openPdf(new Uint8Array(bytes));

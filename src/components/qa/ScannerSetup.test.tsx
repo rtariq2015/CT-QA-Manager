@@ -216,6 +216,7 @@ it("browser registers a folderless scanner as metadata only", async () => {
   expect(screen.getByText(/choose its report folders/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Browser Xcite");
+  change("Scanner model", "xcite");
   await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
   await waitFor(() => expect(qa.config.units).toHaveLength(1));
   expect(qa.config.sources[0]?.path).toBe("");

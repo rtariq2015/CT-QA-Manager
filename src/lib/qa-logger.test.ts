@@ -53,9 +53,9 @@ describe("support diagnostics", () => {
       schemaVersion: 2,
       scans: [{
         source: "network", configuredFolder: 2, sourceReadMs: 480, found: 3, read: 2,
-        cached: 1, failed: 1, saved: 1, archiveFailed: 1, queuedForReview: 2,
+        cached: 1, failed: 1, saved: 1, archiveFailed: 1, queuedForReview: 1, duplicateReads: 1,
         reportsByScanner: { drive: 2 }, readTimingMs: { median: 76, p95: 76 },
-        readErrors: { "scanner-unrecognized": 1 }, reviewReasons: { "missing-printed-summary": 2 },
+        readErrors: { "scanner-unrecognized": 1 }, reviewReasons: { "missing-printed-summary": 1 },
       }],
     });
   });

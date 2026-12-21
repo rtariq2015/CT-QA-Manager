@@ -8,7 +8,7 @@ import {
   type SetupDraft,
 } from "@/lib/qa-setup";
 import { reconcileConfig } from "@/lib/qa-identity";
-import type { Report } from "@/lib/qa-data";
+import type { Report, ScannerId } from "@/lib/qa-data";
 
 interface Context {
   draft: SetupDraft;
@@ -45,6 +45,46 @@ export function useScannerSetup(context: Context) {
       );
     const reconciled = reconcileConfig(ctx.current.committed, current.value, ctx.current.reports);
     return parseSettingsJson(buildSettingsJson(reconciled));
+  }
+  function selectModel(id: string, model: ScannerId) {
+    const current = ctx.current.current();
+    if (ctx.current.committed.units.some((u) => u.id === id && !u.provisional)) return;
+    ctx.current.install(
+      editSetupDraft(current, {
+        units: current.value.units.map((u) =>
+          u.id === id ? { ...u, model, provisional: false } : u,
+        ),
+        sources: current.value.sources.map((s) => (s.unitId === id ? { ...s, scanner: model } : s)),
+      }),
+    );
+  }
+  async function detect(id: string, file: File) {
+    if (!ctx.current.reserve()) return;
+    const original = ctx.current.current();
+    try {
+      const { detectSetupModel } = await import("@/lib/qa-pdf");
+      const model = await detectSetupModel(file);
+      if (!alive.current) return;
+      if (
+        original !== ctx.current.current() ||
+        original.conflict ||
+        original.baseToken !== settingsBaseToken(ctx.current.committed) ||
+        ctx.current.committed.units.some((u) => u.id === id)
+      ) {
+        ctx.current.error("Settings changed. Choose the PDF again.");
+        return;
+      }
+      selectModel(id, model);
+      return model;
+    } catch {
+      if (alive.current)
+        ctx.current.error(
+          "Could not confirm one printed scanner model. Try another QA PDF or choose the model manually.",
+        );
+      return undefined;
+    } finally {
+      ctx.current.release();
+    }
   }
   async function choose(sourceId: string) {
     if (!ctx.current.reserve()) return;
@@ -95,5 +135,5 @@ export function useScannerSetup(context: Context) {
       ? [source.id]
       : [],
   );
-  return { choose, target, chosen };
+  return { choose, target, chosen, detect, selectModel };
 }

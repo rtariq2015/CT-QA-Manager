@@ -100,6 +100,9 @@ export function useSettingsEditor() {
   const addScanner = () => {
     if (savingRef.current) return;
     const next = addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local");
+    // No model is confirmed until the user selects one or reads a sample.
+    delete next.value.units.at(-1)!.model;
+    delete next.value.sources.at(-1)!.scanner;
     next.value.sources.at(-1)!.kindMode = "auto";
     installDraft(next);
     setEditing(next.value.units.at(-1)!.id);
@@ -241,6 +244,16 @@ export function useSettingsEditor() {
   };
   const save = async (connectSourceId?: string) => {
     if (savingRef.current) return;
+    const missing = draftRef.current.value.units.find(
+      (u) => !u.retired && !u.model && !qa.config.units.some((old) => old.id === u.id),
+    );
+    if (missing) {
+      setEditing(missing.id);
+      setDraftError(
+        "Choose a model or detect it from a PDF for " + missing.name + " before saving.",
+      );
+      return;
+    }
     const captured = connectSourceId
       ? draftRef.current.value.sources.find((source) => source.id === connectSourceId)
       : undefined;

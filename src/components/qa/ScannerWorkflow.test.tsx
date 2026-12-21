@@ -575,6 +575,7 @@ it("compact rows show one editor; switching and adding preserve other pending ed
   const newCard = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!,
     newId = newCard.dataset["unitId"]!;
   change(card(newId).getByLabelText("Scanner name"), "Pending new name");
+  change(card(newId).getByLabelText("Scanner model"), "xcite");
   expect(card(oldId).getByLabelText("Scanner name")).not.toBeVisible();
   expect(page().getAllByRole("textbox", { name: "Scanner name" })).toHaveLength(1);
   expect(f.qa.config).toEqual(f.initial);
