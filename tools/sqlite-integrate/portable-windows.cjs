@@ -62,6 +62,12 @@ async function prepare() {
     }
   }
   assert.equal(new Set(files.map((f) => f.digest)).size, 120);
+  for (const alias of ["Synthetic-QA.pdf", "Duplicate_Test.pdf.pdf"]) {
+    const copy = path.join(samples, alias);
+    fs.copyFileSync(path.join(library, files[0].rel), copy, fs.constants.COPYFILE_EXCL);
+    assert.equal(hash(fs.readFileSync(copy)), files[0].digest);
+  }
+  assert.equal(fs.readdirSync(samples).length, 2);
   const id = files[0].id;
   const values = {
     "qa-settings": JSON.stringify(config),
