@@ -193,8 +193,8 @@ it.each(["reject", "success"])(
     else state.usb.mockResolvedValue(new Uint8Array([1]));
     const Component = (SettingsRoute as unknown as MockRoute).component;
     render(<Component />);
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Portable / USB" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Portable / USB" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Advanced" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Advanced" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Download USB folders and shortcut" }),
     );

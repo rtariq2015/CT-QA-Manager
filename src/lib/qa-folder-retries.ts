@@ -1,0 +1,46 @@
+import type { Source } from "./qa-settings";
+
+/** One timer per binding; a recovery or configuration change cancels the old budget. */
+export function createFolderRetries(ready: (id: string) => void) {
+  const rows = new Map<
+    string,
+    { binding: string; count: number; timer?: ReturnType<typeof setTimeout> | undefined }
+  >();
+  const reset = (id: string) => {
+    clearTimeout(rows.get(id)?.timer);
+    rows.delete(id);
+  };
+  return {
+    fail(source: Source, code: string) {
+      if (
+        !source.id ||
+        source.enabled === false ||
+        !["folder-not-found", "folder-unavailable"].includes(code)
+      )
+        return;
+      const binding = JSON.stringify(source);
+      if (rows.get(source.id)?.binding !== binding) reset(source.id);
+      const row = rows.get(source.id) ?? { binding, count: 0 };
+      rows.set(source.id, row);
+      if (row.timer || row.count >= 2) return;
+      row.timer = setTimeout(() => {
+        row.timer = undefined;
+        ready(source.id!);
+      }, ++row.count * 30_000);
+    },
+    recover: reset,
+    reconcile(sources: Source[]) {
+      for (const [id, row] of rows) {
+        if (
+          !sources.some(
+            (s) => s.id === id && s.enabled !== false && JSON.stringify(s) === row.binding,
+          )
+        )
+          reset(id);
+      }
+    },
+    dispose() {
+      for (const id of rows.keys()) reset(id);
+    },
+  };
+}

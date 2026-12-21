@@ -55,9 +55,7 @@ export function useSettingsEditor() {
   );
   const cfg = draft.value;
   const [editing, setEditing] = useState<string | null>(null);
-  const editorId = cfg.units.some((unit) => unit.id === editing && !unit.retired)
-    ? editing
-    : cfg.units.find((unit) => !unit.retired)?.id;
+  const editorId = editing;
   const [outcomes, setOutcomes] = useState<
     Record<string, { binding: string; message: string; failed: boolean }>
   >({});
@@ -87,6 +85,13 @@ export function useSettingsEditor() {
       savingRef.current = false;
       setSaving(false);
     },
+    folderChange: (source, path) => ({
+      path,
+      ...(source.kindMode === "auto" ||
+      (!source.kindMode && !qa.config.sources.some((old) => old.id === source.id))
+        ? { kind: /^\\\\|^\/\//.test(path.trim()) ? "network" : "local", kindMode: "auto" }
+        : {}),
+    }),
     error: (message) => {
       setDraftError(message);
       toast.error(message);
@@ -95,13 +100,17 @@ export function useSettingsEditor() {
   const addScanner = () => {
     if (savingRef.current) return;
     const next = addSetupScanner(draftRef.current, "New scanner", "xcite", "", "local");
+    next.value.sources.at(-1)!.kindMode = "auto";
     installDraft(next);
     setEditing(next.value.units.at(-1)!.id);
   };
   const addFolder = (unitId: string) => {
     if (savingRef.current) return;
     try {
-      installDraft(linkSetupFolder(draftRef.current, unitId, "", "local"));
+      const next = linkSetupFolder(draftRef.current, unitId, "", "local");
+      next.value.sources.at(-1)!.kindMode = "auto";
+      installDraft(next);
+      setEditing(unitId);
     } catch (error) {
       toast.error(String(error));
     }
@@ -157,13 +166,35 @@ export function useSettingsEditor() {
   const set = (c: Partial<UnitConfig>) => {
     if (!savingRef.current) installDraft(editSetupDraft(draftRef.current, c));
   };
-  const setSrc = (i: number, s: Partial<Source>) =>
-    set({ sources: cfg.sources.map((x, j) => (j === i ? { ...x, ...s } : x)) });
+  const setSrc = (i: number, change: Partial<Source>) => {
+    const source = cfg.sources[i]!;
+    const automatic =
+      source.kindMode === "auto" ||
+      (!source.kindMode && !qa.config.sources.some((old) => old.id === source.id));
+    set({
+      sources: cfg.sources.map((x, j) =>
+        j === i
+          ? {
+              ...x,
+              ...change,
+              ...(change.path !== undefined && automatic
+                ? {
+                    kind: /^\\\\|^\/\//.test(change.path.trim())
+                      ? ("network" as const)
+                      : ("local" as const),
+                    kindMode: "auto" as const,
+                  }
+                : {}),
+            }
+          : x,
+      ),
+    });
+  };
   const editUnit = (unitId: string, change: Parameters<typeof editSetupUnit>[2]) => {
     if (!savingRef.current) installDraft(editSetupUnit(draftRef.current, unitId, change));
   };
   const openEditor = (unitId: string) => {
-    if (!savingRef.current) setEditing(unitId);
+    if (!savingRef.current) setEditing(editing === unitId ? null : unitId);
   };
   const setIdentifier = (unitId: string, kind: "serial" | "systemId", value: string) => {
     if (!savingRef.current) {
@@ -174,7 +205,7 @@ export function useSettingsEditor() {
       }
     }
   };
-  const setKind = (i: number, kind: FolderKind) => setSrc(i, { kind });
+  const setKind = (i: number, kind: FolderKind) => setSrc(i, { kind, kindMode: "manual" });
   const checkConnection = async (source: Source, prefix = "") => {
     try {
       const bridge = desktop();
@@ -252,7 +283,7 @@ export function useSettingsEditor() {
           actual.sources.some((source) => kindOf(source) === "network" && pw[passwordKey(source)])
         )
           toast.warning(
-            "The network password is not saved yet. Press Save & connect on that folder to save it.",
+            "The network password is not saved yet. Press Connect & Save on that folder to save it.",
           );
         toast.success(
           desktop()

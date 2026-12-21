@@ -199,3 +199,18 @@ describe("configured scanners", () => {
     expect(configuredScanners([{ name: "Empty", path: " " }])).toEqual([]);
   });
 });
+
+it("persists disabled folders through Settings.json and rejects malformed enabled flags", () => {
+  const config = cfg([
+    { name: "Synthetic", path: "Z:\\Synthetic", kind: "network", enabled: false },
+  ]);
+  const restored = parseSettingsJson(buildSettingsJson(config));
+  expect(restored.sources[0]).toMatchObject({
+    enabled: false,
+    kind: "network",
+    path: "Z:\\Synthetic",
+  });
+  expect(() =>
+    normalizeConfig({ ...config, sources: [{ ...config.sources[0], enabled: "false" }] }),
+  ).toThrow();
+});

@@ -125,3 +125,17 @@ it.each(["provisional", "unknown"] as const)(
     expect(screen.getByRole("img", { name: "A folder check failed" })).not.toHaveClass("bg-ok");
   },
 );
+
+it("ignores stale reachability for disabled folders and exposes an all-disabled indicator", () => {
+  const unit = newUnit("Synthetic", "edge");
+  const active = newSource(unit, "C:/Synthetic"),
+    disabled = { ...newSource(unit, "Z:/Synthetic"), enabled: false };
+  recordFolderCheck(active, true);
+  recordFolderCheck(disabled, false);
+  const group = configuredScanners([active, disabled], [unit])[0]!;
+  expect(scannerConnection(group, getConnection(), false).state).toBe("reachable");
+  expect(scannerConnection({ ...group, folders: [disabled] }, getConnection(), false)).toEqual({
+    state: "disabled",
+    label: "All folders disabled",
+  });
+});

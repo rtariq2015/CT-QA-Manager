@@ -123,7 +123,7 @@ async function restoreFixture() {
       <Probe />
     </QaProvider>,
   );
-  await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled());
   compare.mockClear();
   notice.success.mockClear();
   observedSave.mockClear();
@@ -139,7 +139,7 @@ async function restoreFixture() {
     fireEvent.mouseDown(screen.getByRole("tab", { name }));
     fireEvent.click(screen.getByRole("tab", { name }));
   };
-  tab("Backup & help");
+  tab("Backup & recovery");
   const input = screen.getByLabelText("Restore backup");
   const start = (read: () => Promise<string>) =>
     fireEvent.change(input, { target: { files: [{ text: read }] } });
@@ -190,24 +190,17 @@ it("reserves Restore before file reading and throughout persistence, preventing 
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel changes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add scanner" })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Add another existing folder", hidden: true }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add Folder", hidden: true })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Scanner name"), {
       target: { value: "Blocked edit" },
     });
     // DOM activation honors disabled ancestor fieldsets; direct event dispatch does not.
     act(() => {
-      for (const name of [
-        "Add scanner",
-        "Add another existing folder",
-        "Saving…",
-        "Cancel changes",
-      ])
+      for (const name of ["Add scanner", "Add Folder", "Saving…", "Cancel changes"])
         screen
           .getByRole<HTMLButtonElement>("button", {
             name,
-            hidden: name === "Add another existing folder",
+            hidden: name === "Add Folder",
           })
           .click();
     });
@@ -223,7 +216,7 @@ it("reserves Restore before file reading and throughout persistence, preventing 
     expect(f.save).toHaveBeenCalledWith(expect.anything(), f.filings, settingsBaseToken(f.initial));
     expect(notice.success).not.toHaveBeenCalled();
     await act(async () => commit.resolve());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled());
     expect(f.save).toHaveBeenCalledTimes(1);
     expect(f.current.config).toEqual(f.restored);
     expect(f.current.config.units[0]).toMatchObject({
@@ -260,7 +253,9 @@ it.each(["read", "parse", "save"])(
         if (failure === "read") read.reject(Error("Synthetic unreadable file"));
         else read.resolve(failure === "parse" ? "not JSON" : f.text);
       });
-      await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled(),
+      );
       expect(notice.error).toHaveBeenCalled();
       expect(notice.success).not.toHaveBeenCalled();
       expect(localStorage.getItem(SETTINGS_KEY)).toBe(local);
@@ -377,12 +372,12 @@ it("commits one coherent Settings draft through the real provider and delayed na
         <Probe />
       </QaProvider>,
     );
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled());
     const change = (label: string, value: string) =>
       fireEvent.change(screen.getAllByLabelText(label).at(-1)!, { target: { value } });
     change("Scanner name", "Renamed pending");
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Schedule" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "General" }));
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
     change("Monthly due day", "19");
     fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
     change("Scanner name", "Second synthetic");
@@ -390,8 +385,7 @@ it("commits one coherent Settings draft through the real provider and delayed na
       "unitId"
     ]!;
     const card = document.querySelector<HTMLElement>(`section[data-unit-id="${second}"]`)!;
-    fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
-    fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Add Folder" }));
     const rows = document.querySelectorAll<HTMLElement>("[data-source-id]");
     for (const [index, folder] of [
       [1, nativeFixture.folders.second],
@@ -423,7 +417,7 @@ it("commits one coherent Settings draft through the real provider and delayed na
     expect(compare.mock.calls[0]?.[0]).toBe(nativeBefore);
     expect(localStorage.getItem("qa-filings")).toBe(filings);
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled());
     expect(committed).toMatchObject({
       dueDay: 19,
       units: [
@@ -487,7 +481,7 @@ it("retains dirty edits on an external settings update and makes reload required
       <Probe />
     </QaProvider>,
   );
-  await waitFor(() => expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add scanner" })).toBeEnabled());
   fireEvent.change(screen.getByLabelText("Scanner name"), {
     target: { value: "Pending retained" },
   });

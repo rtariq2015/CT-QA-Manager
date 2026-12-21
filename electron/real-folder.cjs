@@ -17,7 +17,7 @@ const PAUSE_MS = 60_000;
  * An unreachable network folder can take a long time to answer. Once one has failed, later
  * checks do not wait for it: each one asks again in the background, so the folder counts from
  * the next check after it answers. `fresh`, and the first check after a pause, always ask again
- * and wait for that answer.
+ * and wait for that answer. Identity checks must not treat a slow answer as a missing folder.
  */
 function createRealFolder({ realpath = followLinks, now = Date.now } = {}) {
   const unreachable = new Set(),

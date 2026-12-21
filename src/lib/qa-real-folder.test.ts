@@ -130,3 +130,26 @@ it("does not count its own slow answer as a pause", async () => {
   realpath.mockImplementation(() => new Promise(() => {}));
   expect(await realFolder("/synthetic/off")).toBeUndefined();
 });
+
+it("awaits a slow identity answer past five seconds for both cold and fresh checks", async () => {
+  vi.useFakeTimers();
+  try {
+    const realFolder = createRealFolder({
+      realpath: async () =>
+        new Promise<string>((resolve) => setTimeout(() => resolve("/synthetic/alias"), 6_000)),
+    });
+    for (const fresh of [false, true]) {
+      let settled = false;
+      const pending = realFolder("/synthetic/slow", { fresh }).then((answer) => {
+        settled = true;
+        return answer;
+      });
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(await pending).toBe("/synthetic/alias");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});

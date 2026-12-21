@@ -712,6 +712,7 @@ export function bindingIsCurrent(config: Config, binding: ImportBinding): boolea
     );
   return config.sources.some(
     (s) =>
+      s.enabled !== false &&
       s.id === binding.sourceId &&
       s.unitId === binding.unitId &&
       s.bindingRevision === binding.bindingRevision,

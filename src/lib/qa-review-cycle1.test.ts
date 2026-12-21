@@ -3,14 +3,14 @@ type NativeEvent = { sender: object; senderFrame: object };
 type NativeResult = { ok: boolean; id?: string; diagnostic?: { code: string } };
 type NativeHandler = (event: NativeEvent, source: Source | string) => Promise<NativeResult>;
 type EnumeratedScan = { total: number; next: () => Promise<{ done: boolean }> };
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import * as schemaModule from "../../electron/unit-schema.mjs";
-import { newUnit, newSource } from "./qa-identity";
+import { newUnit, newSource, bindingIsCurrent } from "./qa-identity";
 import { DEFAULT, normalizeConfig, buildSettingsJson, parseSettingsJson } from "./qa-settings";
 import { parseBackup } from "./qa-backup";
 const { createRealFolder } = createRequire(import.meta.url)("../../electron/real-folder.cjs");
@@ -246,3 +246,86 @@ it.each(["ctqa:startFolderScan", "ctqa:testFolder"])(
     );
   },
 );
+
+it("waits for slow eventual cross-scanner aliases before authorizing native access", async () => {
+  vi.useFakeTimers();
+  try {
+    const config = normalizeConfig(pair("/synthetic/a", "/synthetic/b", true));
+    const native = nativeHandlers(config, {
+      realpath: (p) =>
+        p.endsWith("b")
+          ? new Promise<string>((resolve) =>
+              setTimeout(() => resolve("/synthetic/a/nested"), 6_000),
+            )
+          : p,
+    });
+    let settled = false;
+    const pending = native.handlers["ctqa:testFolder"]!(native.event, config.sources[0]!).finally(
+      () => {
+        settled = true;
+      },
+    );
+    const rejection = expect(pending).rejects.toThrow(/ownership/i);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(999);
+    await rejection;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("rejects persisted disabled bindings without changing revision and retains legacy and historical access", async () => {
+  const config = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
+  const source = config.sources[0]!;
+  const binding = {
+    sourceId: source.id!,
+    unitId: source.unitId!,
+    bindingRevision: source.bindingRevision!,
+  };
+  expect(bindingIsCurrent(config, binding)).toBe(true);
+  const native = nativeHandlers(config);
+  const scan = await native.handlers["ctqa:startFolderScan"]!(native.event, source);
+  const disabled = {
+    ...config,
+    sources: config.sources.map((s) => (s.id === source.id ? { ...s, enabled: false } : s)),
+  };
+  native.set(disabled);
+  expect(disabled.sources[0]!.bindingRevision).toBe(binding.bindingRevision);
+  expect(bindingIsCurrent(disabled, binding)).toBe(false);
+  expect(bindingIsCurrent(disabled, { unitId: source.unitId! })).toBe(true);
+  await expect(native.handlers["ctqa:nextFolderBatch"]!(native.event, scan.id!)).rejects.toThrow(
+    /binding changed/i,
+  );
+  await expect(native.handlers["ctqa:testFolder"]!(native.event, source)).rejects.toThrow(
+    /binding changed/i,
+  );
+  native.set(config);
+  expect((await native.handlers["ctqa:testFolder"]!(native.event, source)).ok).toBe(true);
+});
+it("discards an in-flight native batch if its source is disabled before delivery", async () => {
+  const config = normalizeConfig(pair("/synthetic/a", "/synthetic/b")),
+    source = config.sources[0]!;
+  let finish!: () => void, entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const pendingBatch = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const native = nativeHandlers(config, {
+    enumerate: async () => ({
+      total: 0,
+      next: async () => {
+        entered();
+        await pendingBatch;
+        return { done: true };
+      },
+    }),
+  });
+  const scan = await native.handlers["ctqa:startFolderScan"]!(native.event, source);
+  const batch = native.handlers["ctqa:nextFolderBatch"]!(native.event, scan.id!);
+  await started;
+  native.set({ ...config, sources: config.sources.map((s) => ({ ...s, enabled: false })) });
+  finish();
+  await expect(batch).rejects.toThrow(/binding changed/i);
+});

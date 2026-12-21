@@ -66,7 +66,7 @@ const tab = (name: string) => {
 it("retains rename and schedule when adding and linking until a single global Save", async () => {
   render(<Component />);
   change("Scanner name", "Pending rename");
-  tab("Schedule");
+  tab("General");
   change("Monthly due day", "19");
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Synthetic second");
@@ -81,8 +81,7 @@ it("retains rename and schedule when adding and linking until a single global Sa
     "unitId"
   ]!;
   const card = document.querySelector<HTMLElement>(`section[data-unit-id="${pendingUnit}"]`)!;
-  fireEvent.click(within(card).getByText("Advanced scanner details & additional folders"));
-  fireEvent.click(within(card).getByRole("button", { name: "Add another existing folder" }));
+  fireEvent.click(within(card).getByRole("button", { name: /Add Folder/ }));
   change("Folder path", "/synthetic/extra");
   expect(state.save).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
@@ -110,6 +109,7 @@ it("does not clobber dirty settings on external config refresh", () => {
   expect(screen.getByRole("alert")).toHaveTextContent("Settings changed elsewhere");
 });
 it("Setup Save does not save a password or approve a login, and reads the folders again", async () => {
+  state.config!.sources[0]!.path = String.raw`\\synthetic\qa`;
   const saveLogin = vi.fn(),
     approveLegacyLogin = vi.fn(),
     events: string[] = [];
@@ -121,6 +121,7 @@ it("Setup Save does not save a password or approve a login, and reads the folder
   try {
     render(<Component />);
     await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
     change("Password", "SYNTHETIC PASSWORD ONLY");
     change("Scanner name", "Pending name");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
@@ -246,7 +247,129 @@ it("refreshes a clean draft but keeps a dirty draft until Cancel loads the lates
   expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Newer external");
-  tab("Schedule");
+  tab("General");
   expect(screen.getByLabelText("Monthly due day")).toHaveValue(23);
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("starts compact, shows every folder, and stages disable/enable without dropping history", async () => {
+  state.config!.sources.push(newSource(state.config!.units[0]!, "Z:\\Synthetic", "network"));
+  render(<Component />);
+  expect(screen.getByRole("button", { name: "Edit Synthetic original" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(screen.getAllByRole("button", { name: "Edit folder" })).toHaveLength(2);
+  expect(screen.getByRole("button", { name: /Add Folder/ })).toBeVisible();
+  fireEvent.click(screen.getAllByRole("button", { name: "Edit folder" })[0]!);
+  fireEvent.click(screen.getAllByRole("button", { name: "Disable folder" })[0]!);
+  expect(state.save).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ })));
+  expect(state.save.mock.calls[0]![0].sources).toHaveLength(2);
+  expect(state.save.mock.calls[0]![0].sources[0].enabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Enable folder" }));
+  expect(screen.getAllByRole("button", { name: "Disable folder" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Enable folder" })).toBeNull();
+});
+it("mapped network folders offer Windows access without requesting UNC credentials", async () => {
+  state.config!.sources[0]!.path = "Z:\\Synthetic";
+  render(<Component />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("hides clean desktop save controls and infers new folder paths until type is explicitly chosen", async () => {
+  Object.assign(window, {
+    ctqaDesktop: {
+      loginStatus: async () => "none",
+      pickSetupFolder: async () => String.raw`\\synthetic\qa`,
+    },
+  });
+  render(<Component />);
+  await act(async () => {});
+  expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel changes" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
+  expect(screen.getByRole("button", { name: /^Save$/ })).toBeVisible();
+  const card = within([...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!);
+  expect(card.getByLabelText("Scanner name")).toBeVisible();
+  fireEvent.change(card.getByLabelText("Folder path"), {
+    target: { value: String.raw`\\synthetic\qa` },
+  });
+  expect(card.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(card.getByLabelText("Folder path"), { target: { value: String.raw`Z:\QA` } });
+  expect(card.getByRole("button", { name: "Local / Desktop" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(card.getByRole("button", { name: "Network" }));
+  fireEvent.change(card.getByLabelText("Folder path"), { target: { value: String.raw`C:\QA` } });
+  expect(card.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(card.getByRole("button", { name: "Add Folder" }));
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-source-id]")];
+  const folder = within(rows.at(-1)!);
+  expect(folder.getByLabelText("Folder path")).toBeVisible();
+  await act(async () =>
+    fireEvent.click(folder.getByRole("button", { name: /^Choose existing folder/ })),
+  );
+  expect(folder.getByLabelText("Folder path")).toHaveValue(String.raw`\\synthetic\qa`);
+  expect(folder.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("explicit Network exposes credentials on a Windows drive path before UNC entry and Mapped stays distinct", async () => {
+  state.config!.sources[0]!.path = String.raw`C:\Users\Synthetic\AppData\Local\Temp\qa`;
+  state.config!.sources[0]!.kind = "local";
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "none" } });
+  render(<Component />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Password")).toBeVisible();
+  change("Password", "SYNTHETIC-ONLY-SECRET");
+  change("Username", "synthetic-account");
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  change("Folder path", String.raw`\\synthetic\qa`);
+  expect(screen.getByLabelText("Password")).toHaveValue("SYNTHETIC-ONLY-SECRET");
+  fireEvent.click(screen.getByRole("button", { name: "Mapped Windows drive" }));
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByText(/No password is submitted/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-account");
+  expect(screen.getByLabelText("Password")).toHaveValue("");
+});
+
+it("reopens a drive-letter network folder with its saved account visible until Mapped is explicitly chosen", async () => {
+  state.config!.sources[0]!.path = String.raw`C:\Users\Synthetic\AppData\Local\Temp\qa`;
+  state.config!.sources[0]!.user = "synthetic-user";
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "saved" } });
+  render(<Component />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-user");
+  expect(screen.getByLabelText("Password")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Mapped Windows drive" }));
+  expect(screen.queryByLabelText("Username")).toBeNull();
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByRole("button", { name: "Mapped Windows drive" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByText(/configured account is retained/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Network" }));
+  expect(screen.getByLabelText("Username")).toHaveValue("synthetic-user");
   expect(state.save).not.toHaveBeenCalled();
 });
