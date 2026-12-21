@@ -396,9 +396,19 @@ it.each([
         if (String(file).endsWith(".json.pending")) throw Error("SYNTHETIC commit denied");
         return unlink(file);
       });
-      try { expect(() => f.h.native.inboxStore.review(ack.id, ack.inboxToken)).toThrow(); }
-      finally { denied.mockRestore(); }
-      expect(f.h.native.inboxStore.list().some((entry) => typeof entry === "object" && entry !== null && "id" in entry && entry.id === ack.id)).toBe(true);
+      try {
+        expect(() => f.h.native.inboxStore.review(ack.id, ack.inboxToken)).toThrow();
+      } finally {
+        denied.mockRestore();
+      }
+      expect(
+        f.h.native.inboxStore
+          .list()
+          .some(
+            (entry) =>
+              typeof entry === "object" && entry !== null && "id" in entry && entry.id === ack.id,
+          ),
+      ).toBe(true);
     }
     if (kind === "unknown-catalog")
       fs.writeFileSync(path.join(f.library, ".catalog", "unknown.tmp"), "unfinished");
@@ -467,7 +477,7 @@ it.each(["bytes", "catalog", "ack", "settings", "added", "removed", "renamed"])(
     }
   },
 );
-it.each(["symlink", "hardlink", "oversize", "alias-root", "case-collision"])(
+it.each(["symlink", "hardlink", "oversize", "alias-root", "case-collision", "duplicate-listing"])(
   "shared native boundary refuses %s before output",
   async (kind) => {
     const f = await fixture();
@@ -483,8 +493,42 @@ it.each(["symlink", "hardlink", "oversize", "alias-root", "case-collision"])(
         fs.renameSync(f.library, moved);
         fs.symlinkSync(moved, f.library);
       }
-      if (kind === "case-collision")
-        fs.writeFileSync(path.join(path.dirname(f.pdf), "SYNTHETIC.pdf"), f.bytes);
+      if (kind === "case-collision" || kind === "duplicate-listing") {
+        const alias = path.join(path.dirname(f.pdf), "SYNTHETIC.pdf");
+        if (kind === "case-collision" && !fs.existsSync(alias)) {
+          fs.writeFileSync(alias, f.bytes, { flag: "wx" });
+        } else {
+          // Case-insensitive volumes cannot create both filenames. Simulate a
+          // network listing with a second spelling after the genuine entry.
+          const openDir = fsp.opendir;
+          let injected = false;
+          vi.spyOn(fsp, "opendir").mockImplementation(async (location, options) => {
+            const dir = await openDir(location, options);
+            if (path.resolve(String(location)) === path.dirname(f.pdf)) {
+              const read = dir.read.bind(dir);
+              let duplicate: fs.Dirent | undefined;
+              dir.read = (async () => {
+                if (duplicate) {
+                  const next = duplicate;
+                  duplicate = undefined;
+                  injected = true;
+                  return next;
+                }
+                const entry = await read();
+                if (entry?.name === path.basename(f.pdf))
+                  duplicate = Object.assign(Object.create(entry), { name: path.basename(alias) });
+                return entry;
+              }) as typeof dir.read;
+            }
+            return dir;
+          });
+          await expect(f.begin()).rejects.toThrow("CAPTURE_PATH_COLLISION");
+          expect(injected).toBe(true);
+          return;
+        }
+        await expect(f.begin()).rejects.toThrow("CAPTURE_PATH_COLLISION");
+        return;
+      }
       await expect(f.begin()).rejects.toThrow(/CAPTURE_|containment/);
     } finally {
       await f.close();
@@ -619,14 +663,15 @@ it("reader handles short reads and verifies EOF; cancellation/fstat/refusal alwa
   }
 });
 
-it.each(["truncate", "replace", "device", "EOF", "read-error", "parent"])(
+it.each(["truncate", "replace", "device", "EOF", "read-error", "parent", "parent-identity"])(
   "shared reader rejects %s during owned handle lifetime and closes it",
   async (kind) => {
     const f = await fixture();
     try {
       const context = await createBoundedFileContext(f.library),
         open = fsp.open;
-      let closed = 0;
+      let closed = 0,
+        parentChanged = false;
       vi.spyOn(fsp, "open").mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
         const handle = await open(...args),
           close = handle.close.bind(handle),
@@ -641,10 +686,27 @@ it.each(["truncate", "replace", "device", "EOF", "read-error", "parent"])(
           fs.renameSync(f.pdf, f.pdf + ".old");
           fs.writeFileSync(f.pdf, f.bytes);
         }
-        if (kind === "parent") {
-          fs.renameSync(path.dirname(f.pdf), path.dirname(f.pdf) + ".old");
-          fs.mkdirSync(path.dirname(f.pdf));
-          fs.writeFileSync(f.pdf, f.bytes);
+        if (kind === "parent" || kind === "parent-identity") {
+          // Windows locks the parent of the open PDF. Change the identity
+          // observed on recheck instead, keeping the real file handle open.
+          if (kind === "parent" && process.platform !== "win32") {
+            fs.renameSync(path.dirname(f.pdf), path.dirname(f.pdf) + ".old");
+            fs.mkdirSync(path.dirname(f.pdf));
+            fs.writeFileSync(f.pdf, f.bytes);
+          } else {
+            const ids = require("../../electron/fs-identity.cjs") as {
+              lstat: (file: string) => Promise<{ ino: string }>;
+            };
+            const lstat = ids.lstat;
+            vi.spyOn(ids, "lstat").mockImplementation(async (file) => {
+              const info = await lstat(file);
+              if (file === path.dirname(f.pdf)) {
+                parentChanged = true;
+                info.ino = info.ino === "fs1:1" ? "fs1:2" : "fs1:1";
+              }
+              return info;
+            });
+          }
         }
         if (kind === "device")
           handle.stat = (async (...args: Parameters<typeof handle.stat>) => {
@@ -666,6 +728,8 @@ it.each(["truncate", "replace", "device", "EOF", "read-error", "parent"])(
         return handle;
       });
       await expect(readBoundedFile(context, f.pdf, { maxBytes: LIMITS.payload })).rejects.toThrow();
+      if (kind === "parent-identity" || (kind === "parent" && process.platform === "win32"))
+        expect(parentChanged).toBe(true);
       expect(closed).toBe(1);
     } finally {
       vi.restoreAllMocks();
@@ -1160,33 +1224,51 @@ it.each([false, true])(
   },
 );
 
-it.each(["queued", "committed"])("Inbox acknowledgement requester revocation at %s respects its commit boundary", async (phase) => {
-  const f = await fixture();
-  try {
-    const entry = f.h.native.inboxStore.save("revocation.pdf", "invalid-pdf", new Uint8Array([8, 2]))!;
-    const nativeFs: typeof import("node:fs") = require("node:fs");
-    const unlink = nativeFs.unlinkSync;
-    let committed = false;
-    const commit = vi.spyOn(nativeFs, "unlinkSync").mockImplementation((file) => {
-      const result = unlink(file);
-      if (String(file).endsWith(".json.pending")) {
-        committed = true;
-        if (phase === "committed") f.h.revoke();
-      }
-      return result;
-    });
+it.each(["queued", "committed"])(
+  "Inbox acknowledgement requester revocation at %s respects its commit boundary",
+  async (phase) => {
+    const f = await fixture();
     try {
-      const operation = f.h.bridge.reviewFailedImport(entry.id, entry.inboxToken);
-      if (phase === "queued") {
-        f.h.revoke();
-        await expect(operation).rejects.toThrow(/requester changed/);
-        expect(committed).toBe(false);
-        expect(f.h.native.inboxStore.list().some((item) => typeof item === "object" && item !== null && "id" in item && item.id === entry.id)).toBe(true);
-      } else {
-        await expect(operation).resolves.toBeUndefined();
-        expect(committed).toBe(true);
-        expect(f.h.native.inboxStore.list()).toEqual([]);
+      const entry = f.h.native.inboxStore.save(
+        "revocation.pdf",
+        "invalid-pdf",
+        new Uint8Array([8, 2]),
+      )!;
+      const nativeFs: typeof import("node:fs") = require("node:fs");
+      const unlink = nativeFs.unlinkSync;
+      let committed = false;
+      const commit = vi.spyOn(nativeFs, "unlinkSync").mockImplementation((file) => {
+        const result = unlink(file);
+        if (String(file).endsWith(".json.pending")) {
+          committed = true;
+          if (phase === "committed") f.h.revoke();
+        }
+        return result;
+      });
+      try {
+        const operation = f.h.bridge.reviewFailedImport(entry.id, entry.inboxToken);
+        if (phase === "queued") {
+          f.h.revoke();
+          await expect(operation).rejects.toThrow(/requester changed/);
+          expect(committed).toBe(false);
+          expect(
+            f.h.native.inboxStore
+              .list()
+              .some(
+                (item) =>
+                  typeof item === "object" && item !== null && "id" in item && item.id === entry.id,
+              ),
+          ).toBe(true);
+        } else {
+          await expect(operation).resolves.toBeUndefined();
+          expect(committed).toBe(true);
+          expect(f.h.native.inboxStore.list()).toEqual([]);
+        }
+      } finally {
+        commit.mockRestore();
       }
-    } finally { commit.mockRestore(); }
-  } finally { await f.close(); }
-});
+    } finally {
+      await f.close();
+    }
+  },
+);
