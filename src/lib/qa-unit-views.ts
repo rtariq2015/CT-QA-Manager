@@ -8,6 +8,21 @@ export function unitFilter(value: unknown): string | undefined {
       ? value
       : "__invalid__";
 }
+/** Carry only an explicit scanner selection. Dates, review lanes and results belong to their page. */
+export function scannerSearch(to: string, current: { unit?: unknown }) {
+  switch (to) {
+    case "/review":
+    case "/reports":
+    case "/monthly":
+    case "/trends":
+    case "/folders":
+    case "/exports":
+      return { unit: unitFilter(current.unit) };
+    default:
+      return {};
+  }
+}
+
 /** The scanner a one-scanner page opens on when none is chosen: the first in Settings. */
 export function defaultUnit(unit: string | undefined, config: Config): string | undefined {
   if (unit !== undefined) return unit;

@@ -12,7 +12,7 @@ import { _reset } from "@/lib/qa-logger";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setupDesktop } from "@/test/setup-desktop";
 const route = vi.hoisted(() => ({
-  search: {} as { lane?: "exceptions" | "filing" | "failed" },
+  search: {} as { month?: string; unit?: string; lane?: "exceptions" | "filing" | "failed" },
   listeners: new Set<() => void>(),
   outlet: null as ComponentType | null,
 }));
@@ -519,4 +519,18 @@ it("failed lane and actual provider archive-busy phase ignore shortcut input", a
     await act(async () => busy.release());
     await waitFor(() => expect(busy.qa.filingBusy).toBe(false));
   }
+});
+
+it("shows month-specific counts and can return to the complete queue in one click", async () => {
+  const { qa } = await mount();
+  expect(qa.pending).toHaveLength(2);
+  act(() => {
+    route.search = { month: "2025-02", unit: qa.config.units[0]!.id, lane: "exceptions" };
+    for (const notify of route.listeners) notify();
+  });
+  expect(screen.getByRole("button", { name: "QA exceptions (0)" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show all waiting items (2)" }));
+  expect(route.search).toEqual({});
+  expect(screen.getByRole("button", { name: "QA exceptions (2)" })).toBeVisible();
+  expect(qa.pending).toHaveLength(2);
 });

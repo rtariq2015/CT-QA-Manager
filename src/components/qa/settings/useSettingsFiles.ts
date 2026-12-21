@@ -1,3 +1,4 @@
+import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { toast } from "sonner";
 import { makeBackup, parseBackup } from "@/lib/qa-backup";
 import { desktop } from "@/lib/qa-desktop";
@@ -67,7 +68,7 @@ export function useSettingsFiles({
           Object.entries(observed.checks).map(([key, check]) => [key, { ...check, ok: undefined }]),
         ),
       });
-      if (desktop()) window.dispatchEvent(new Event("ctqa:reconnect"));
+      if (desktop()) requestFolderRefresh();
       toast.success(`Restored ${Object.keys(b.filings).length} filing decisions`);
     } catch (e) {
       toast.error((e as Error).message);

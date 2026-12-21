@@ -52,3 +52,9 @@ export function thrownConnectionReason(error: unknown) {
     return "Scanner settings changed; save the current folder binding before connecting again.";
   return "The connection check could not be completed. Settings and Windows access may need checking.";
 }
+
+export const reconnectEvent = "ctqa:reconnect";
+
+export function requestFolderRefresh() {
+  window.dispatchEvent(new Event(reconnectEvent));
+}

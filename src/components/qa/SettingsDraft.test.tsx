@@ -344,6 +344,14 @@ it("explicit Network exposes credentials on a Windows drive path before UNC entr
   fireEvent.click(screen.getByRole("button", { name: "Mapped Windows drive" }));
   expect(screen.queryByLabelText("Password")).toBeNull();
   expect(screen.getByText(/No password is submitted/)).toBeVisible();
+  const group = screen.getByRole("group", { name: /^Folder type for/ });
+  expect(within(group).getAllByRole("button")).toHaveLength(3);
+  expect(within(group).getByRole("button", { pressed: true })).toHaveTextContent(
+    "Mapped Windows drive",
+  );
+  expect(screen.getByLabelText("Folder path")).toHaveAttribute("placeholder", String.raw`Z:\QA`);
+  expect(screen.getByLabelText("Folder path")).toHaveAccessibleDescription(/File Explorer/);
+  expect(screen.getByRole("button", { name: "Connect & Save" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Network" })).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(screen.getByRole("button", { name: "Network" }));
   expect(screen.getByLabelText("Username")).toHaveValue("synthetic-account");

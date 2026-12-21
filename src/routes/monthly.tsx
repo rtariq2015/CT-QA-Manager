@@ -1,3 +1,4 @@
+import { reportReviewLane } from "@/lib/qa-triage";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter,reportsForUnit,defaultUnit } from "@/lib/qa-unit-views";
@@ -62,7 +63,7 @@ function Monthly() {
   const monthlyReview = reports.filter((r) =>
     r.scanner === scanner && r.date.startsWith(month) && r.needsReview && (r.type === "Monthly" || r.suggested === "Monthly"));
   const unfiled = monthlyReview.filter((r) => r.type !== "Monthly").length;
-  const filedForReview = monthlyReview.length - unfiled;
+  const reviewLane = monthlyReview.some((r) => reportReviewLane(r) === "exceptions") ? "exceptions" : "filing";
   const awaiting = useMemo(() => new Set(unfiled ? monthlyWaiting(reports, scanner, month) : []), [unfiled, reports, scanner, month]);
   const noResult = missing.length - awaiting.size;
 
@@ -119,13 +120,14 @@ function Monthly() {
         {config.units.some((u) => u.id === unit) ? "Confirm this scanner's model in Settings to see its monthly checklist." : "Choose a scanner above to see its monthly checklist."}
       </p> : <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Link to="/reports" search={{ unit, month, view: "calendar" }} className="text-sm font-medium text-primary underline">View this month in Reports</Link>
         <span className="text-sm text-muted-foreground">{done} of {items.length} tests recorded</span>
         <Pill tone={passed > 0 ? "ok" : "muted"}>{passed} latest OK</Pill>
         {coverage.exceptions > 0 && <Pill tone="warn">{coverage.exceptions} latest {coverage.exceptions === 1 ? "result" : "results"} flagged</Pill>}
         {noResult > 0 && <Pill tone="warn">{noResult} with no result found</Pill>}
       </div>
-      {(filedForReview > 0 || unfiled > 0) && <p className="mb-4 rounded-md border border-warn/50 bg-warn/15 px-4 py-3 text-sm">
-        <Link to="/review" search={{ unit, month, lane: "exceptions" }} className="font-medium underline underline-offset-2">{filedForReview + unfiled} Monthly {filedForReview + unfiled === 1 ? "report needs" : "reports need"} review</Link>
+      {(monthlyReview.length > 0) && <p className="mb-4 rounded-md border border-warn/50 bg-warn/15 px-4 py-3 text-sm">
+        <Link to="/review" search={{ unit, month, lane: reviewLane }} className="font-medium underline underline-offset-2">{monthlyReview.length} Monthly {monthlyReview.length === 1 ? "report needs" : "reports need"} review</Link>
         {unfiled > 0 && <span className="text-muted-foreground"> · {unfiled} awaiting filing</span>}
       </p>}
       <h2 className="mb-2 text-sm font-medium text-muted-foreground">Latest Monthly results</h2>

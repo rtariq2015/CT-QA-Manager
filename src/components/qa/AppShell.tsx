@@ -1,3 +1,4 @@
+import { scannerSearch } from "@/lib/qa-unit-views";
 import { Link, Outlet } from "@tanstack/react-router";
 import { Activity, CalendarCheck, ClipboardCheck, FileStack, LayoutDashboard, Moon, Sun, FolderTree, Download, Settings, HelpCircle, Keyboard, MoreHorizontal, ScrollText } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -74,7 +75,7 @@ export function AppShell() {
 
   const needsReview = pending.length + failedImports.length;
   const badge = (to: string) => to === "/review" && needsReview > 0 && (
-    <span className="ml-auto rounded-full bg-sidebar-primary px-2 text-xs font-semibold text-sidebar-primary-foreground">{needsReview}</span>
+    <span title="Waiting across all scanners" className="ml-auto rounded-full bg-sidebar-primary px-2 text-xs font-semibold text-sidebar-primary-foreground">{needsReview}</span>
   );
   const linkCls = "flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
   const active = { className: "bg-sidebar-accent !text-sidebar-accent-foreground font-medium" };
@@ -89,7 +90,7 @@ export function AppShell() {
               <p className="mb-1 px-3 text-xs font-medium uppercase tracking-wider text-sidebar-foreground/50">{g.label}</p>
               <div className="flex flex-col gap-0.5">
                 {g.items.map(({ to, label, icon: Icon }) => (
-                  <Link key={to} to={to} activeOptions={{ exact: to === "/" }} className={linkCls} activeProps={active}>
+                  <Link key={to} to={to} search={(current) => scannerSearch(to, current)} activeOptions={{ exact: to === "/" }} className={linkCls} activeProps={active}>
                     <Icon className="size-4.5" /><span>{label}</span>{badge(to)}
                   </Link>
                 ))}
@@ -133,9 +134,9 @@ export function AppShell() {
 
       <nav className="mobile-nav fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-sidebar text-sidebar-foreground md:hidden" aria-label="Main">
         {ALL.filter((i) => MOBILE_MAIN.includes(i.to)).map(({ to, label, icon: Icon }) => (
-          <Link key={to} to={to} activeOptions={{ exact: to === "/" }} className="relative flex flex-col items-center gap-0.5 py-2 text-xs text-sidebar-foreground/70" activeProps={{ className: "!text-sidebar-primary font-medium" }}>
+          <Link key={to} to={to} search={(current) => scannerSearch(to, current)} activeOptions={{ exact: to === "/" }} className="relative flex flex-col items-center gap-0.5 py-2 text-xs text-sidebar-foreground/70" activeProps={{ className: "!text-sidebar-primary font-medium" }}>
             <Icon className="size-5" />{label}
-            {to === "/review" && needsReview > 0 && <span className="absolute right-3 top-1 rounded-full bg-sidebar-primary px-1.5 text-[11px] text-sidebar-primary-foreground">{needsReview}</span>}
+            {to === "/review" && needsReview > 0 && <span title="Waiting across all scanners" className="absolute right-3 top-1 rounded-full bg-sidebar-primary px-1.5 text-[11px] text-sidebar-primary-foreground">{needsReview}</span>}
           </Link>
         ))}
         <button onClick={() => setMore(true)} className="flex flex-col items-center gap-0.5 py-2 text-xs text-sidebar-foreground/70"><MoreHorizontal className="size-5" />More</button>
@@ -146,7 +147,7 @@ export function AppShell() {
           <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
           <div className="grid grid-cols-2 gap-2 p-4">
             {ALL.filter((i) => !MOBILE_MAIN.includes(i.to)).map(({ to, label, icon: Icon }) => (
-              <Link key={to} to={to} onClick={() => setMore(false)} className="flex items-center gap-3 rounded-md border p-3"><Icon className="size-5" />{label}</Link>
+              <Link key={to} to={to} search={(current) => scannerSearch(to, current)} onClick={() => setMore(false)} className="flex items-center gap-3 rounded-md border p-3"><Icon className="size-5" />{label}</Link>
             ))}
           </div>
         </SheetContent>

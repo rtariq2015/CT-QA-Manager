@@ -18,11 +18,11 @@ export function UnitFilter({
   const total = Object.values(counts ?? {}).reduce((sum, value) => sum + value, 0);
   const invalid = value && value !== "legacy" && !config.units.some((u) => u.id === value);
   return (
-    <label className="mb-3 inline-flex flex-wrap items-center gap-2 text-sm">
+    <label className="mb-3 inline-flex max-w-full flex-wrap items-center gap-2 text-sm">
       Scanner
       <select
         aria-label="Scanner"
-        className="h-10 rounded border bg-card px-2"
+        className="h-10 min-w-0 max-w-full rounded border bg-card px-2"
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || undefined)}
       >
@@ -30,6 +30,11 @@ export function UnitFilter({
           <option value="">
             {required ? "Choose a scanner" : "All scanners"}
             {counts ? ` (${total})` : ""}
+          </option>
+        )}
+        {required && value === "legacy" && (
+          <option value="legacy" disabled>
+            Choose a scanner for this view
           </option>
         )}
         {!required && <option value="legacy">Not matched to a scanner{count("legacy")}</option>}

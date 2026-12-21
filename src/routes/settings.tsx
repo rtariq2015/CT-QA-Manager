@@ -1,3 +1,4 @@
+import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { ScannerEditor } from "@/components/qa/settings/ScannerEditor";
@@ -89,7 +90,7 @@ function Settings() {
                 <Button
                   variant="outline"
                   disabled={draft.dirty || qa.reloadRequired}
-                  onClick={() => window.dispatchEvent(new Event("ctqa:reconnect"))}
+                  onClick={requestFolderRefresh}
                 >
                   Connect All
                 </Button>

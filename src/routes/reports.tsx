@@ -215,7 +215,15 @@ function Reports() {
       </PageHeader>
       <UnitFilter
         value={unit}
-        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
+        onChange={(unit) => {
+          setScrollTop(0);
+          box.current?.scrollTo(0, 0);
+          setOpenedId(undefined);
+          void navigate({
+            search: (current) => ({ ...current, unit, scanner: undefined }),
+            state: {},
+          });
+        }}
       />
       <details className="mb-3 text-sm" open={importUnit !== ""}>
         <summary className="cursor-pointer text-muted-foreground">Scanner for opened PDFs</summary>

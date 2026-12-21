@@ -1,3 +1,4 @@
+import { reconnectEvent } from "./settings/connection";
 import { createFolderRetries } from "@/lib/qa-folder-retries";
 import {
   pendingIdentification,
@@ -516,8 +517,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       fullRescan.current = true;
       setRescan(true);
     };
-    window.addEventListener("ctqa:reconnect", again);
-    return () => window.removeEventListener("ctqa:reconnect", again);
+    window.addEventListener(reconnectEvent, again);
+    return () => window.removeEventListener(reconnectEvent, again);
   }, [autoConnect]);
   // A requested reading waits until the program may read, and then uses the current settings.
   useEffect(() => {

@@ -116,13 +116,18 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
         </section>
       </TabsContent>
       <TabsContent value="backup">
+        {isDesktop && (
+          <DriveBackup backupJson={() => JSON.stringify(makeBackup(qa.overrides, cfg), null, 2)} />
+        )}
         <section className="mb-4 rounded-lg border bg-card p-4">
-          <h2 className="mb-1 font-medium">Backup</h2>
+          <h2 className="mb-1 font-medium">Settings and filing decisions only</h2>
           <p className="mb-3 text-sm text-muted-foreground">
-            Saves your filing decisions and settings in one file (no PDFs, no password).
+            This JSON file excludes report PDFs and passwords.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={backup}>Download backup</Button>
+            <Button variant="outline" onClick={backup}>
+              Download settings and filing decisions
+            </Button>
             <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-md border px-4 text-sm font-medium hover:bg-muted">
               <Upload className="size-4" />
               Restore backup
@@ -138,9 +143,6 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
             </label>
           </div>
         </section>
-        {isDesktop && (
-          <DriveBackup backupJson={() => JSON.stringify(makeBackup(qa.overrides, cfg), null, 2)} />
-        )}
         {isDesktop && (
           <section className="mb-4 rounded-lg border bg-card p-4">
             <h2 className="mb-1 font-medium">Windows updates</h2>

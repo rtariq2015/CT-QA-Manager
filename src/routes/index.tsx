@@ -1,3 +1,4 @@
+import { countByUnit } from "@/lib/qa-unit-views";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ArrowRight, CalendarDays, ChevronRight, History } from "lucide-react";
 import { useMemo } from "react";
@@ -118,6 +119,14 @@ function Today() {
   const filing = pending.filter((report) => reportReviewLane(report) === "filing").length;
   const exceptions = pending.length - filing;
   const importIssues = failedImports.length;
+  const waitingByUnit = useMemo(() => {
+    const counts = countByUnit(pending, config);
+    for (const { binding } of failedImports) {
+      const id = binding?.unitId;
+      if (id) counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }, [pending, failedImports, config]);
   const reviewCount = pending.length + importIssues;
   const unassigned = reports.filter((report) => report.identity?.state !== "assigned").length;
   const dueIn = schedule.dueDay - Number(today.slice(8));
@@ -192,6 +201,32 @@ function Today() {
         )}
         <ul className="divide-y">
           {scanners.map(({ name, unitId, results, access }, index) => {
+            const waiting = unitId && waitingByUnit[unitId];
+            const actions = (
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                <Link
+                  to="/settings"
+                  hash={unitId ? `scanner-${unitId}` : ""}
+                  className={
+                    access.state === "failed"
+                      ? "font-medium text-destructive underline"
+                      : "text-muted-foreground hover:underline"
+                  }
+                >
+                  {access.label}
+                  {access.state === "failed" && " · Check folders"}
+                </Link>
+                {waiting ? (
+                  <Link
+                    to="/review"
+                    search={{ unit: unitId }}
+                    className="font-medium text-primary underline"
+                  >
+                    Review ({waiting})
+                  </Link>
+                ) : null}
+              </div>
+            );
             if (!results)
               return (
                 <li
@@ -200,12 +235,7 @@ function Today() {
                   className={`${scannerColumns} px-4 py-3 md:px-5`}
                 >
                   <span className="break-words font-semibold">{name}</span>
-                  <Link
-                    to="/settings"
-                    className="text-sm text-primary hover:underline md:col-span-3"
-                  >
-                    {access.label}
-                  </Link>
+                  <div className="md:col-span-3">{actions}</div>
                 </li>
               );
             const { scanner, daily, issue, monthly, monthlyFlags } = results;
@@ -225,12 +255,7 @@ function Today() {
                   <ScannerDot id={scanner} />
                   <div className="min-w-0">
                     <p className="break-words font-semibold">{name}</p>
-                    <Link
-                      to="/settings"
-                      className="block text-xs text-muted-foreground hover:underline"
-                    >
-                      {access.label}
-                    </Link>
+                    {actions}
                     {config.units.find((unit) => unit.id === unitId)?.provisional && (
                       <p className="text-xs text-muted-foreground">
                         Confirm this scanner's model in Settings. Only reports already assigned to
@@ -334,10 +359,10 @@ function Today() {
         <p className="mt-4 text-sm text-muted-foreground">
           {unassigned} saved {unassigned === 1 ? "report is" : "reports are"} not matched to a
           scanner yet.{" "}
-          <Link to="/review" className="underline">
+          <Link to="/review" search={{ unit: "legacy" }} className="underline">
             Match them in Review
           </Link>
-          ; the program never guesses from a name or model.
+          .
         </p>
       )}
       {reviewCount > 0 && (

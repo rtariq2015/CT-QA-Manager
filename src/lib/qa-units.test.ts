@@ -235,7 +235,7 @@ it("keeps provisional source associations unassigned and rejects stale source re
   ).toMatchObject({ state: "conflict" });
 });
 
-import { modelFilter, reportsForUnit, unitFilter } from "./qa-unit-views";
+import { modelFilter, reportsForUnit, scannerSearch, unitFilter } from "./qa-unit-views";
 import { buildCsv, savedPaths } from "./qa-library";
 import { reviewMatchKey } from "./qa-review-matching";
 it("keeps unit-specific views and export paths disjoint despite identical names", () => {
@@ -436,4 +436,21 @@ it("rejects explicit assignments that contradict a known printed identifier", ()
   };
   expect(() => assignment(c, x, c.units[0]!.id)).toThrow(/contradicts|different/);
   expect(assignment(c, x, c.units[1]!.id).assignments[x.id]?.unitId).toBe(c.units[1]!.id);
+});
+
+it("keeps the physical scanner across records without leaking page filters into another workflow", () => {
+  const selection = {
+    unit: "unit-second",
+    scanner: "drive",
+    month: "2026-02",
+    lane: "failed",
+    result: "OK",
+  };
+  for (const to of ["/monthly", "/reports", "/review", "/exports", "/folders", "/trends"]) {
+    expect(scannerSearch(to, selection)).toEqual({ unit: "unit-second" });
+    expect(scannerSearch(to, { unit: "legacy" })).toEqual({ unit: "legacy" });
+    expect(scannerSearch(to, { unit: "" })).toEqual({ unit: "__invalid__" });
+    expect(scannerSearch(to, {})).toEqual({ unit: undefined });
+  }
+  for (const to of ["/", "/settings", "/help"]) expect(scannerSearch(to, selection)).toEqual({});
 });

@@ -299,6 +299,8 @@ it("metadata Restore retains names/filings/paths but clears prior session reacha
   await screen.findByRole("img", { name: "All folder checks succeeded" });
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Backup & recovery" }));
   fireEvent.click(screen.getByRole("tab", { name: "Backup & recovery" }));
+  expect(screen.getByRole("heading", { name: "Settings and filing decisions only" })).toBeVisible();
+  expect(screen.getByText(/excludes report PDFs and passwords/)).toBeVisible();
   const backup = makeBackup({ r42: "Daily" }, { ...f.initial, dueDay: 19 });
   await act(async () =>
     fireEvent.change(screen.getByLabelText("Restore backup"), {

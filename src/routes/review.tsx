@@ -102,6 +102,7 @@ function Review() {
     const filing: typeof pending = [];
     const exceptions = [];
     for (const report of pending) {
+      if (month && !report.date.startsWith(month)) continue;
       if (reportReviewLane(report) === "filing") filing.push(report);
       else {
         const issue = reportAlert(report);
@@ -112,7 +113,7 @@ function Review() {
       filing,
       exceptions: exceptions.sort((a, b) => b.rank - a.rank).map(({ report }) => report),
     };
-  }, [pending]);
+  }, [pending, month]);
   const active =
     view ??
     (lanes.exceptions.length
@@ -122,15 +123,7 @@ function Review() {
         : failedImports.length
           ? "failed"
           : "exceptions");
-  const lane = useMemo(
-    () =>
-      active === "failed"
-        ? []
-        : month
-          ? lanes[active].filter((report) => report.date.startsWith(month))
-          : lanes[active],
-    [active, month, lanes],
-  );
+  const lane = active === "failed" ? [] : lanes[active];
   const scoped = useMemo(
     () => (scanner ? lane.filter((r) => r.scanner === scanner) : lane),
     [scanner, lane],
@@ -180,7 +173,7 @@ function Review() {
         aria-pressed={active === "failed"}
         onClick={() => selectView("failed")}
       >
-        Import issues ({failedImports.length})
+        Import issues ({failedImports.length}){month && " · all dates"}
       </Button>
     </div>
   );
@@ -396,17 +389,39 @@ function Review() {
     onKeyDown: onReviewKey,
   };
 
+  const totalWaiting = allPending.length + allFailed.length;
+  const scannerPicker = (
+    <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
+      <UnitFilter
+        counts={unitCounts}
+        value={unit}
+        onChange={(unit) => {
+          setCurrentId(undefined);
+          void navigate({ search: (current) => ({ ...current, unit, scanner: undefined }) });
+        }}
+      />
+      {(unit || month) && (
+        <button
+          type="button"
+          className="mb-3 text-sm text-primary underline"
+          onClick={() => {
+            setCurrentId(undefined);
+            void navigate({ search: {} });
+          }}
+        >
+          Show all waiting items ({totalWaiting})
+        </button>
+      )}
+    </div>
+  );
+
   if (active === "failed") {
     return (
       <div
         {...shortcutRegion}
         className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
-        <UnitFilter
-          counts={unitCounts}
-          value={unit}
-          onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
-        />
+        {scannerPicker}
         <PageHeader eyebrow="Review" title="Import issues" />
         <div className="mb-4">{selection}</div>
         <FailedImports failures={failedImports} />
@@ -420,11 +435,7 @@ function Review() {
         {...shortcutRegion}
         className="mx-auto max-w-3xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
-        <UnitFilter
-          counts={unitCounts}
-          value={unit}
-          onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
-        />
+        {scannerPicker}
         <PageHeader
           eyebrow="Review"
           title={
@@ -466,11 +477,7 @@ function Review() {
       {...shortcutRegion}
       className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
     >
-      <UnitFilter
-        counts={unitCounts}
-        value={unit}
-        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
-      />
+      {scannerPicker}
       <PageHeader eyebrow="Review" title="QA review">
         {lastFiling && (
           <Button

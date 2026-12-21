@@ -1,7 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useConnection } from "@/components/qa/LiveLog";
-import { Pill } from "@/components/qa/ui";
 import { Button } from "@/components/ui/button";
 import { folderCheck } from "@/lib/qa-logger";
 import { hasFolderPath, kindOf, type FolderKind, type Source } from "@/lib/qa-settings";
@@ -9,11 +8,24 @@ import { loginKey, passwordKey } from "./connection";
 import { inp } from "./styles";
 import type { SettingsEditor } from "./useSettingsEditor";
 
-const KIND_LABEL: Record<FolderKind, string> = { local: "Local / Desktop", network: "Network" };
-const KIND_HINT: Record<FolderKind, string> = {
-  local: "A folder on this computer — no login needed.",
-  network:
-    "A shared folder on the hospital network — uses Windows access, with an optional share login.",
+const methods = ["local", "mapped", "network"] as const;
+type Method = FolderKind | "mapped";
+const access: Record<Method, { label: string; example: string; hint: string }> = {
+  local: {
+    label: "Local / Desktop",
+    example: String.raw`C:\QA`,
+    hint: "Choose a folder on this computer or a USB drive.",
+  },
+  mapped: {
+    label: "Mapped Windows drive",
+    example: String.raw`Z:\QA`,
+    hint: "Use the drive letter shown in File Explorer. Windows handles access. No password is submitted.",
+  },
+  network: {
+    label: "Network",
+    example: String.raw`\\server\share\QA`,
+    hint: "Enter the shared folder path. Leave the account blank to use your Windows access.",
+  },
 };
 
 /** One scanner folder: its path, type, login and connection state. */
@@ -48,7 +60,8 @@ export function FolderEditor({
     save,
   } = editor;
   const [editing, setEditing] = useState(!sourceCommitted(s) || !hasFolderPath(s));
-  const [accessChoice, setAccessChoice] = useState<"local" | "network" | "mapped">();
+  const [accessChoice, setAccessChoice] = useState<Method>();
+  const hintId = useId();
   const conn = useConnection();
   const i = cfg.sources.indexOf(s);
   const kind = kindOf(s);
@@ -56,6 +69,9 @@ export function FolderEditor({
     kind === "network" &&
     (accessChoice === "mapped" ||
       (!accessChoice && !s.user?.trim() && /^[a-z]:[\\/]/i.test(s.path.trim())));
+  const method = mapped ? "mapped" : kind;
+  const { label, example, hint } = access[method];
+  const result = outcome(s);
   const check = folderCheck(conn, s);
   const configured = hasFolderPath(s);
   const key = loginKey(s);
@@ -70,9 +86,9 @@ export function FolderEditor({
         <div className="min-w-0">
           <p className="break-all font-mono text-sm">{s.path || "Choose a folder"}</p>
           <p
-            className={`text-xs font-medium ${s.enabled === false ? "text-muted-foreground" : check?.ok || opened ? "text-ok" : check?.ok === false ? "text-destructive" : "text-warn"}`}
+            className={`text-xs font-medium ${s.enabled === false ? "text-muted-foreground" : check?.ok === false ? "text-destructive" : check?.ok || opened ? "text-ok" : "text-warn"}`}
           >
-            {mapped ? "Mapped Windows drive" : KIND_LABEL[kind]} ·{" "}
+            {label} ·{" "}
             {s.enabled === false
               ? "Disabled"
               : check?.ok
@@ -110,41 +126,54 @@ export function FolderEditor({
             )}
         </div>
       </div>
-      {outcome(s) && (
-        <p role={outcome(s)!.failed ? "alert" : "status"} className="text-sm sm:col-span-3">
-          {outcome(s)!.message}
+      {result && (
+        <p role={result.failed ? "alert" : "status"} className="text-sm sm:col-span-3">
+          {result.message}
         </p>
       )}
       <div hidden={!editing} className="grid gap-3 sm:col-span-3">
-        <Button variant="outline" onClick={() => setSrc(i, { enabled: s.enabled === false })}>
-          {s.enabled === false ? "Enable folder" : "Disable folder"}
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className="size-11"
-          aria-label={`Disconnect folder for ${unitName}`}
-          onClick={() => set({ sources: cfg.sources.filter((_, j) => j !== i) })}
-        >
-          <Trash2 />
-          <span className="sr-only">Disconnect folder</span>
-        </Button>
+        <div className="space-y-2 sm:col-span-3">
+          <p className="text-sm font-medium">Folder type</p>
+          <div
+            role="group"
+            aria-label={`Folder type for ${unitName}`}
+            className="flex flex-wrap gap-1"
+          >
+            {methods.map((choice) => (
+              <Button
+                key={choice}
+                type="button"
+                variant={method === choice ? "default" : "outline"}
+                aria-pressed={method === choice}
+                onClick={() => {
+                  setAccessChoice(choice);
+                  if (choice === "mapped") setPw((current) => ({ ...current, [secretKey]: "" }));
+                  setKind(i, choice === "mapped" ? "network" : choice);
+                }}
+              >
+                {access[choice].label}
+              </Button>
+            ))}
+          </div>
+          <p id={hintId} className="text-sm text-muted-foreground">
+            {isDesktop ? hint : "Use Folders to grant browser access for this session."}
+            {mapped &&
+              s.user &&
+              " A configured account is retained. Choose Network to clear it or enter its share path."}
+          </p>
+        </div>
         <label className="text-sm sm:col-span-3">
           Folder path
           <input
             className={`${inp} mt-1 font-mono`}
             value={s.path}
             onChange={(e) => setSrc(i, { path: e.target.value })}
-            placeholder={
-              kind === "local"
-                ? String.raw`C:\Users\you\Desktop\QA or E:\EXCITE-ED`
-                : String.raw`\\server\share`
-            }
+            placeholder={example}
+            aria-describedby={hintId}
           />
         </label>
         <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
-          {isDesktop ? (
+          {isDesktop && (
             <>
               <Button variant="outline" onClick={() => void setup.choose(s.id!)}>
                 Choose existing folder for {unitName}
@@ -153,58 +182,6 @@ export function FolderEditor({
                 <span className="text-xs">Explicit folder selection pending Save</span>
               )}
             </>
-          ) : (
-            <span className="text-xs">
-              Folder label only; use Folders to request browser access.
-            </span>
-          )}
-          <span className="text-sm text-muted-foreground">Folder type</span>
-          <div
-            role="group"
-            aria-label={`Folder type for ${s.name}`}
-            className="inline-flex rounded-md border p-0.5"
-          >
-            {(["local", "network"] as FolderKind[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={kind === k && !mapped}
-                onClick={() => {
-                  setAccessChoice(k);
-                  setKind(i, k);
-                }}
-                className={`rounded px-3 py-1.5 text-sm font-medium ${kind === k && !mapped ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
-                {KIND_LABEL[k]}
-              </button>
-            ))}
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            aria-pressed={mapped}
-            onClick={() => {
-              setAccessChoice("mapped");
-              setPw((current) => ({ ...current, [secretKey]: "" }));
-              setKind(i, "network");
-            }}
-          >
-            Mapped Windows drive
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            Enter C:\ for local, Z:\ for a mapped drive, or \\server\share for network access.{" "}
-            {KIND_HINT[kind]}
-          </span>
-          {s.enabled === false ? (
-            <Pill tone="muted">Disabled</Pill>
-          ) : check?.ok === false ? (
-            <Pill tone="bad">Last check failed</Pill>
-          ) : check?.ok ? (
-            <Pill tone="ok">Folder reachable</Pill>
-          ) : opened ? (
-            <Pill tone="ok">Folder opened</Pill>
-          ) : (
-            <Pill tone="muted">{configured ? "Awaiting check" : "Folder not set"}</Pill>
           )}
           {check?.successfulAt && (
             <time className="text-xs text-muted-foreground" dateTime={check.successfulAt}>
@@ -219,9 +196,8 @@ export function FolderEditor({
         {kind === "network" && !mapped && (
           <div className="grid gap-2 sm:col-span-3 sm:grid-cols-2">
             <p className="text-xs text-muted-foreground sm:col-span-2">
-              Optional: leave the account blank to use existing Windows access. An entered account
-              requires its approved saved login. For a mapped drive, use its Windows connection;
-              clear this account or enter the UNC share to use different credentials.
+              If you enter a username, use an approved login for this share. For a drive letter,
+              select Mapped Windows drive.
             </p>
             <label className="text-sm">
               Username
@@ -282,15 +258,6 @@ export function FolderEditor({
             </details>
           </div>
         )}
-        {mapped && (
-          <p className="text-xs text-muted-foreground">
-            Enter a mapped drive path such as Z:\QA to use its existing Windows connection. No
-            password is submitted.{" "}
-            {s.user
-              ? "A configured account is retained; choose Network to clear it explicitly or enter its UNC share before connecting."
-              : ""}
-          </p>
-        )}
         {isDesktop && (
           <Button
             disabled={
@@ -306,10 +273,26 @@ export function FolderEditor({
             Connect &amp; Save
           </Button>
         )}
-        <p className="text-xs text-muted-foreground">
-          Disable or disconnect takes effect on Save. Reports and history are retained. Windows
-          drive mappings are never removed.
-        </p>
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-3 border-t pt-2">
+          <Button variant="outline" onClick={() => setSrc(i, { enabled: s.enabled === false })}>
+            {s.enabled === false ? "Enable folder" : "Disable folder"}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-11"
+            aria-label={`Disconnect folder for ${unitName}`}
+            onClick={() => set({ sources: cfg.sources.filter((_, j) => j !== i) })}
+          >
+            <Trash2 />
+            <span className="sr-only">Disconnect folder</span>
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Disable or disconnect takes effect on Save. Reports and history are retained. Windows
+            drive mappings are never removed.
+          </p>
+        </div>
       </div>
     </div>
   );

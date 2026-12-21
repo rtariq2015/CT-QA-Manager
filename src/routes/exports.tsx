@@ -46,6 +46,13 @@ function Exports() {
   const [month, setMonth] = useState("all");
   const [type, setType] = useState("all");
   const [status, setStatus] = useState("all");
+  function clearFilters() {
+    setScanner("all");
+    setYear("all");
+    setMonth("all");
+    setType("all");
+    setStatus("all");
+  }
   const active = [scanner, year, month, type, status].filter((v) => v !== "all").length;
   const [busy, setBusy] = useState(false);
   const years = useMemo(
@@ -69,7 +76,9 @@ function Exports() {
     ? unitDisplayName(chosen, config.units)
     : unit === "legacy"
       ? `Unassigned${scanner === "all" ? "" : ` ${SCANNERS.find((s) => s.id === scanner)?.name}`}`
-      : "All scanners";
+      : unit
+        ? "Unknown scanner"
+        : "All scanners";
   const title =
     `CT QA export — ${exported} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
   const monthName = (value: string) =>
@@ -116,15 +125,18 @@ function Exports() {
     <div className="mx-auto max-w-5xl">
       <UnitFilter
         value={unit}
-        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
+        onChange={(unit) => {
+          setScanner("all");
+          void navigate({ search: { unit } });
+        }}
       />
       <PageHeader
         eyebrow="Exports"
         title={`${list.length} ${list.length === 1 ? "report" : "reports"} selected`}
       />
       <p className="-mt-2 mb-4 text-sm text-muted-foreground">
-        {withPdf} of {list.length} reports have a saved PDF. If the ZIP cannot include a PDF, its
-        list says which one and why.
+        <strong>{exported}</strong> · {withPdf} of {list.length} reports have a saved PDF. If the
+        ZIP cannot include a PDF, its list says which one and why.
       </p>
       <div className="mb-5 flex flex-wrap items-center gap-2" aria-label="Export filters">
         {unit === "legacy" && (
@@ -149,6 +161,9 @@ function Exports() {
           aria-label="Year"
         >
           <option value="all">All years</option>
+          {year !== "all" && !years.includes(year) && (
+            <option value={year}>{year} (no reports)</option>
+          )}
           {years.map((y) => (
             <option key={y}>{y}</option>
           ))}
@@ -190,17 +205,7 @@ function Exports() {
           <option>Not available</option>
         </select>
         {active > 0 && (
-          <Button
-            variant="ghost"
-            className="h-11"
-            onClick={() => {
-              setScanner("all");
-              setYear("all");
-              setMonth("all");
-              setType("all");
-              setStatus("all");
-            }}
-          >
+          <Button variant="ghost" className="h-11" onClick={clearFilters}>
             Clear
           </Button>
         )}

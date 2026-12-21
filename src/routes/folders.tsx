@@ -131,7 +131,15 @@ function Folders() {
 
       <div className="mb-5 grid gap-3 rounded-lg border bg-card p-4 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
         <p className="text-muted-foreground">
-          Browse saved reports by scanner, year, month, and report type.
+          Save an organized copy of the available PDFs. To choose a month or include a spreadsheet,{" "}
+          <button
+            className="font-medium text-primary underline"
+            onClick={() => void navigate({ to: "/exports", search: { unit } })}
+            disabled={!!busy}
+          >
+            open Exports
+          </button>
+          .
         </p>
         <Button
           variant="outline"

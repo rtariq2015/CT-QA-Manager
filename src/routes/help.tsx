@@ -21,6 +21,8 @@ const FAQ: [string, string][] = [
   ["How is Daily vs Monthly decided?", "From the words printed inside the PDF (Quality Daily, IEC Constancy, test list), never the file name or folder. Review shows reports that need a filing decision."],
   ["Why is “Monthly” set by the department?", "Monthly groups supported checks from filed Monthly PDFs. You can set the due day in Settings."],
   ["One month, several PDFs?", "Yes. Monthly tests can be spread over several PDFs. The Monthly page combines them per scanner."],
+  ["Which folder type should I choose on Windows?", "Choose Local / Desktop for this computer or a USB stick. Choose Mapped Windows drive for a network drive with a letter in File Explorer. Choose Network for a shared path such as \\\\server\\share."],
+  ["Why can I see saved reports when a folder is offline?", "The Windows app keeps saved PDFs with the program. To read new reports, reconnect the drive or use Edit folder in Settings to update its path, then choose Connect & Save."],
   ["Are reports uploaded anywhere?", "The app reads PDFs on this computer. The Windows app keeps a copy in the QA Library next to the program."],
 ];
 

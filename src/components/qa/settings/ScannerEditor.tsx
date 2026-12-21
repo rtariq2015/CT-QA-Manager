@@ -24,6 +24,7 @@ export function ScannerEditor({
   const [reading, setReading] = useState(false);
   const isNew = !qa.config.units.some((old) => old.id === unit.id);
   const card = useRef<HTMLElement>(null);
+  const folders = cfg.sources.filter((source) => source.unitId === unit.id);
   const expanded = editorId === unit.id;
   useEffect(() => {
     if (expanded && isNew) card.current?.scrollIntoView?.({ block: "start" });
@@ -32,18 +33,16 @@ export function ScannerEditor({
     <section
       ref={card}
       aria-label={`Scanner ${unit.name}`}
+      id={`scanner-${unit.id}`}
       data-unit-id={unit.id}
-      className="scroll-mt-28 space-y-3 rounded-lg border bg-card p-4"
+      className="scroll-mt-48 target:ring-2 target:ring-primary space-y-3 rounded-lg border bg-card p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
           <p className="text-xs text-muted-foreground">
             {SCANNERS.find((model) => model.id === unit.model)?.name ?? "Model not selected"} ·{" "}
-            {cfg.sources.filter((source) => source.unitId === unit.id).length}{" "}
-            {cfg.sources.filter((source) => source.unitId === unit.id).length === 1
-              ? "folder"
-              : "folders"}
+            {folders.length} {folders.length === 1 ? "folder" : "folders"}
           </p>
         </div>
         <Button
@@ -144,17 +143,15 @@ export function ScannerEditor({
         )}
       </div>
       <div className="space-y-2">
-        {folderRows(cfg.sources, conn.opened)
-          .filter(({ source }) => source.unitId === unit.id)
-          .map((row) => (
-            <FolderEditor
-              key={row.source.id}
-              editor={editor}
-              source={row.source}
-              opened={Boolean(row.opened)}
-              unitName={unit.name}
-            />
-          ))}
+        {folderRows(folders, conn.opened).map((row) => (
+          <FolderEditor
+            key={row.source.id}
+            editor={editor}
+            source={row.source}
+            opened={Boolean(row.opened)}
+            unitName={unit.name}
+          />
+        ))}
         {unit.provisional && (
           <p className="text-sm text-warn">
             Choose and confirm the scanner model in Edit before adding another folder.

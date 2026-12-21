@@ -26,6 +26,7 @@ import {
 import { useQa } from "@/lib/qa-store";
 import { holdQaWrites, type QaWriteAdmission } from "@/lib/qa-write-barrier";
 import {
+  requestFolderRefresh,
   connectionKey,
   connectionReason,
   loginKey,
@@ -349,7 +350,7 @@ export function useSettingsEditor() {
       savingRef.current = false;
       setSaving(false);
     }
-    if (reread) window.dispatchEvent(new Event("ctqa:reconnect"));
+    if (reread) requestFolderRefresh();
   };
   const cancel = () => {
     if (savingRef.current) return;
@@ -370,7 +371,7 @@ export function useSettingsEditor() {
       await bridge.saveLogin(source, password);
       setPw((current) => ({ ...current, [passwordKey(source)]: "" }));
       setLoginRevision((value) => value + 1);
-      window.dispatchEvent(new Event("ctqa:reconnect"));
+      requestFolderRefresh();
       toast.success("Network login saved");
     } catch {
       toast.error("Could not save the network login.");
@@ -383,7 +384,7 @@ export function useSettingsEditor() {
       const approved = await desktop()?.approveLegacyLogin({ ...source, kind: "network" });
       setLoginRevision((value) => value + 1);
       if (approved) {
-        window.dispatchEvent(new Event("ctqa:reconnect"));
+        requestFolderRefresh();
         toast.success(`Network login approved for ${source.name}`);
       }
     } catch {

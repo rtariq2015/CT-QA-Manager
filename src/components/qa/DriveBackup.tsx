@@ -59,10 +59,10 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
         Save reports, scanner settings, filing history and the Review Inbox to a private folder.
         Network logins stay on this computer.
       </p>
-      <p className="text-sm text-muted-foreground">
-        To migrate or restore, close the older app and choose its 5.9.15 program folder or a full
-        6.0 backup. Recovery creates a separate copy and leaves your current library open. Allow
-        space for two copies when migrating.
+      <p className="text-sm">
+        {folder
+          ? "Choose Back up now to save a full copy to this folder."
+          : "Choose a backup folder first, then select Back up now."}
       </p>
       {folder && (
         <p className="break-all text-sm">
@@ -73,11 +73,6 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
         <Button variant="outline" disabled={busy} onClick={() => void run("choose")}>
           {folder ? "Change destination" : "Choose backup folder"}
         </Button>
-        {desktop()?.recoverLibrary && (
-          <Button variant="outline" disabled={busy} onClick={() => void run("recover")}>
-            Migrate or restore a copy
-          </Button>
-        )}
         {folder && (
           <>
             <Button variant="outline" disabled={busy} onClick={() => void run("test")}>
@@ -106,6 +101,17 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
+      )}
+      {desktop()?.recoverLibrary && (
+        <div className="space-y-2 border-t pt-3">
+          <p className="text-sm text-muted-foreground">
+            To recover a separate copy, select a full 6.0 backup or a closed 5.9.15 program folder.
+            Your current library stays open. Allow space for two copies when migrating.
+          </p>
+          <Button variant="outline" disabled={busy} onClick={() => void run("recover")}>
+            Migrate or restore a copy
+          </Button>
+        </div>
       )}
       <details className="text-sm text-muted-foreground">
         <summary className="cursor-pointer">Restore a full backup</summary>

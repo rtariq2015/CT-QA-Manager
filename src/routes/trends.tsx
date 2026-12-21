@@ -144,7 +144,10 @@ function Trends() {
       <UnitFilter
         required
         value={unit}
-        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
+        onChange={(unit) => {
+          setPicked(null);
+          void navigate({ search: (current) => ({ ...current, unit }), state: {} });
+        }}
       />
       <PageHeader eyebrow={`Trends · ${info.frequency}`} title={info.label}>
         <div className="flex gap-1">
@@ -380,9 +383,22 @@ function Trends() {
             </table>
             {pickedPoint && (
               <div>
-                <div className="mb-2 flex items-center gap-2">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
                   <Pill tone="muted">{pickedPoint.r.fileName}</Pill>
                   <span className="text-sm text-muted-foreground">page {pickedPoint.m.page}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void navigate({
+                        to: "/reports",
+                        search: { unit, date: pickedPoint.r.date, view: "list" },
+                        state: { qaReportId: pickedPoint.r.id, qaReportPage: pickedPoint.m.page },
+                      })
+                    }
+                  >
+                    Open in Reports
+                  </Button>
                 </div>
                 <ReportPreview
                   key={pickedPoint.r.id}
