@@ -48,8 +48,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $folder = Join-Path $PWD 'electron-release/CT QA Manager-win32-x64'
-          $exe = Join-Path $folder 'CT QA Manager.exe'
+          $folder = Join-Path $PWD 'electron-release/CT QA Manager 6 Beta-win32-x64'
+          $exe = Join-Path $folder 'CT QA Manager 6 Beta.exe'
           $db = Join-Path $folder 'QA State/ctqa.sqlite'
           $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
           $title = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
