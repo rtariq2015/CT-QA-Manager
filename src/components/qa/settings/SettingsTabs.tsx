@@ -36,40 +36,14 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
     }
   };
   return (
-    <Tabs defaultValue="network">
+    <Tabs defaultValue="general">
       <TabsList className="mb-4 flex h-auto flex-wrap">
-        <TabsTrigger value="network">Settings files</TabsTrigger>
-        <TabsTrigger value="schedule">Schedule</TabsTrigger>
-        <TabsTrigger value="appearance">Appearance</TabsTrigger>
-        <TabsTrigger value="backup">Backup & help</TabsTrigger>
-        <TabsTrigger value="log">Activity log</TabsTrigger>
-        <TabsTrigger value="usb">Portable / USB</TabsTrigger>
+        <TabsTrigger value="general">General</TabsTrigger>
+        <TabsTrigger value="backup">Backup &amp; recovery</TabsTrigger>
+        <TabsTrigger value="advanced">Advanced</TabsTrigger>
+        <TabsTrigger value="troubleshooting">Troubleshooting</TabsTrigger>
       </TabsList>
-      <TabsContent value="network">
-        <p className="mt-3 text-sm text-muted-foreground">
-          Windows saves Settings.json next to the program. Copy that file beside the executable
-          before launching, or import it here. Passwords stay encrypted on this PC.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="outline" onClick={exportJson}>
-            Download Settings.json
-          </Button>
-          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-medium hover:bg-muted">
-            <Upload className="size-4" />
-            Import Settings.json
-            <input
-              type="file"
-              accept=".json,application/json"
-              className="sr-only"
-              onChange={(e) => {
-                void importSettings(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
-      </TabsContent>
-      <TabsContent value="schedule">
+      <TabsContent value="general">
         <section className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-3">
           <label className="text-sm">
             Monthly due day
@@ -107,8 +81,6 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
             </select>
           </label>
         </section>
-      </TabsContent>
-      <TabsContent value="appearance">
         <p className="mb-3 text-sm">
           Appearance applies immediately, separately from the scanner settings draft.
         </p>
@@ -187,23 +159,30 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
             </Button>
           </section>
         )}
-        <section className="rounded-lg border bg-card p-4">
-          <h2 className="mb-1 font-medium">Problem report</h2>
-          <p className="mb-3 text-sm text-muted-foreground">
-            Download recent scan totals, timings, and error codes for troubleshooting. The export
-            omits PDF contents, filenames, and folder paths.
-          </p>
-          <Button variant="outline" onClick={problemReport}>
-            Download problem report
+      </TabsContent>
+      <TabsContent value="advanced">
+        <p className="mt-3 text-sm text-muted-foreground">
+          Windows saves Settings.json next to the program. Copy that file beside the executable
+          before launching, or import it here. Passwords stay encrypted on this PC.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="outline" onClick={exportJson}>
+            Download Settings.json
           </Button>
-        </section>
-      </TabsContent>
-      <TabsContent value="log">
-        <section className="rounded-lg border bg-card p-4">
-          <LiveLogView tall />
-        </section>
-      </TabsContent>
-      <TabsContent value="usb">
+          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-medium hover:bg-muted">
+            <Upload className="size-4" />
+            Import Settings.json
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="sr-only"
+              onChange={(e) => {
+                void importSettings(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
         <section className="rounded-lg border bg-card p-4 text-sm">
           {isDesktop ? (
             <>
@@ -239,6 +218,21 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
               </Button>
             </>
           )}
+        </section>
+      </TabsContent>
+      <TabsContent value="troubleshooting">
+        <section className="rounded-lg border bg-card p-4">
+          <h2 className="mb-1 font-medium">Problem report</h2>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Download recent scan totals, timings, and error codes for troubleshooting. The export
+            omits PDF contents, filenames, and folder paths.
+          </p>
+          <Button variant="outline" onClick={problemReport}>
+            Download problem report
+          </Button>
+        </section>
+        <section className="rounded-lg border bg-card p-4">
+          <LiveLogView tall />
         </section>
       </TabsContent>
     </Tabs>

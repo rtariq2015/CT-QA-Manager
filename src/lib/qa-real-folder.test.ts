@@ -7,6 +7,7 @@ const { createRealFolder } = createRequire(import.meta.url)("../../electron/real
   createRealFolder(options?: {
     realpath?: (folder: string) => string | Promise<string>;
     now?: () => number;
+    timeoutMs?: number;
   }): (folder: string, options?: { fresh?: boolean }) => Promise<string | undefined>;
 };
 const offline = () => Promise.reject(new Error("SYNTHETIC_OFFLINE"));
@@ -129,4 +130,14 @@ it("does not count its own slow answer as a pause", async () => {
   await realFolder("/synthetic/off");
   realpath.mockImplementation(() => new Promise(() => {}));
   expect(await realFolder("/synthetic/off")).toBeUndefined();
+});
+
+it("bounds a cold offline check so a healthy mixed folder can still be read", async () => {
+  const realFolder = createRealFolder({
+    timeoutMs: 10,
+    realpath: (folder) =>
+      folder.endsWith("offline") ? new Promise<string>(() => {}) : Promise.resolve(folder),
+  });
+  expect(await realFolder("/synthetic/offline")).toBeUndefined();
+  expect(await realFolder("/synthetic/healthy")).toBe("/synthetic/healthy");
 });

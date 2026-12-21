@@ -5,6 +5,7 @@
 // same storage origin for scanner settings and filing decisions across launches.
 const { app, BrowserWindow, dialog, shell, ipcMain, protocol, safeStorage, session } = require("electron");
 const { execFile } = require("child_process");
+const { createNetUse, networkAccountKey } = require("./network-access.cjs");
 const path = require("path");
 const fs = require("fs");
 const { createCatalog } = require("./catalog.cjs");
@@ -283,44 +284,43 @@ const networkLogins = () => createNetworkLogins(
   safeStorage,
 );
 handleAppMessage("ctqa:loginStatus", (_e, source) => networkLogins().status(source));
-handleAppMessage("ctqa:saveLogin", (_e, source, password) => networkLogins().save(source, password));
+const failedNetworkAccounts = new Map();
+handleAppMessage("ctqa:saveLogin", (_e, source, password) => {
+  networkLogins().save(source, password);
+  failedNetworkAccounts.delete(networkAccountKey(source));
+});
 handleAppMessage("ctqa:approveLegacyLogin", (_e, source) => networkLogins().approveLegacy(source));
 
-function netUse(root, login) {
-  return new Promise((resolve) => {
-    if (process.platform !== "win32" || !root || !login) return resolve("skipped");
-    execFile("net", ["use", root, login.password, ...(login.user ? [`/user:${login.user}`] : []), "/persistent:no"], { windowsHide: true }, (err, _o, stderr) => {
-      const match = /\b(?:System error|error)\s+(\d+)\b/i.exec(String(stderr));
-      const nativeCode = match ? Number(match[1]) : /\b1219\b/.test(String(stderr)) ? 1219 : undefined;
-      // Windows may already have a connection under another account. Try reading it.
-      resolve(err ? { code: nativeCode === 1219 ? "credential-conflict" : "network-login-failed", nativeCode } : "ok");
-    });
-  });
-}
+const netUse = createNetUse(execFile);
 function folderFailure(source, code, message, nativeCode) {
   return { ok: false, error: `${source.name}: ${message}`, diagnostic: { code, nativeCode } };
 }
 
 async function openSourceFolder(source, open) {
   let loginResult;
+  if (source.enabled === false) return folderFailure(source, "folder-unavailable", "Folder disabled in Settings.");
   try {
     const rawPath = String(source.path || "");
     const p = process.platform === "win32" ? rawPath.trim() : rawPath;
     if (source.kind === "network") {
       const { status, root, login } = networkLogins().connection(source);
-      if (status === "legacy" || status === "required") {
+      if (status === "legacy" || status === "required" || (source.user?.trim() && !login)) {
         return folderFailure(
           source,
           "network-login-approval",
           "Approve or save a login for this network share in Settings.",
         );
       }
+      const accountKey = networkAccountKey(source);
+      if (login && failedNetworkAccounts.has(accountKey)) return folderFailure(source, failedNetworkAccounts.get(accountKey), "Sign-in is paused for this account. Check Windows access and update the saved login before retrying.");
       loginResult = await netUse(root, login);
-      if (loginResult?.code === "network-login-failed") {
+      if (["network-login-failed", "network-login-unknown"].includes(loginResult?.code)) failedNetworkAccounts.set(accountKey, loginResult.code);
+      if (loginResult?.code === "credential-conflict") return folderFailure(source, loginResult.code, "Windows is using another account. Resolve the account conflict in Windows; no mappings were removed.", loginResult.nativeCode);
+      if (loginResult?.code) {
         return folderFailure(
           source,
           loginResult.code,
-          "Login failed. Check the saved account and password.",
+          loginResult.code === "folder-unavailable" ? "Network unavailable or timed out. Check the network and retry." : "Sign-in was refused or could not be classified. Check Windows access or update the saved login before retrying.",
           loginResult.nativeCode,
         );
       }

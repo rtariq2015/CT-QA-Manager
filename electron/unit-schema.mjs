@@ -312,7 +312,11 @@ function sourceRow(row) {
       "user",
       "kind",
       "credentialTarget",
+      "enabled",
+      "kindMode",
     ]) ||
+    (row.kindMode !== undefined && !["auto", "manual"].includes(row.kindMode)) ||
+    (row.enabled !== undefined && typeof row.enabled !== "boolean") ||
     typeof row.name !== "string" ||
     !row.name.trim() ||
     typeof row.path !== "string" ||
@@ -598,6 +602,8 @@ export function fromSettingsJson(textValue) {
         "Username",
         "StoredUsername",
         "CredentialTarget",
+        "Enabled",
+        "KindMode",
       ]) ||
       !["Local", "Network"].includes(s.Type) ||
       !optional(s, "Username") ||
@@ -610,6 +616,8 @@ export function fromSettingsJson(textValue) {
         ? inferLegacyModel({ name: s.Name, path: s.Path })
         : undefined);
     return {
+      ...(s.KindMode !== undefined ? { kindMode: s.KindMode } : {}),
+      ...(s.Enabled !== undefined ? { enabled: s.Enabled } : {}),
       name: s.Name,
       path: s.Path,
       ...(model !== undefined ? { scanner: model } : {}),
@@ -648,6 +656,8 @@ export function toSettingsJson(value) {
       ReportAssignments: c.assignments,
       IdentifierMappings: c.identifierMappings,
       Sources: c.sources.map((s) => ({
+        ...(s.kindMode !== undefined ? { KindMode: s.kindMode } : {}),
+        ...(s.enabled !== undefined ? { Enabled: s.enabled } : {}),
         Id: s.id,
         UnitId: s.unitId,
         BindingRevision: s.bindingRevision,

@@ -2,7 +2,6 @@ import { Trash2 } from "lucide-react";
 import { useConnection } from "@/components/qa/LiveLog";
 import { Button } from "@/components/ui/button";
 import { SCANNERS, type ScannerId } from "@/lib/qa-data";
-import { folderCheck } from "@/lib/qa-logger";
 import { folderRows, type UnitConfig } from "@/lib/qa-settings";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { FolderEditor } from "./FolderEditor";
@@ -17,8 +16,7 @@ export function ScannerEditor({
   editor: SettingsEditor;
   unit: UnitConfig["units"][number];
 }) {
-  const { qa, cfg, editorId, openEditor, addFolder, editUnit, set, setIdentifier, outcome } =
-    editor;
+  const { qa, cfg, editorId, openEditor, addFolder, editUnit, set, setIdentifier } = editor;
   const conn = useConnection();
   return (
     <section
@@ -31,13 +29,10 @@ export function ScannerEditor({
           <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
           <p className="text-xs text-muted-foreground">
             {SCANNERS.find((model) => model.id === unit.model)?.name ?? "Model not selected"} ·{" "}
-            {(() => {
-              const primary = cfg.sources.find((source) => source.unitId === unit.id);
-              return primary
-                ? (outcome(primary)?.message ??
-                    (folderCheck(conn, primary)?.ok ? "Folder reachable" : "Not checked"))
-                : "No folder";
-            })()}
+            {cfg.sources.filter((source) => source.unitId === unit.id).length}{" "}
+            {cfg.sources.filter((source) => source.unitId === unit.id).length === 1
+              ? "folder"
+              : "folders"}
           </p>
         </div>
         <Button
@@ -46,6 +41,33 @@ export function ScannerEditor({
           onClick={() => openEditor(unit.id)}
         >
           Edit {unit.name}
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {folderRows(cfg.sources, conn.opened)
+          .filter(({ source }) => source.unitId === unit.id)
+          .map((row) => (
+            <FolderEditor
+              key={row.source.id}
+              editor={editor}
+              source={row.source}
+              opened={Boolean(row.opened)}
+              unitName={unit.name}
+            />
+          ))}
+        {unit.provisional && (
+          <p className="text-sm text-warn">
+            Choose and confirm the scanner model in Edit before adding another folder.
+          </p>
+        )}
+        <Button
+          variant="outline"
+          disabled={unit.provisional}
+          onClick={() => {
+            addFolder(unit.id);
+          }}
+        >
+          <span aria-hidden="true">＋</span> Add Folder
         </Button>
       </div>
       <div hidden={editorId !== unit.id} className="space-y-3" data-scanner-editor={unit.id}>
@@ -115,32 +137,8 @@ export function ScannerEditor({
             </Button>
           </div>
         )}
-        {folderRows(cfg.sources, conn.opened)
-          .filter(({ source }) => source.unitId === unit.id)
-          .slice(0, 1)
-          .map((row) => (
-            <FolderEditor
-              key={row.source.id ?? cfg.sources.indexOf(row.source)}
-              editor={editor}
-              source={row.source}
-              opened={Boolean(row.opened)}
-              unitName={unit.name}
-            />
-          ))}
         <details className="space-y-2 text-sm">
-          <summary>Advanced scanner details & additional folders</summary>
-          {folderRows(cfg.sources, conn.opened)
-            .filter(({ source }) => source.unitId === unit.id)
-            .slice(1)
-            .map((row) => (
-              <FolderEditor
-                key={row.source.id ?? cfg.sources.indexOf(row.source)}
-                editor={editor}
-                source={row.source}
-                opened={Boolean(row.opened)}
-                unitName={unit.name}
-              />
-            ))}
+          <summary>Advanced scanner details</summary>
           <label className="block">
             Scanner location (optional)
             <input
@@ -170,9 +168,6 @@ export function ScannerEditor({
             Renaming does not move saved reports. Serial and system IDs distinguish same-model
             machines; names never establish physical identity.
           </p>
-          <Button variant="outline" disabled={unit.provisional} onClick={() => addFolder(unit.id)}>
-            Add another existing folder
-          </Button>
         </details>
         <Button
           variant="outline"

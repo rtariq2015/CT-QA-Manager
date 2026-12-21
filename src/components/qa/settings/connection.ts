@@ -16,12 +16,16 @@ export const connectionKey = (source: Source) =>
   ]);
 export function connectionReason(diagnostic?: FolderDiagnostic) {
   const reasons: Record<string, string> = {
-    "network-login-failed": "Windows could not sign in with the saved network login.",
+    "network-login-unknown":
+      "Windows sign-in could not be classified. Check Windows access or update the saved login before retrying.",
+    "network-login-failed":
+      "Windows could not sign in. Update the saved account or password before retrying.",
     "network-login-approval": "Approve the existing login or enter a login for this share.",
     "credential-conflict":
       "Windows already has a connection using a different account. No connections were removed.",
     "folder-access-denied": "Access to the folder was denied.",
-    "folder-not-found": "The folder or drive could not be found.",
+    "folder-not-found":
+      "The folder or drive could not be found. Check the path, drive connection and network.",
     "folder-unavailable": "The folder could not be opened.",
     "source-unsafe": "The folder identity or containment could not be verified.",
     "folder-limit": "The folder exceeds the supported reading limits.",

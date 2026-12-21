@@ -62,6 +62,10 @@ async function start() {
     </QaProvider>,
   );
   await waitFor(() => expect(qa.catalogReadyForScan).toBe(true));
+  for (const button of screen.getAllByRole("button", { name: "Edit folder" }))
+    fireEvent.click(button);
+  for (const button of screen.getAllByRole("button", { name: /^Edit (?!folder)/ }))
+    fireEvent.click(button);
   return {
     ...f,
     get qa() {
@@ -209,7 +213,7 @@ it("browser registers a folderless scanner as metadata only", async () => {
     </QaProvider>,
   );
   await waitFor(() => expect(qa.settingsReady).toBe(true));
-  expect(screen.getByText(/no folders are created/)).toBeInTheDocument();
+  expect(screen.getByText(/choose its report folders/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add scanner" }));
   change("Scanner name", "Browser Xcite");
   await act(async () => screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ }).click());
@@ -292,8 +296,8 @@ it("metadata Restore retains names/filings/paths but clears prior session reacha
     </QaProvider>,
   );
   await screen.findByRole("img", { name: "All folder checks succeeded" });
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Backup & help" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Backup & help" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Backup & recovery" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Backup & recovery" }));
   const backup = makeBackup({ r42: "Daily" }, { ...f.initial, dueDay: 19 });
   await act(async () =>
     fireEvent.change(screen.getByLabelText("Restore backup"), {

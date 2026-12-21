@@ -8,7 +8,7 @@ export function scannerConnection(
   connection: Connection,
   paused: boolean,
 ): {
-  state: "paused" | "unchecked" | "failed" | "reachable";
+  state: "disabled" | "paused" | "unchecked" | "failed" | "reachable";
   label: string;
   at?: string | undefined;
 } {
@@ -16,7 +16,9 @@ export function scannerConnection(
   if (group.retired) return { state: "unchecked" as const, label: "Retired scanner" };
   if (!group.folders.length)
     return { state: "unchecked" as const, label: "No intake folder selected" };
-  const checks = group.folders.map((source) => {
+  const active = group.folders.filter((source) => source.enabled !== false);
+  if (!active.length) return { state: "disabled", label: "All folders disabled" };
+  const checks = active.map((source) => {
     const check = folderCheck(connection, source);
     if (check?.ok !== undefined && validTime(check.at)) return { ok: check.ok, at: check.at };
     const opened = connection.opened.find(

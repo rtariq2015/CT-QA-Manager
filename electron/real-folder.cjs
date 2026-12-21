@@ -17,9 +17,9 @@ const PAUSE_MS = 60_000;
  * An unreachable network folder can take a long time to answer. Once one has failed, later
  * checks do not wait for it: each one asks again in the background, so the folder counts from
  * the next check after it answers. `fresh`, and the first check after a pause, always ask again
- * and wait for that answer.
+ * and wait up to five seconds for that answer. A timed-out OS call may finish later.
  */
-function createRealFolder({ realpath = followLinks, now = Date.now } = {}) {
+function createRealFolder({ realpath = followLinks, now = Date.now, timeoutMs = 5_000 } = {}) {
   const unreachable = new Set(),
     queued = new Set(),
     asking = new Set(),
@@ -55,7 +55,15 @@ function createRealFolder({ realpath = followLinks, now = Date.now } = {}) {
   return async (folder, { fresh = false } = {}) => {
     const paused = Math.abs(now() - (checked.get(folder) ?? -Infinity)) > PAUSE_MS;
     try {
-      if (fresh || paused || !unreachable.has(folder)) return await ask(folder);
+      if (fresh || paused || !unreachable.has(folder)) {
+        let timer;
+        try {
+          return await Promise.race([
+            ask(folder),
+            new Promise((resolve) => { timer = setTimeout(() => { unreachable.add(folder); resolve(undefined); }, timeoutMs); }),
+          ]);
+        } finally { clearTimeout(timer); }
+      }
       if (!asking.has(folder)) queued.add(folder);
       askQueued();
       return undefined;

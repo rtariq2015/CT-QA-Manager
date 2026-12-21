@@ -75,4 +75,4 @@ function createNetworkLogins(file, legacyFile, encryption) {
   };
 }
 
-module.exports = { createNetworkLogins };
+module.exports = { createNetworkLogins, shareRoot };

@@ -32,25 +32,28 @@ function Settings() {
   const editor = useSettingsEditor();
   const { qa, draft, cfg, isDesktop, saving, draftError, addScanner, save, cancel } = editor;
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-5xl">
       <div className="sticky top-0 z-10 bg-background py-2">
         <PageHeader eyebrow="Settings" title="Settings">
-          <Button
-            variant={draft.dirty ? "default" : "outline"}
-            disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
-            onClick={() => void save()}
-          >
-            {saving ? "Saving…" : "Save"}
-          </Button>
-          <Button variant="outline" disabled={saving} onClick={cancel}>
-            Cancel changes
-          </Button>
+          {(!isDesktop || draft.dirty || saving || qa.reloadRequired || draft.conflict) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2">
+              <Button
+                variant={draft.dirty ? "default" : "outline"}
+                disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
+                onClick={() => void save()}
+              >
+                {saving ? "Saving…" : "Save"}
+              </Button>
+              <Button variant="outline" disabled={saving} onClick={cancel}>
+                Cancel changes
+              </Button>
+            </div>
+          )}
         </PageHeader>
       </div>
       <p className="mb-3 text-sm">
-        Changes are kept only after you press Save. Choose existing folders; no folders are created.
-        For a network folder, Save &amp; connect saves everything, including the password, and
-        checks the folder; no separate Save is needed. Passwords stay on this computer.
+        Add a scanner, then choose its report folders. Connect &amp; Save checks access and keeps
+        your changes.
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">
@@ -81,10 +84,21 @@ function Settings() {
         <section aria-label="Scanners" className="mb-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Scanners</h2>
-            <Button onClick={addScanner}>
-              <Plus />
-              Add scanner
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {isDesktop && (
+                <Button
+                  variant="outline"
+                  disabled={draft.dirty || qa.reloadRequired}
+                  onClick={() => window.dispatchEvent(new Event("ctqa:reconnect"))}
+                >
+                  Connect All
+                </Button>
+              )}
+              <Button onClick={addScanner}>
+                <Plus />
+                Add scanner
+              </Button>
+            </div>
           </div>
           {cfg.units
             .filter((unit) => !unit.retired)

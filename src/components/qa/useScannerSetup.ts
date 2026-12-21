@@ -19,6 +19,10 @@ interface Context {
   reserve(): boolean;
   release(): void;
   error(message: string): void;
+  folderChange?(
+    source: import("@/lib/qa-settings").Source,
+    path: string,
+  ): Partial<import("@/lib/qa-settings").Source>;
 }
 /** Pending scanner settings and the folders chosen for them. Nothing is saved or created here. */
 export function useScannerSetup(context: Context) {
@@ -68,7 +72,9 @@ export function useScannerSetup(context: Context) {
       ctx.current.install(
         editSetupDraft(current, {
           sources: current.value.sources.map((item) =>
-            item.id === sourceId ? { ...item, path } : item,
+            item.id === sourceId
+              ? { ...item, ...(ctx.current.folderChange?.(item, path) ?? { path }) }
+              : item,
           ),
         }),
       );

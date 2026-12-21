@@ -40,15 +40,20 @@ export function ScannerLights() {
             />
             <span className="font-medium break-words">{group.name}</span>
             <span className="text-muted-foreground">
-              {status.state === "reachable"
-                ? "Connected"
-                : status.state === "failed"
-                  ? "Check failed"
-                  : status.state === "paused"
-                    ? "Paused"
-                    : group.folders.length
-                      ? "Not checked"
-                      : "No folder"}
+              {status.state === "disabled"
+                ? "Disabled"
+                : status.state === "reachable"
+                  ? "Connected"
+                  : status.state === "failed"
+                    ? "Check failed"
+                    : status.state === "paused"
+                      ? "Paused"
+                      : group.folders.length
+                        ? "Not checked"
+                        : "No folder"}
+              {status.state !== "disabled" &&
+                group.folders.some((source) => source.enabled === false) &&
+                " · some disabled"}
             </span>
           </li>
         );

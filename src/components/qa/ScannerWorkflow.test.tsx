@@ -83,6 +83,10 @@ async function start(provisional = false, extraFolder = false) {
     </QaProvider>,
   );
   await waitFor(() => expect(qa.catalogReadyForScan).toBe(true));
+  for (const button of screen.getAllByRole("button", { name: "Edit folder" }))
+    fireEvent.click(button);
+  for (const button of screen.getAllByRole("button", { name: /^Edit (?!folder)/ }))
+    fireEvent.click(button);
   return {
     ...f,
     view,
@@ -308,33 +312,24 @@ it.each(["new", "provisional"] as const)(
     expect(model()).toBeDisabled();
   },
 );
-it("only primary folder is outside Advanced; extra network folder retains its binding/login controls and can be edited and disconnected there", async () => {
+it("all folders are outside Advanced and retain binding/login controls when edited and disconnected", async () => {
   const f = await start(false, true),
     unit = f.initial.units[0]!,
     primary = f.initial.sources[0]!,
     extra = f.initial.sources[1]!;
   const row = () => document.querySelector<HTMLElement>(`[data-source-id="${extra.id}"]`)!;
   const primaryRow = document.querySelector<HTMLElement>(`[data-source-id="${primary.id}"]`)!;
-  const details = row().closest("details")!;
-  expect(details).not.toHaveAttribute("open");
+  expect(row().closest("details")).toBeNull();
   expect(primaryRow.closest("details")).toBeNull();
-  expect(within(row()).getByLabelText("Folder path")).not.toBeVisible();
-  expect(
-    card(unit.id)
-      .getAllByLabelText("Folder path")
-      .filter((input) => !input.closest("details")),
-  ).toHaveLength(1);
-  fireEvent.click(within(details).getByText("Advanced scanner details & additional folders"));
-  expect(details).toHaveAttribute("open");
   expect(within(primaryRow).getByLabelText("Folder path")).toBeVisible();
   expect(within(row()).getByLabelText("Folder path")).toBeVisible();
   expect(card(unit.id).getAllByRole("textbox", { name: "Folder path" })).toHaveLength(2);
   expect(within(row()).getByLabelText("Username")).toHaveValue("synthetic-user");
   fireEvent.click(within(row()).getByText("Saved login options"));
   change(within(row()).getByLabelText("Password"), "synthetic-unsaved-password");
-  expect(within(row()).getByRole("button", { name: "Save network login" })).toBeEnabled();
+  expect(within(row()).getByRole("button", { name: "Connect & Save" })).toBeEnabled();
   change(within(row()).getByLabelText("Folder path"), f.folders.extra);
-  expect(within(row()).getByRole("button", { name: "Save network login" })).toBeDisabled();
+  expect(f.bridge.saveLogin).not.toHaveBeenCalled();
   await save();
   expect(f.qa.config.sources[0]).toEqual(primary);
   expect(f.qa.config.sources[1]).toMatchObject({
@@ -386,7 +381,7 @@ function networkEntry(f: Awaited<ReturnType<typeof start>>, password = secretSen
 }
 async function connect(id: string) {
   await act(async () =>
-    card(id).getByRole<HTMLButtonElement>("button", { name: "Save & connect" }).click(),
+    card(id).getByRole<HTMLButtonElement>("button", { name: "Connect & Save" }).click(),
   );
 }
 function secretNotPersisted() {
@@ -397,7 +392,7 @@ function secretNotPersisted() {
     secretSentinel,
   );
 }
-it("Save & connect orders actual native CAS, login and exact committed revision test, retaining field-order password only in memory", async () => {
+it("Connect & Save orders actual native CAS, login and exact committed revision test, retaining field-order password only in memory", async () => {
   const f = await start(),
     selected = networkEntry(f),
     events: string[] = [];
@@ -427,8 +422,8 @@ it("Save & connect orders actual native CAS, login and exact committed revision 
     expect(qaWritesHeld()).toBe(true);
     return { ok: true };
   });
-  expect(page().getByText(/no separate Save is needed/)).toBeVisible();
-  const action = card(selected.id).getByRole("button", { name: "Save & connect" });
+  expect(page().getByText(/Connect & Save checks access/)).toBeVisible();
+  const action = card(selected.id).getByRole("button", { name: "Connect & Save" });
   expect(
     card(selected.id).getByLabelText("Password").compareDocumentPosition(action) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -538,7 +533,7 @@ it.each([true, false])(
     try {
       act(() =>
         card(selected.id)
-          .getByRole<HTMLButtonElement>("button", { name: "Save & connect" })
+          .getByRole<HTMLButtonElement>("button", { name: "Connect & Save" })
           .click(),
       );
       await waitFor(() => expect(phases).toEqual(["login"]));
@@ -552,7 +547,7 @@ it.each([true, false])(
       expect(card(selected.id).getByLabelText("Folder path")).toBeDisabled();
       expect(page().getByRole("button", { name: "Cancel changes" })).toBeDisabled();
       expect(reconnect).not.toHaveBeenCalled();
-      card(selected.id).getByRole<HTMLButtonElement>("button", { name: "Save & connect" }).click();
+      card(selected.id).getByRole<HTMLButtonElement>("button", { name: "Connect & Save" }).click();
       await act(async () => releaseLogin());
       await waitFor(() => expect(phases).toEqual(["login", "test"]));
       expect(qaWritesHeld()).toBe(true);

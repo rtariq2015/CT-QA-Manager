@@ -54,6 +54,8 @@ export interface IdentityDecision {
   basis: "operator";
 }
 export interface Source {
+  enabled?: boolean;
+  kindMode?: "auto" | "manual";
   id?: string;
   unitId?: string;
   bindingRevision?: number;
