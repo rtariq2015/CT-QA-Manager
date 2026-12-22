@@ -348,9 +348,18 @@ async function openSourceFolder(source, open, trialPassword) {
         );
       }
       const accountKey = networkAccountKey(source);
-      if (login && !trialPassword && failedNetworkAccounts.has(accountKey)) return folderFailure(source, failedNetworkAccounts.get(accountKey), "Sign-in is paused for this account. Check Windows access and update the saved login before retrying.");
+      if (login && !trialPassword && failedNetworkAccounts.has(accountKey)) {
+        const failure = failedNetworkAccounts.get(accountKey);
+        return folderFailure(source, failure.code, failure.message, failure.nativeCode);
+      }
       loginResult = await netUse(root, login);
-      if (["network-login-failed", "network-login-unknown"].includes(loginResult?.code)) failedNetworkAccounts.set(accountKey, loginResult.code);
+      if (["network-login-failed", "network-login-unknown", "guest-blocked"].includes(loginResult?.code)) {
+        const message = loginResult.code === "guest-blocked"
+          ? "Windows blocked guest access. Ask IT to verify that the share accepts your named account. Keep guest access disabled."
+          : "Sign-in is paused. Check Windows access and update the saved login before retrying.";
+        failedNetworkAccounts.set(accountKey, { code: loginResult.code, message, nativeCode: loginResult.nativeCode });
+        return folderFailure(source, loginResult.code, message, loginResult.nativeCode);
+      }
       if (loginResult?.code === "credential-conflict") return folderFailure(source, loginResult.code, "Windows is using another account. Resolve the account conflict in Windows; no mappings were removed.", loginResult.nativeCode);
       if (loginResult?.code) {
         return folderFailure(
@@ -363,6 +372,8 @@ async function openSourceFolder(source, open, trialPassword) {
     }
     return { ok: true, ...(await open(p)) };
   } catch (error) {
+    if (error.errno === 1272 || error.code === 1272)
+      return folderFailure(source, "guest-blocked", "Windows blocked guest access. Ask IT to verify the approved account for this share.", 1272);
     if (error.code === "source-unsafe")
       return folderFailure(
         source,

@@ -16,6 +16,8 @@ export const connectionKey = (source: Source) =>
   ]);
 export function connectionReason(diagnostic?: FolderDiagnostic) {
   const reasons: Record<string, string> = {
+    "guest-blocked":
+      "Windows blocked guest access. Ask IT to verify the share accepts your named account. Keep guest access disabled.",
     "network-login-unknown":
       "Windows sign-in could not be classified. Check Windows access or update the saved login before retrying.",
     "network-login-failed":
@@ -30,6 +32,12 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     "source-unsafe": "The folder identity or containment could not be verified.",
     "folder-limit": "The folder exceeds the supported reading limits.",
   };
+  if (diagnostic?.nativeCode === 1222 || diagnostic?.nativeCode === 1201)
+    return (
+      "Windows reports a disconnected network or drive. Reconnect it, then choose Refresh all on Today (Windows error " +
+      diagnostic.nativeCode +
+      ")."
+    );
   if (diagnostic?.nativeCode === 53)
     return "Windows cannot reach the server. Check the server name or IP and network access (Windows error 53).";
   if (diagnostic?.nativeCode === 67)

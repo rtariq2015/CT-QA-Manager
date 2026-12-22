@@ -12,12 +12,12 @@ export function createFolderRetries(ready: (id: string) => void) {
   };
   return {
     fail(source: Source, code: string) {
-      if (
-        !source.id ||
-        source.enabled === false ||
-        !["folder-not-found", "folder-unavailable"].includes(code)
-      )
+      if (!source.id) return;
+      if (source.enabled === false || !["folder-not-found", "folder-unavailable"].includes(code)) {
+        // A later access denial must also cancel a pending reconnect from an earlier outage.
+        reset(source.id);
         return;
+      }
       const binding = JSON.stringify(source);
       if (rows.get(source.id)?.binding !== binding) reset(source.id);
       const row = rows.get(source.id) ?? { binding, count: 0 };

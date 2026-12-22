@@ -4,6 +4,9 @@ const { createNetUse, networkAccountKey } = createRequire(import.meta.url)(
   "../../electron/network-access.cjs",
 );
 it.each([
+  [1201, "folder-unavailable"],
+  [1222, "folder-unavailable"],
+  [1272, "guest-blocked"],
   [53, "folder-unavailable"],
   [67, "folder-unavailable"],
   [1326, "network-login-failed"],

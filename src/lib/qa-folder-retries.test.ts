@@ -45,3 +45,16 @@ it("cancels stale bindings, disabled, removed and recovered folders; never retri
   expect(ready).not.toHaveBeenCalled();
   retries.dispose();
 });
+it.each(["guest-blocked", "credential-conflict", "network-login-failed", "folder-access-denied"])(
+  "cancels scheduled reconnect on %s",
+  (code) => {
+    vi.useFakeTimers();
+    const ready = vi.fn(),
+      retries = createFolderRetries(ready);
+    retries.fail(source, "folder-unavailable");
+    retries.fail(source, code);
+    vi.advanceTimersByTime(65000);
+    expect(ready).not.toHaveBeenCalled();
+    retries.dispose();
+  },
+);

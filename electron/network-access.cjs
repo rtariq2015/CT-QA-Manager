@@ -16,6 +16,7 @@ function createNetUse(execFile, platform = process.platform) {
         (err) => {
           if (!err) return resolve("ok");
           const nativeCode = Number.isInteger(err.code) ? err.code : undefined;
+          if (nativeCode === 1272) return resolve({ code: "guest-blocked", nativeCode });
           const code =
             nativeCode === 5
               ? "folder-access-denied"
@@ -23,7 +24,7 @@ function createNetUse(execFile, platform = process.platform) {
                 ? "credential-conflict"
                 : [86, 1326, 1330, 1331, 1909].includes(nativeCode)
                   ? "network-login-failed"
-                  : err.killed || [53, 64, 67, 121, 1231, 1232, 1236].includes(nativeCode)
+                  : err.killed || [53, 64, 67, 121, 1201, 1222, 1231, 1232, 1236].includes(nativeCode)
                     ? "folder-unavailable"
                     : "network-login-unknown";
           resolve({ code, nativeCode });

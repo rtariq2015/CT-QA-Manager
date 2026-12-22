@@ -79,3 +79,16 @@ it("does not latch transient offline failures but pauses unknown sign-in errors"
   await h.open(h.source, read);
   expect(h.netUse).toHaveBeenCalledTimes(3);
 });
+it("keeps a guest refusal visible without falling back or repeating the saved sign-in", async () => {
+  const h = nativeAccess(),
+    read = vi.fn();
+  const issue = { code: "guest-blocked", nativeCode: 1272 };
+  h.netUse.mockResolvedValue(issue);
+  for (let i = 0; i < 2; i++) {
+    const result = await h.open(h.source, read);
+    expect(result.diagnostic).toEqual(issue);
+    expect(result.error).toMatch(/guest access/);
+  }
+  expect(h.netUse).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+});
