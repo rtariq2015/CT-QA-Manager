@@ -2,7 +2,7 @@
 
 **A Windows program that keeps track of Siemens CT quality assurance reports.** It reads the QA PDFs your scanners produce, shows which Daily and Monthly checks are in, and files a copy of each report in a library on your own computer. It works without the internet.
 
-[**Download for Windows**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [**Update an existing copy**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Update-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
+[**Download for Windows**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
 
 ![Today page with four example scanners](docs/images/today.png)
 
@@ -12,19 +12,19 @@
 
 1. Download the Windows ZIP and extract the whole folder to a place you can save files to.
 2. Open **CT QA Manager.exe**.
-3. In **Settings**, choose **Add scanner**, pick the model and the folder that holds its PDFs, then choose **Save & connect**.
+3. In **Settings**, choose **Add scanner**, pick the model and the folder that holds its PDFs, then choose **Connect & Save**.
 
 To read PDFs once without adding a scanner, use **Folders → Import from folder**.
 
-## Update
+## Upgrade from 5.9.15 to 6.0
 
-**Do not delete your program folder.** Your reports, filing decisions and settings are inside it, in **QA Library**, **QA State** and **Settings.json**.
+Keep the old program intact. Version 6 stores the catalog, settings and filing history in SQLite. Use the full Windows ZIP in a new folder. Do not apply an in-place update.
 
-1. Close CT QA Manager and back up the whole program folder.
-2. Extract the Update ZIP and run **Apply-Update.cmd**.
-3. Paste the path of the folder that contains **CT QA Manager.exe**.
-
-The update keeps the earlier app files as a backup. If it says the Electron version is different, use the full Windows ZIP instead: extract it to a new folder, then copy **QA Library**, **QA State** and **Settings.json** into it before you open it. If your earlier folder has no **QA State**, keep using that folder and update it.
+1. Close 5.9.15 and back up its entire program folder. Keep the original and backup separate.
+2. Open a fresh 6.0 copy. In **Settings → Backup & recovery**, choose **Migrate or restore a copy**. Select the closed 5.9.15 program folder, then a separate, private output location with space for two copies.
+3. After verification, close 6.0. Extract the ZIP again into a different, unopened folder. Copy **QA Library** and **QA State** together from the converted copy into that folder beside **CT QA Manager.exe**. Never combine libraries or replace an existing one.
+4. Open the converted copy. Check scanner assignments, report counts, printed exceptions, filing history and a saved PDF. Check the network account for each share. Close and reopen to confirm. Keep using only one copy for new work.
+5. If verification fails, keep both copies, close 6.0 and use the untouched 5.9.15 folder. Later changes in 6.0 do not transfer back.
 
 ## What each page does
 
@@ -55,7 +55,7 @@ Siemens SOMATOM Drive, Definition Edge and Definition Flash (syngo VB), and SOMA
 - PDFs are read on your computer and are not uploaded. Original scanner files are never changed.
 - Saved copies go into **QA Library**, next to the program. **Open saved PDFs** opens it.
 - Windows encrypts saved network passwords, and they stay on that PC and Windows account.
-- **Settings → Backup & help** saves your settings and filing decisions. That file does not contain PDFs or passwords.
+- **Settings → Backup & recovery** offers a full library backup including saved PDFs. The separate settings and filing export excludes PDFs and passwords.
 - The optional Google Drive backup (beta) copies your library, including its PDFs, to a folder you choose. Use it only with an account approved for these reports.
 
 ## Move to another PC
@@ -64,7 +64,7 @@ Siemens SOMATOM Drive, Definition Edge and Definition Flash (syngo VB), and SOMA
 2. Copy the entire program folder to the new PC. Do not copy it while the program is open.
 3. Open it on the new PC. Enter network passwords again, and reselect any folder that has moved.
 
-Copying **Settings.json** alone moves the settings, not the saved reports or filing decisions.
+Keep **QA State** and **QA Library** together. A settings export alone cannot restore the library.
 
 ## If something goes wrong
 

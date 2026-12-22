@@ -1,8 +1,8 @@
 {
-  "name": "ctqa-manager-6-beta",
+  "name": "tanstack_start_ts",
   "private": true,
-  "version": "6.0.0-beta.6",
-  "productName": "CT QA Manager 6 Beta",
+  "version": "6.0.0",
+  "productName": "CT QA Manager",
   "main": "electron/main.cjs",
   "sideEffects": false,
   "type": "module",

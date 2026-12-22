@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GIT
 $base = Join-Path $env:RUNNER_TEMP ("ctqa-portable-" + [guid]::NewGuid())
 New-Item -Type Directory -Path $base | Out-Null
 $template = Join-Path $base 'seed'
-Copy-Item -LiteralPath (Join-Path $PWD 'electron-release/CT QA Manager 6 Beta-win32-x64') -Destination $template -Recurse
+Copy-Item -LiteralPath (Join-Path $PWD 'electron-release/CT QA Manager-win32-x64') -Destination $template -Recurse
 function Invoke-Check($Mode,$Folder,$Value) {
   node tools/sqlite-integrate/portable-windows.cjs $Mode $base $Folder $Value
   if ($LASTEXITCODE -ne 0) { throw "Check failed: $Mode" }
@@ -15,7 +15,7 @@ function Open-Populated($Folder,$Mode) {
   $listener.Start()
   $port = $listener.LocalEndpoint.Port
   $listener.Stop()
-  $exe = Join-Path $Folder 'CT QA Manager 6 Beta.exe'
+  $exe = Join-Path $Folder 'CT QA Manager.exe'
   $p = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profile`" --remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking" -PassThru
   try {
     Invoke-Check $Mode $Folder $port

@@ -39,11 +39,11 @@ jobs:
         id: package
         if: "${{ !cancelled() && steps.deps.outcome == 'success' }}"
         run: npm run package:windows
-      - name: Preserve pristine Windows beta package before launch
+      - name: Preserve pristine Windows candidate package before launch
         uses: actions/upload-artifact@v4
         with:
-          name: ctqa-beta-windows
-          path: electron-release/CT QA Manager 6 Beta-win32-x64/
+          name: ctqa-candidate-windows
+          path: electron-release/CT QA Manager-win32-x64/
           if-no-files-found: error
           retention-days: 3
       - name: Populated Windows app and removable filesystem tests
@@ -55,8 +55,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $folder = Join-Path $PWD 'electron-release/CT QA Manager 6 Beta-win32-x64'
-          $exe = Join-Path $folder 'CT QA Manager 6 Beta.exe'
+          $folder = Join-Path $PWD 'electron-release/CT QA Manager-win32-x64'
+          $exe = Join-Path $folder 'CT QA Manager.exe'
           $db = Join-Path $folder 'QA State/ctqa.sqlite'
           $html = Get-Content -LiteralPath (Join-Path $folder 'resources/app/dist/client/index.html') -Raw
           $title = [System.Net.WebUtility]::HtmlDecode([regex]::Match($html, '<title[^>]*>(.*?)</title>').Groups[1].Value)
@@ -83,3 +83,10 @@ jobs:
             $id = $current
             Write-Host "Launch $run closed cleanly with verified SQLite state."
           }
+
+      - name: Verify Windows encrypted login across independent processes
+        if: ${{ success() && contains(github.event.head_commit.message, '[verify-test-share]') && runner.environment == 'github-hosted' }}
+        shell: pwsh
+        env:
+          CTQA_RUNNER_TYPE: ${{ runner.environment }}
+        run: ./tools/sqlite-integrate/verify-login.ps1
