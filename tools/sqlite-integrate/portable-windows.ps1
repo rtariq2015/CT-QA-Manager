@@ -89,7 +89,11 @@ function Test-FileSystem($Format) {
     $volume = Format-Volume -Partition $partition -FileSystem $Format -NewFileSystemLabel "CTQATEST" -Confirm:$false
     if ($volume.FileSystem -ne $Format -or !$volume.DriveLetter) {throw 'Filesystem mismatch'}
     $folder = "$($volume.DriveLetter):\CT QA portable"
-    Copy-Item -LiteralPath $template -Destination $folder -Recurse
+    $base = Join-Path $base "ctqa-portable-$Format"
+    New-Item -Type Directory -Path $base | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PWD 'electron-release/CT QA Manager-win32-x64') -Destination $folder -Recurse
+    Invoke-Check 'prepare' $folder 'portable'
+    $initialLetter = $volume.DriveLetter
     Test-Update $folder
     Invoke-Check 'verify' $folder 'filed'
     Open-Populated $folder 'undo'
@@ -99,6 +103,14 @@ function Test-FileSystem($Format) {
     if (!$part.DriveLetter) { $part | Add-PartitionAccessPath -AssignDriveLetter; $part = $disk | Get-Partition | Where-Object { $_.Size -gt 1GB } }
     $volume = $part | Get-Volume
     if ($volume.FileSystem -ne $Format -or !$volume.DriveLetter -or $volume.FileSystemLabel -ne 'CTQATEST') {throw 'Remount mismatch'}
+    if ($volume.DriveLetter -eq $initialLetter) {
+      $taken = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Name })
+      $unused = 90..70 | ForEach-Object { [string][char]$_ } | Where-Object { $_ -notin $taken } | Select-Object -First 1
+      if (!$unused -or $part.DiskNumber -ne $disk.Number -or $part.DriveLetter -ne $initialLetter) { throw 'Unexpected test partition' }
+      Set-Partition -InputObject $part -NewDriveLetter $unused
+      $volume = Get-Volume -DriveLetter $unused
+    }
+    if ($volume.DriveLetter -eq $initialLetter -or $volume.FileSystemLabel -ne 'CTQATEST') {throw 'Drive letter did not change'}
     Open-Populated "$($volume.DriveLetter):\CT QA portable" 'reopen'
   } finally {
     if ((Get-DiskImage -ImagePath $image).Attached) { Dismount-DiskImage -ImagePath $image }

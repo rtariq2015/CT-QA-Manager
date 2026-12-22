@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { newestFirst, type Report } from "./qa-data";
+import { linkPortableFolders } from "./qa-portable-folders";
 import { desktop } from "./qa-desktop";
 import {
   parseFilings,
@@ -278,7 +279,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     }
     const base = expectedBase ?? settingsBaseToken(configRef.current);
     if (settingsBaseToken(configRef.current) !== base) throw new SettingsConflictError();
-    const next = reconcileConfig(configRef.current, input, reportsRef.current);
+    let next = reconcileConfig(configRef.current, input, reportsRef.current);
     if (filings !== undefined) parseFilings(JSON.stringify(filings));
     pauseImports();
     settingsWriting.current = true;
@@ -291,6 +292,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
       const discovered = (await desktop()?.listCatalog()) ?? [];
       if (settingsBaseToken(configRef.current) !== base) throw new SettingsConflictError();
       reconcileConfig(configRef.current, next, discovered);
+      next = await linkPortableFolders(next, false);
       await persistSettings(persistenceIO(admission), next, filings, { base }, admission);
       setLocalReports((current) => {
         const known = new Set(current.map((r) => r.id)),

@@ -477,8 +477,11 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           }
         } catch {
           if (localStorage.getItem(SETTINGS_KEY) === saved) recordFolderCheck(s, false);
-          log("error", "folder", `Scan interrupted for ${s.name}`);
-          toast.error(`Scan interrupted for ${s.name}`);
+          const message = s.portableFolderId
+            ? `Scan interrupted for ${s.name}. Check the portable folder in Settings.`
+            : `Scan interrupted for ${s.name}`;
+          log("error", "folder", message);
+          toast.error(message);
         }
       }
       if (!targets)

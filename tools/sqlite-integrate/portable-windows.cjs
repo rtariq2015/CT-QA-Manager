@@ -19,7 +19,7 @@ async function prepare() {
   const old = path.join(base, "legacy"),
     library = path.join(old, "QA Library");
   fs.mkdirSync(old);
-  const samples = path.join(base, "Sample reports");
+  const samples = path.join(param === "portable" ? path.dirname(folder) : base, "Sample reports");
   fs.mkdirSync(samples);
   const config = schema.validateConfig({
     ...seed.snapshot.config,
@@ -95,7 +95,7 @@ async function prepare() {
   const db = new DatabaseSync(path.join(folder, "QA State", "ctqa.sqlite"), { readOnly: true });
   const rootId = JSON.parse(db.prepare("SELECT document FROM state").get().document).rootId;
   db.close();
-  fs.writeFileSync(expected, JSON.stringify({ files, rootId, units: config.units }), {
+  fs.writeFileSync(expected, JSON.stringify({ files, rootId, units: config.units, samples }), {
     flag: "wx",
   });
   console.log("Migrated 120 distinct synthetic reports across 12 scanners");
@@ -109,6 +109,16 @@ function verify() {
     const doc = JSON.parse(db.prepare("SELECT document FROM state").get().document);
     assert.equal(doc.rootId, ref.rootId);
     assert.deepEqual(JSON.parse(doc.values["qa-settings"]).units, ref.units);
+    if (param !== "filed" && path.dirname(ref.samples) !== base) {
+      const source = JSON.parse(doc.values["qa-settings"]).sources[0];
+      assert.match(source.portableFolderId, /^[a-f0-9]{64}$/);
+      assert.equal(source.path, path.join(path.dirname(folder), "Sample reports"));
+      if (param === "refreshed") {
+        assert.notEqual(source.path[0], ref.samples[0]);
+        assert.equal(source.bindingRevision, 2);
+        console.log("PASS verified local scanner folder followed the new drive letter");
+      }
+    }
     const filed = param === "filed";
     assert.deepEqual(
       JSON.parse(doc.values["qa-filings"]),
@@ -259,7 +269,12 @@ async function exercise() {
       const cell = `document.querySelector('[data-day-cell][aria-label^="2026-12-21"]')`;
       await until("!!" + cell);
       const before = await evaluate(cell + ".ariaLabel");
-      const incoming = path.join(base, "Sample reports", "Incoming");
+      const ref = JSON.parse(fs.readFileSync(expected));
+      const incoming = path.join(
+        path.dirname(ref.samples) === base ? base : path.dirname(folder),
+        "Sample reports",
+        "Incoming",
+      );
       fs.mkdirSync(incoming, { recursive: true });
       const pdf = path.join(incoming, "New.PDF");
       const data = Buffer.from(seed.incoming.document.base64, "base64");

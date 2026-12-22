@@ -228,6 +228,10 @@ function handleAppMessage(channel, handler) {
   });
 }
 
+const checkPortableFolder = (source) => app.isPackaged && process.platform === "win32"
+  ? require("./portable-folder.cjs").portableFolder(programRoot(), source)
+  : null;
+handleAppMessage("ctqa:portableFolder", (_event, source) => checkPortableFolder(source));
 const localRefresh = require("./local-refresh.cjs").createLocalRefresh();
 const settingsPath = () => path.join(app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData"), "Settings.json");
 
@@ -433,6 +437,11 @@ async function bindingConfig(binding = {}, suppliedSource, { fresh = false, cred
       if (source.kind !== "network" || source.name !== suppliedSource.name)
         throw new Error("Network folder settings changed");
       return config;
+    }
+    if (source.portableFolderId) {
+      const verified = await checkPortableFolder(source);
+      if (!verified || verified.path !== source.path || (suppliedSource && suppliedSource.path !== source.path))
+        throw new Error("Portable folder changed. Choose the scanner folder again in Settings.");
     }
     const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
     const [actual, ...otherPaths] = await Promise.all([

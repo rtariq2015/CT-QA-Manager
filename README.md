@@ -16,6 +16,14 @@
 
 To read PDFs once without adding a scanner, use **Folders → Import from folder**.
 
+## Follow a USB drive when its letter changes
+
+Run the app from the USB drive. In **Settings**, edit the existing scanner, select **Local / Desktop**, choose its actual PDF input folder on the same drive, then **Connect & Save**. Check for **Follows program drive**. Previously saved Desktop paths need this step once. Keep scanner input folders separate from QA Library and QA State.
+
+Close the program before ejecting the drive. On the next launch, the app checks the drive and folder identifiers at the same relative path before changing the letter. It does not search other drives or rewrite network and mapped-drive settings. If the folder cannot be verified, choose it again manually. Copying to another device, replacing a folder or changing its name can require a new selection.
+
+Keep a separate backup before upgrading. Older builds may reject settings saved with portable folder identities.
+
 ## Refresh reports on Windows
 
 In **Settings → General → Check folders**, choose an interval and save. New installations default to 30 minutes. Existing installations retain their choice. **On launch only** turns off background checks.

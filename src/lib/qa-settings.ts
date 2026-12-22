@@ -59,6 +59,7 @@ export interface Source {
   id?: string;
   unitId?: string;
   bindingRevision?: number;
+  portableFolderId?: string;
   credentialTarget?: string;
   name: string;
   path: string;

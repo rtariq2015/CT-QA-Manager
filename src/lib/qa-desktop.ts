@@ -106,6 +106,7 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   disconnectBackupDestination(): Promise<void>;
   writeOffsiteBackup(settings?: string): Promise<string>;
   testFolder(s: Source, password?: string): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
+  portableFolder?(source: Source): Promise<{ path: string; id: string } | null>;
   onLocalChange?(callback: (id: string, revision: number, available: boolean) => void): () => void;
   startFolderScan(s: Source): Promise<FolderStart>;
   nextFolderBatch(id: string): Promise<FolderBatch>;

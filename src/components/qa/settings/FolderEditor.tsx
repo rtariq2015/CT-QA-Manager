@@ -105,13 +105,15 @@ export function FolderEditor({
           <p
             className={`text-xs font-medium ${s.enabled === false ? "text-muted-foreground" : check?.ok === false ? "text-destructive" : check?.ok || opened ? "text-ok" : "text-warn"}`}
           >
-            {label} ·{" "}
+            {s.portableFolderId ? "Follows program drive" : label} ·{" "}
             {s.enabled === false
               ? "Disabled"
               : check?.ok
                 ? "Connected"
                 : check?.ok === false
-                  ? "Offline — check drive, network or access"
+                  ? s.portableFolderId
+                    ? "Folder unverified — choose the correct folder again"
+                    : "Offline — check drive, network or access"
                   : opened
                     ? "Opened"
                     : "Not checked"}

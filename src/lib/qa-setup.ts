@@ -44,6 +44,22 @@ export function editSetupDraft(
   recheckSource?: string,
 ): SetupDraft {
   const value = { ...draft.value, ...changes };
+  if (changes.sources) {
+    value.sources = changes.sources.map((source) => {
+      const before = draft.value.sources.find((s) => s.id === source.id);
+      if (
+        !source.portableFolderId ||
+        (source.id !== recheckSource &&
+          before?.path === source.path &&
+          before.kind === source.kind &&
+          before.unitId === source.unitId)
+      )
+        return source;
+      const copy = { ...source };
+      delete copy.portableFolderId;
+      return copy;
+    });
+  }
   const folderModels = { ...draft.folderModels };
   for (const [unitId, sourceId] of Object.entries(folderModels)) {
     const before = draft.value.sources.find((s) => s.id === sourceId);

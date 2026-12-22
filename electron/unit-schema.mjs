@@ -306,6 +306,7 @@ function sourceRow(row) {
       "id",
       "unitId",
       "bindingRevision",
+      "portableFolderId",
       "name",
       "path",
       "scanner",
@@ -321,6 +322,8 @@ function sourceRow(row) {
     !row.name.trim() ||
     typeof row.path !== "string" ||
     !optional(row, "user") ||
+    (row.portableFolderId !== undefined &&
+      (row.kind !== "local" || typeof row.portableFolderId !== "string" || !/^[a-f0-9]{64}$/.test(row.portableFolderId))) ||
     !optional(row, "credentialTarget") ||
     (row.scanner !== undefined && !models.has(row.scanner)) ||
     (row.kind !== undefined && !["local", "network"].includes(row.kind))
@@ -595,6 +598,7 @@ export function fromSettingsJson(textValue) {
         "Id",
         "UnitId",
         "BindingRevision",
+        "PortableFolderId",
         "Name",
         "Path",
         "Scanner",
@@ -616,6 +620,7 @@ export function fromSettingsJson(textValue) {
         ? inferLegacyModel({ name: s.Name, path: s.Path })
         : undefined);
     return {
+      ...(s.PortableFolderId !== undefined ? { portableFolderId: s.PortableFolderId } : {}),
       ...(s.KindMode !== undefined ? { kindMode: s.KindMode } : {}),
       ...(s.Enabled !== undefined ? { enabled: s.Enabled } : {}),
       name: s.Name,
@@ -661,6 +666,7 @@ export function toSettingsJson(value) {
         Id: s.id,
         UnitId: s.unitId,
         BindingRevision: s.bindingRevision,
+        ...(s.portableFolderId ? { PortableFolderId: s.portableFolderId } : {}),
         Name: s.name,
         Path: s.path,
         Scanner: s.scanner,

@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   chooseBackupDestination: () => ipcRenderer.invoke("ctqa:chooseBackupDestination"),
   disconnectBackupDestination: () => ipcRenderer.invoke("ctqa:disconnectBackupDestination"),
   writeOffsiteBackup: (settings) => ipcRenderer.invoke("ctqa:writeOffsiteBackup", settings),
+  portableFolder: (source) => ipcRenderer.invoke("ctqa:portableFolder", source),
   onLocalChange: (callback) => {
     const listener = (_event, id, revision, available) => callback(id, revision, available);
     ipcRenderer.on("ctqa:localChange", listener);

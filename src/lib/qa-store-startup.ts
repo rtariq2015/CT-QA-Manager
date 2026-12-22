@@ -3,6 +3,7 @@ import {
   validatePrintedIdentity,
 } from "../../electron/unit-schema.mjs";
 import { newestFirst, type Report } from "./qa-data";
+import { linkPortableFolders } from "./qa-portable-folders";
 import { desktop } from "./qa-desktop";
 import { FILING_HISTORY_KEY, parseFilingHistory, type Filing } from "./qa-filings";
 import {
@@ -129,6 +130,7 @@ export async function loadSavedState(admission: QaWriteAdmission): Promise<{
         current.identifierMappings,
       );
   }
+  current = await linkPortableFolders(current, true);
   // Persist IDs once, before settings edits, catalog refresh or source scans.
   await persistSettings(io, current, undefined, { local, native: native ?? null }, admission);
   return { config: current, filings, history: savedHistory, reports: savedReports };
