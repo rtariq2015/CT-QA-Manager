@@ -206,6 +206,8 @@ it.each(["archive-integrity", "source-unsafe"])(
       settingsStore: { read: () => buildSettingsJson(config) },
       randomUUID: () => "synthetic-scan-id",
       catalog: f.catalog,
+      localRefresh: { observe() {}, dispose() {} },
+      libraryRoot: () => "/synthetic/archive",
       createFolderScan,
       realFolder: createRealFolder(),
       handleAppMessage: (name: string, handler: unknown) => (handlers[name] = handler),

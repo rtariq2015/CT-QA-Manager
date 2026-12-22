@@ -111,6 +111,8 @@ function nativeHandlers(
       options.login?.();
       return { ok: true, ...(await read(s.path)) };
     },
+    localRefresh: { observe() {}, dispose() {} },
+    libraryRoot: () => "/synthetic/archive",
     createFolderScan:
       options.enumerate ?? (async () => ({ total: 0, next: async () => ({ done: true }) })),
     catalog: { hasScopedSource: () => false },

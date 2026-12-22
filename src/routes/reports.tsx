@@ -613,7 +613,12 @@ function Calendar({
             otherAlert && alert
               ? `Other report alert · ${otherAlert.report.type} · ${alert.label}`
               : undefined;
-          const title = [dailyLabel, otherLabel, monthly && "Monthly report", other && "Other report"]
+          const title = [
+            dailyLabel,
+            otherLabel,
+            monthly && "Monthly report",
+            other && "Other report",
+          ]
             .filter(Boolean)
             .join(". ");
           return (
