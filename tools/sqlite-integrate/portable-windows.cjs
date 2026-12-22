@@ -276,6 +276,19 @@ async function exercise() {
       const add =
         "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Add scanner')";
       await until("Boolean((" + add + ") && !(" + add + ").disabled)");
+      const zoom = `document.querySelector('select[aria-label="Display size"]')`;
+      await until("Boolean(" + zoom + ")");
+      const originalWidth = await evaluate("innerWidth");
+      for (const percent of [110, 125, 150, 100]) {
+        await evaluate(`(() => {
+          const field = ${zoom};
+          field.value = "${percent}";
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        await until(`localStorage.getItem('qa-display-percent') === '${percent}' &&
+          Math.abs(innerWidth - ${originalWidth * 100 / percent}) < 3`);
+      }
+      console.log("PASS display sizes and reset in packaged Settings");
       await evaluate("(" + add + ").click()");
       await until(`!!document.querySelector('[aria-label="Sample QA PDF"]')`);
       await evaluate(`(()=>{

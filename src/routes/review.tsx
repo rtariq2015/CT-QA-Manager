@@ -443,7 +443,7 @@ function Review() {
     return (
       <div
         {...shortcutRegion}
-        className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+        className="qa-page focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         {scannerPicker}
         <PageHeader eyebrow="Review" title="Import issues" />
@@ -464,7 +464,7 @@ function Review() {
     return (
       <div
         {...shortcutRegion}
-        className="mx-auto max-w-3xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+        className="qa-page focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         {scannerPicker}
         <PageHeader
@@ -506,7 +506,7 @@ function Review() {
   return (
     <div
       {...shortcutRegion}
-      className="mx-auto max-w-7xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+      className="qa-page focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
     >
       {scannerPicker}
       <PageHeader eyebrow="Review" title="QA review">

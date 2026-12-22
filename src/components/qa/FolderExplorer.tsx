@@ -109,7 +109,7 @@ export function FolderExplorer({
       {inHere.length === 0 ? (
         <p className="p-8 text-center text-muted-foreground">No reports for this selection.</p>
       ) : depth < 4 ? (
-        <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {folders.map(([k, e]) => (
             <button
               key={k}

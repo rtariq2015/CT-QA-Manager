@@ -33,7 +33,7 @@ function Settings() {
   const editor = useSettingsEditor();
   const { qa, draft, cfg, isDesktop, saving, draftError, addScanner, save, cancel } = editor;
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="qa-page">
       <div className="sticky top-0 z-10 bg-background py-2">
         <PageHeader eyebrow="Settings" title="Settings">
           {(!isDesktop || draft.dirty || saving || qa.reloadRequired || draft.conflict) && (
@@ -110,11 +110,13 @@ function Settings() {
               </Button>
             </div>
           </div>
-          {cfg.units
-            .filter((unit) => !unit.retired)
-            .map((unit) => (
-              <ScannerEditor key={unit.id} editor={editor} unit={unit} />
-            ))}
+          <div className="qa-scanner-grid">
+            {cfg.units
+              .filter((unit) => !unit.retired)
+              .map((unit) => (
+                <ScannerEditor key={unit.id} editor={editor} unit={unit} />
+              ))}
+          </div>
           {cfg.units.some((unit) => unit.retired) && (
             <details>
               <summary>Retired scanner history</summary>

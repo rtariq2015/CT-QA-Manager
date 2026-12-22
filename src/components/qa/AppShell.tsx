@@ -1,3 +1,4 @@
+import { readDisplaySize } from "@/lib/qa-display";
 import { version } from "../../../package.json";
 import { ScannerSelection } from "@/lib/qa-scanner-selection";
 import { scannerSearch } from "@/lib/qa-unit-views";
@@ -91,7 +92,11 @@ export function AppShell() {
   // The automatic scan stops to ask about an unknown scanner, so the question must be on every page.
   const { identification } = useFolderReader(undefined, true);
   const [isDesktop, setIsDesktop] = useState(false);
-  useEffect(() => setIsDesktop(!!desktop()), []);
+  useEffect(() => {
+    const bridge = desktop();
+    setIsDesktop(!!bridge);
+    bridge?.setDisplaySize?.(readDisplaySize());
+  }, []);
   const [lastUnit, setLastUnit] = useState<string>();
   const [keys, setKeys] = useState(false);
   const [more, setMore] = useState(false);
@@ -144,12 +149,12 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="hidden shrink-0 flex-col bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-screen md:w-56">
+      <aside className="hidden shrink-0 flex-col overflow-y-auto bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-screen md:w-56">
         <Brand />
         <nav className="flex flex-col gap-5 overflow-y-auto px-3" aria-label="Workspaces">
           {GROUPS.map((g) => (
             <div key={g.label}>
-              <p className="mb-1 px-3 text-xs font-medium uppercase tracking-wider text-sidebar-foreground/50">
+              <p className="mb-1 px-3 text-xs font-medium uppercase tracking-wider text-sidebar-foreground/75">
                 {g.label}
               </p>
               <div className="flex flex-col gap-0.5">

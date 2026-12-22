@@ -1,3 +1,4 @@
+import { applyDisplaySize, displaySizes, readDisplaySize } from "@/lib/qa-display";
 import { useState } from "react";
 import { Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ import { useSettingsFiles } from "./useSettingsFiles";
 export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
   const { qa, cfg, set, isDesktop } = editor;
   const { importSettings, exportJson, backup, restore, problemReport } = useSettingsFiles(editor);
+  const [size, setSize] = useState(readDisplaySize);
   const [usbBusy, setUsbBusy] = useState(false);
   const exportUsb = async () => {
     setUsbBusy(true);
@@ -53,6 +55,33 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
         <TabsTrigger value="troubleshooting">Troubleshooting</TabsTrigger>
       </TabsList>
       <TabsContent value="general">
+        {isDesktop && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
+            <label className="flex items-center gap-3 font-medium">
+              Display size
+              <select
+                aria-label="Display size"
+                className="h-10 rounded-md border bg-card px-3"
+                value={size}
+                onChange={(event) => {
+                  const next = displaySizes.find((n) => String(n) === event.target.value);
+                  if (!next) return;
+                  setSize(next);
+                  if (!applyDisplaySize(next)) toast.error("Size changed for this session only.");
+                }}
+              >
+                {displaySizes.map((n) => (
+                  <option key={n} value={n}>
+                    {n}%
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="text-sm text-muted-foreground">
+              Applies immediately on this computer. Choose 100% to reset.
+            </span>
+          </div>
+        )}
         <section className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-3">
           <label className="text-sm">
             Monthly due day

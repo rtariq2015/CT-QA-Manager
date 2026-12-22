@@ -166,7 +166,7 @@ function Trends() {
   if (!info) return null;
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="qa-page">
       <UnitFilter
         required
         value={unit}
@@ -424,7 +424,7 @@ function Trends() {
                   </span>
                 )}
               </div>
-              <div className="h-[380px] rounded-lg border bg-card p-3">
+              <div className="h-[clamp(20rem,43vh,38rem)] rounded-lg border bg-card p-3">
                 {points.length === 0 ? (
                   <div className="grid h-full place-items-center text-muted-foreground">
                     No readings in this period

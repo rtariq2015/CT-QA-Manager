@@ -212,7 +212,7 @@ function Reports() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="qa-page">
       <PageHeader eyebrow="QA library" title="Reports">
         <Button onClick={() => picker.current?.click()} disabled={reading || !settingsReady}>
           {reading ? <LoaderCircle className="animate-spin" /> : <FileUp />}
@@ -692,7 +692,7 @@ function Calendar({
               onClick={(e) => open(d, e.currentTarget)}
               aria-pressed={d === day}
               className={cn(
-                "relative flex h-12 px-0 flex-col items-center justify-center rounded-md border text-sm sm:h-14",
+                "relative flex h-12 px-0 flex-col items-center justify-center rounded-md border text-sm sm:h-[clamp(3.5rem,7.5vh,7rem)]",
                 dayTone[state],
                 state === "miss" && "border-2",
                 d === day && "ring-2 ring-primary",

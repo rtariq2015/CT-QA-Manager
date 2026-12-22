@@ -100,7 +100,7 @@ function Folders() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="qa-page">
       <UnitFilter
         value={unit}
         onChange={(unit) => {

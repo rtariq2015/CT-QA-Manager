@@ -191,7 +191,7 @@ function Monthly() {
   });
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="qa-page">
       <section className="qa-management hidden print:block">
         <div className="flex justify-between border-t-4 border-teal-700 py-3 text-xs font-bold uppercase tracking-widest">
           <span>CT QA Manager · Quality assurance</span>

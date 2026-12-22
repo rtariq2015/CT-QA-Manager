@@ -113,6 +113,7 @@ export interface CaptureBridge {
   cancelCapture(token: string, epoch: number): Promise<{ cancelled: true }>;
 }
 export interface DesktopBridge extends Partial<CaptureBridge> {
+  setDisplaySize?: (percent: number) => void;
   /** Refuses while an unfinished folder setup from an earlier version is present. */
   assertSetupAvailable?(): Promise<void>;
   /** An existing folder the user picked, or null. Nothing is created. */

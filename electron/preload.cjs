@@ -1,5 +1,5 @@
 // Bridge between the app window and Windows: save a network login and read a scanner folder.
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webFrame } = require("electron");
 const captureCodes = new Set(["CAPTURE_FAILED", "CAPTURE_REQUESTER", "CAPTURE_BUSY", "CAPTURE_READ_BUSY", "CAPTURE_TOKEN", "CAPTURE_MEMBER", "CAPTURE_INCOMPLETE", "CAPTURE_CANCELLED", "CAPTURE_TIMEOUT", "CAPTURE_ADMISSION_TIMEOUT", "CAPTURE_UNVERIFIABLE", "CAPTURE_INVENTORY_BLOCKED", "CAPTURE_FINAL_CHANGED", "CAPTURE_GENERATION_CHANGED", "CAPTURE_MEMBER_CHANGED", "CAPTURE_CLEANUP_UNCERTAIN"]);
 async function captureInvoke(channel, terminal, ...args) {
   let envelope;
@@ -24,6 +24,9 @@ function qaSync(channel, ...args) {
   return value;
 }
 contextBridge.exposeInMainWorld("ctqaDesktop", {
+  setDisplaySize: (percent) => {
+    if ([100, 110, 125, 150].includes(percent)) webFrame.setZoomFactor(percent / 100);
+  },
   readQaState: (legacy) => qaSync("ctqa:readQaState", legacy),
   compareQaState: (expected, values) => qaSync("ctqa:compareQaState", expected, values),
   // This argument is supplied by main for packaged windows, never by renderer state.

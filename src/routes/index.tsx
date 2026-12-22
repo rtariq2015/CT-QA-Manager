@@ -150,7 +150,7 @@ function Today() {
   );
 
   return (
-    <div className="mx-auto max-w-6xl" data-today>
+    <div className="qa-page" data-today>
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="flex items-center gap-2 text-sm text-muted-foreground">

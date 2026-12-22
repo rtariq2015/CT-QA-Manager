@@ -305,7 +305,7 @@ export function TrendOverview({
           <p className="text-sm">
             {key} Select a dot to open its report or use Details for the full table.
           </p>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2 min-[1800px]:grid-cols-3">
             {data.series.slice(0, limit).map((item, i) => (
               <div key={i}>
                 <Plot item={item} open={open} />
