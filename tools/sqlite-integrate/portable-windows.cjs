@@ -25,7 +25,7 @@ async function prepare() {
     ...seed.snapshot.config,
     units: seed.snapshot.config.units.map((u, i) =>
       i === 0
-        ? { ...u, color: "#2468ac", dailyPlan: { mode: "weekdays", excluded: ["2026-12-25"] } }
+        ? { ...u, color: "#2468ac", dailyHistory:[{before:"2026-12-01",mode:"every"}], dailyPlan: { mode: "weekdays", excluded: ["2026-12-25"] } }
         : i === 1
           ? { ...u, color: "#ed820a" }
           : u,

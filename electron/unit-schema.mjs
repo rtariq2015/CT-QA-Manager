@@ -446,7 +446,9 @@ export function validateConfig(raw) {
         "systemId",
         "provisional",
         "retired",
-        ...(raw.schemaVersion === 3 ? ["location", "archiveNaming", "color", "dailyPlan"] : []),
+        ...(raw.schemaVersion === 3
+          ? ["location", "archiveNaming", "color", "dailyPlan", "dailyHistory"]
+          : []),
       ]) ||
       !validId(u.id, "unit") ||
       ids.has(u.id) ||
@@ -470,6 +472,25 @@ export function validateConfig(raw) {
         : u.archiveRoot !== archiveRootFor(u.id, u.archiveNaming))
     )
       fail("Unsafe or duplicate archive root");
+    if (u.dailyHistory !== undefined) {
+      const history = u.dailyHistory;
+      if (
+        !Array.isArray(history) ||
+        history.length > 36600 ||
+        history.some(
+          (entry, i) =>
+            !object(entry) ||
+            Object.keys(entry).some((k) => !["before", "mode"].includes(k)) ||
+            !["every", "weekdays", "weekends", "off"].includes(entry.mode) ||
+            typeof entry.before !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(entry.before) ||
+            !Number.isFinite(Date.parse(entry.before)) ||
+            new Date(entry.before).toISOString().slice(0, 10) !== entry.before ||
+            (i > 0 && entry.before <= history[i - 1].before),
+        )
+      )
+        fail("Invalid scanner schedule history");
+    }
     if (u.dailyPlan !== undefined) {
       const p = u.dailyPlan;
       if (

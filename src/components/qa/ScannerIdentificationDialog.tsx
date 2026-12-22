@@ -182,7 +182,7 @@ export function ScannerIdentificationDialog({
         throw Error(
           "Settings changed elsewhere. Cancel and reopen this PDF; pending decisions were not saved.",
         );
-      const target = await canonicalDecisionConfig(prepared, setup.target(), unitId);
+      const target = await canonicalDecisionConfig(prepared, setup.target(qa.today), unitId);
       if (!alive.current) return;
       const committed = await qa.saveConfig(target.config, undefined, current.baseToken);
       target.retain?.();

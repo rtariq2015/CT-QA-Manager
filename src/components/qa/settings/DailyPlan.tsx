@@ -21,9 +21,25 @@ export function DailyPlan({ unit, onChange }: { unit: ScannerUnit; onChange: (p:
         {plan.excluded.length > 0 && " · " + plan.excluded.length + " days excluded"}
       </summary>
       <p className="my-2 text-muted-foreground">
-        Applies to all dates for this scanner, including past summaries. Pausing removes daily
-        expectations only. Reports and alerts remain visible, and folder checks continue.
+        Changes to expected days start today. Earlier schedules stay in place. Exclusions apply to
+        the dates you select. Pausing removes daily expectations only. Reports and alerts remain
+        visible, and folder checks continue.
       </p>
+      {unit.dailyHistory?.length ? (
+        <details className="mb-3">
+          <summary className="cursor-pointer">Previous schedules</summary>
+          {unit.dailyHistory.map(({ before, mode }, i, rows) => (
+            <p key={before}>
+              {i > 0 ? "From " + rows[i - 1]!.before + " until" : "Before"} {before} ·{" "}
+              {
+                { off: "Paused", every: "Every day", weekdays: "Weekdays", weekends: "Weekends" }[
+                  mode
+                ]
+              }
+            </p>
+          ))}
+        </details>
+      ) : null}
       <div className="flex flex-wrap items-end gap-3">
         <label>
           Expected days

@@ -200,6 +200,7 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
     name: "Renamed old Xcite",
     retired: true,
     color: swatches.Pink,
+    dailyHistory: [{ before: f.qa.today, mode: "every" }],
     dailyPlan: { mode: "weekdays", excluded: ["2026-12-25"] },
   });
   expect(f.qa.config.sources.some((item) => item.unitId === old.id)).toBe(false);

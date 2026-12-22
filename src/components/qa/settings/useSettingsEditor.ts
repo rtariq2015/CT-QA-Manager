@@ -339,7 +339,7 @@ export function useSettingsEditor() {
     const commit = async (admission?: QaWriteAdmission) => {
       const current = draftRef.current;
       if (qa.reloadRequired || current.conflict) throw new SettingsConflictError();
-      const next = setup.target();
+      const next = setup.target(qa.today);
       const target = selected
         ? next.sources.find((source) => source.id === selected.id)
         : undefined;

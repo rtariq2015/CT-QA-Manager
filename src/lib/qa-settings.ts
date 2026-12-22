@@ -19,6 +19,7 @@ export function portableConfig(raw: Config): UnitConfig {
 
 export interface ScannerUnit {
   color?: string;
+  dailyHistory?: { before: string; mode: "every" | "weekdays" | "weekends" | "off" }[];
   dailyPlan?: { mode: "default" | "every" | "weekdays" | "weekends" | "off"; excluded: string[] };
   id: string;
   name: string;

@@ -1,7 +1,8 @@
+import { MissingReports } from "@/components/qa/MissingReports";
 import { dailyDue } from "@/lib/qa-daily-plan";
 import { desktop } from "@/lib/qa-desktop";
 import { RefreshResult } from "@/components/qa/RefreshResult";
-import { requestFolderRefresh } from "@/components/qa/settings/connection";
+import { requestScannerRefresh, requestFolderRefresh } from "@/components/qa/settings/connection";
 import { scannerColors, scanColor } from "@/lib/qa-scanner-colors";
 import { lastRefresh } from "@/lib/qa-activity";
 import { StorageSummary } from "@/components/qa/StorageSummary";
@@ -295,6 +296,20 @@ function Today() {
                   {access.label}
                   {access.state === "failed" && " · Check folders"}
                 </Link>
+                {desktop() && unitId && access.state === "failed" && (
+                  <button
+                    className="font-medium text-primary underline disabled:opacity-50"
+                    disabled={
+                      !settingsReady ||
+                      !!startupError ||
+                      reloadRequired ||
+                      connection.state === "reading"
+                    }
+                    onClick={() => requestScannerRefresh(unitId)}
+                  >
+                    Reconnect
+                  </button>
+                )}
                 {refreshed > 0 && (
                   <span className="text-muted-foreground">
                     Last full scan here · {new Date(refreshed).toLocaleString()}
@@ -440,6 +455,13 @@ function Today() {
         </ul>
       </section>
 
+      {assigned > 0 && (
+        <MissingReports
+          disabled={
+            !settingsReady || !!startupError || reloadRequired || connection.state === "reading"
+          }
+        />
+      )}
       {unassigned > 0 && (
         <p className="mt-4 text-sm text-muted-foreground">
           {unassigned} saved {unassigned === 1 ? "report is" : "reports are"} not matched to a

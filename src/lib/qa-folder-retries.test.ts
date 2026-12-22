@@ -58,3 +58,23 @@ it.each(["guest-blocked", "credential-conflict", "network-login-failed", "folder
     retries.dispose();
   },
 );
+it("uses a pending network attempt once when online without retrying local folders or login errors", () => {
+  vi.useFakeTimers();
+  const ready = vi.fn(),
+    retries = createFolderRetries(ready);
+  const net = { ...source, id: "net", kind: "network" as const },
+    denied = { ...net, id: "denied" };
+  retries.fail(net, "folder-unavailable");
+  retries.fail(source, "folder-not-found");
+  retries.fail(denied, "guest-blocked");
+  retries.online([{ ...net, path: "changed" }]);
+  expect(ready).not.toHaveBeenCalled();
+  for (let i = 0; i < 3; i++) {
+    retries.online([source, net, denied]);
+    retries.fail(net, "folder-unavailable");
+  }
+  expect(ready.mock.calls).toEqual([["net"], ["net"]]);
+  vi.advanceTimersByTime(60000);
+  expect(ready.mock.calls.at(-1)).toEqual([source.id]);
+  retries.dispose();
+});

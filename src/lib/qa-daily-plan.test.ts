@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { newUnit } from "./qa-identity";
 import { normalizeConfig, DEFAULT, parseSettingsJson, buildSettingsJson } from "./qa-settings";
-import { scheduledDates, dailyDue } from "./qa-daily-plan";
+import { scheduledDates, dailyDue, preserveSchedules, missingDays } from "./qa-daily-plan";
 import { newestFirst, type Report } from "./qa-data";
 import { insertReport } from "./qa-report-insert";
 it("keeps per-scanner exclusions across save and rejects invalid dates", () => {
@@ -40,4 +40,55 @@ it("preserves stable order for repeat IDs, ties and initially unordered reports"
     rows = insertReport(rows, report);
     expect(rows).toEqual(expected);
   }
+});
+it("keeps previous weekday rules through same-day edits, export and restore", () => {
+  const u = newUnit("Synthetic", "drive");
+  const cfg = normalizeConfig({
+    ...DEFAULT,
+    days: "weekdays",
+    schemaVersion: 3,
+    units: [u],
+    assignments: {},
+    identifierMappings: [],
+    sources: [],
+  });
+  const next = { ...cfg, days: "every" as const };
+  const saved = { ...next, units: preserveSchedules(cfg, next, "2026-12-06") };
+  const units = preserveSchedules(
+    saved,
+    { ...saved, units: [{ ...saved.units[0]!, dailyPlan: { mode: "off", excluded: [] } }] },
+    "2026-12-06",
+  );
+  const unit = parseSettingsJson(buildSettingsJson({ ...next, units })).units[0]!;
+  expect(unit.dailyHistory).toEqual([{ before: "2026-12-06", mode: "weekdays" }]);
+  expect([...scheduledDates("2026-12", "2026-12-10", "every", unit)]).toEqual([
+    "2026-12-01",
+    "2026-12-02",
+    "2026-12-03",
+    "2026-12-04",
+  ]);
+  for (const before of ["2026-02-30", "2026-12-06", "2026-12-01"])
+    expect(() =>
+      normalizeConfig({
+        ...next,
+        units: [{ ...unit, dailyHistory: [...unit.dailyHistory!, { before, mode: "off" }] }],
+      }),
+    ).toThrow(/history/);
+});
+it("keeps flagged Daily reports and separates scanners of the same model", () => {
+  const u = newUnit("Synthetic", "drive");
+  const report = {
+    scanner: u.model,
+    date: "2026-12-03",
+    identity: { state: "assigned", unitId: u.id },
+    type: "Daily",
+    needsReview: true,
+  } as Report;
+  expect(
+    missingDays("2026-12", "2026-12-06", "weekdays", u, [
+      report,
+      { ...report, date: "2026-12-04", type: "Monthly" },
+      { ...report, date: "2026-12-04", identity: { ...report.identity!, unitId: "other" } },
+    ]),
+  ).toEqual({ first: "2026-12-03", expected: 2, missing: ["2026-12-04"] });
 });

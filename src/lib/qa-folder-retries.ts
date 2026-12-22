@@ -1,3 +1,4 @@
+import { kindOf } from "./qa-settings";
 import type { Source } from "./qa-settings";
 
 /** One timer per binding; a recovery or configuration change cancels the old budget. */
@@ -27,6 +28,17 @@ export function createFolderRetries(ready: (id: string) => void) {
         row.timer = undefined;
         ready(source.id!);
       }, ++row.count * 30_000);
+    },
+    // An online signal can bring a pending attempt forward, never extend its budget.
+    online(sources: Source[]) {
+      for (const s of sources) {
+        if (!s.id || kindOf(s) !== "network") continue;
+        const row = rows.get(s.id);
+        if (!row?.timer || row.binding !== JSON.stringify(s)) continue;
+        clearTimeout(row.timer);
+        row.timer = undefined;
+        ready(s.id);
+      }
     },
     recover: reset,
     reconcile(sources: Source[]) {

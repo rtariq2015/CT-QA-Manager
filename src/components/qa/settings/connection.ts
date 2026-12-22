@@ -67,6 +67,10 @@ export function thrownConnectionReason(error: unknown) {
   return "The connection check could not be completed. Settings and Windows access may need checking.";
 }
 
+export const scannerRefreshEvent = "ctqa:refresh-scanner";
+export function requestScannerRefresh(unitId: string) {
+  window.dispatchEvent(new CustomEvent(scannerRefreshEvent, { detail: unitId }));
+}
 export const reconnectEvent = "ctqa:reconnect";
 
 export function requestFolderRefresh() {

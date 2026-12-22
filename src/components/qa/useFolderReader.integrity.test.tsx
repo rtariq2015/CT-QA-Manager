@@ -217,3 +217,46 @@ it.each(["source-unsafe", "archive-integrity"])(
     }
   },
 );
+
+it("groups refresh issues by scanner and rechecks only the requested scanner's folders", async () => {
+  const a = newUnit("First", "drive"),
+    b = newUnit("Second", "drive");
+  const sources = [newSource(a, "/first"), newSource(b, "/second"), newSource(a, "/third")];
+  const config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [a, b],
+    sources,
+    identifierMappings: [],
+    assignments: {},
+  });
+  state.config = config;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(config));
+  resumeImports(config);
+  const start = vi.fn(async () => ({
+    ok: false,
+    error: "Unavailable",
+    diagnostic: { code: "folder-access-denied" },
+  }));
+  (window as unknown as { ctqaDesktop: unknown }).ctqaDesktop = { startFolderScan: start };
+  const { requestScannerRefresh } = await import("./settings/connection");
+  await act(async () => {
+    renderHook(() => useFolderReader(undefined, true));
+  });
+  expect(lastRefreshResult()).toMatchObject({
+    folders: 3,
+    issues: 3,
+    rows: [
+      { name: "First", folders: 2, issues: 2 },
+      { name: "Second", folders: 1, issues: 1 },
+    ],
+  });
+  start.mockClear();
+  await act(async () => requestScannerRefresh(b.id));
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ unitId: b.id }));
+  expect(lastRefreshResult()).toMatchObject({
+    targeted: true,
+    folders: 1,
+    rows: [{ name: "Second", issues: 1 }],
+  });
+});

@@ -1,3 +1,4 @@
+import { preserveSchedules } from "@/lib/qa-daily-plan";
 import { withScannerColors } from "@/lib/qa-scanner-colors";
 import { useEffect, useRef, useState } from "react";
 import { previewFolderModel } from "@/lib/qa-folder-model";
@@ -44,7 +45,7 @@ export function useScannerSetup(context: Context) {
     };
   }, []);
   /** The settings Save would write, checked against what is saved now. */
-  function target() {
+  function target(today: string) {
     const current = ctx.current.current();
     if (current.conflict || current.baseToken !== settingsBaseToken(ctx.current.committed))
       throw Error(
@@ -53,7 +54,10 @@ export function useScannerSetup(context: Context) {
     const reconciled = reconcileConfig(ctx.current.committed, current.value, ctx.current.reports);
     // Validate the machine-local draft. Only the portable writer removes account fields.
     return parseSettingsJson(
-      toSettingsJson({ ...reconciled, units: withScannerColors(reconciled.units) }),
+      toSettingsJson({
+        ...reconciled,
+        units: withScannerColors(preserveSchedules(ctx.current.committed, reconciled, today)),
+      }),
     );
   }
   function selectModel(id: string, model: ScannerId, fromFolder?: string) {

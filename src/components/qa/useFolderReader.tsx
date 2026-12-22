@@ -1,5 +1,10 @@
-import { refreshTotals, finishRefresh, type RefreshTotals } from "@/lib/qa-refresh-summary";
-import { reconnectEvent } from "./settings/connection";
+import {
+  refreshTotals,
+  finishRefresh,
+  type RefreshRow,
+  type RefreshTotals,
+} from "@/lib/qa-refresh-summary";
+import { scannerRefreshEvent, connectionReason, reconnectEvent } from "./settings/connection";
 import { createFolderRetries } from "@/lib/qa-folder-retries";
 import {
   pendingIdentification,
@@ -434,13 +439,14 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     } catch {
       return;
     }
-    const totals = refreshTotals();
+    const overall = refreshTotals();
+    const rows = new Map<string, RefreshRow>();
     const known = new Set((latestReports?.() ?? []).map((r) => r.id));
     scanning.current = true;
     try {
       for (const [index, s] of cfg.sources.entries()) {
         if (localStorage.getItem(SETTINGS_KEY) !== saved) {
-          totals.partial = true;
+          overall.partial = true;
           break;
         }
         if (
@@ -451,6 +457,14 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         )
           continue;
         setBusy(`Connecting ${s.name}…`);
+        const unit = cfg.units.find((u) => u.id === s.unitId);
+        const key = unit?.id ?? s.id!;
+        const totals = rows.get(key) ?? {
+          ...refreshTotals(),
+          name: unit ? unitDisplayName(unit, cfg.units) : s.name,
+          reasons: new Set<string>(),
+        };
+        rows.set(key, totals);
         totals.folders++;
         const connectionStart = performance.now();
         const kind = kindOf(s);
@@ -466,6 +480,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           const sourceReadMs = Math.round(performance.now() - connectionStart);
           if (res.ok && cfg.units.find((u) => u.id === s.unitId)?.provisional) {
             totals.issues++;
+            totals.reasons.add("Confirm the scanner model in Settings.");
             // Nothing from this folder can be filed yet, so say it once instead of once per PDF.
             await d.endFolderScan(res.id);
             startScan(kind, sourceReadMs, index + 1).finish(0, { code: "scanner-unconfirmed" });
@@ -477,6 +492,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           if (!res.ok) {
             totals.issues++;
             const issue = res.diagnostic;
+            totals.reasons.add(connectionReason(issue));
             retries.current!.fail(s, issue.code);
             startScan(kind, sourceReadMs, index + 1).finish(0, issue);
             log(
@@ -518,6 +534,11 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           totals.issues++;
           totals.partial = true;
           if (localStorage.getItem(SETTINGS_KEY) === saved) recordFolderCheck(s, false);
+          totals.reasons.add(
+            s.portableFolderId
+              ? "Reconnect the drive and check the PDF folder in Settings."
+              : "Scan interrupted. Check folder access in Settings.",
+          );
           const message = s.portableFolderId
             ? `Scan interrupted for ${s.name}. Check the drive connection, then select the PDF folder again in Settings.`
             : `Scan interrupted for ${s.name}. Check folder access in Settings, then use Folders → Refresh now.`;
@@ -527,12 +548,12 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       }
       if (!targets)
         await refreshStoredFailures().catch(() => {
-          totals.issues++;
+          overall.issues++;
           log("warning", "folder", "Could not check the stored unreadable PDFs again");
         });
     } finally {
       scanning.current = false;
-      if (totals.folders) finishRefresh(totals, Boolean(targets));
+      finishRefresh(overall, Boolean(targets), [...rows.values()]);
       setBusy(null);
       if (reconnectPending.current || retryTargets.current.size) {
         if (reconnectPending.current) fullRescan.current = true;
@@ -592,8 +613,23 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       setRescan(true);
     };
     window.addEventListener(reconnectEvent, again);
-    return () => window.removeEventListener(reconnectEvent, again);
-  }, [autoConnect]);
+    const one = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!id) return;
+      for (const s of config.sources)
+        if (s.unitId === id && s.id && s.enabled !== false && hasFolderPath(s))
+          retryTargets.current.add(s.id);
+      if (retryTargets.current.size) setRescan(true);
+    };
+    const online = () => retries.current!.online(config.sources);
+    window.addEventListener(scannerRefreshEvent, one);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener(reconnectEvent, again);
+      window.removeEventListener(scannerRefreshEvent, one);
+      window.removeEventListener("online", online);
+    };
+  }, [autoConnect, config.sources]);
   // A requested reading waits until the program may read, and then uses the current settings.
   useEffect(() => {
     if (!rescan || !catalogReadyForScan || !settingsReady) return;
