@@ -255,16 +255,19 @@ async function exercise() {
       await evaluate("location.hash='#/monthly'");
       await until("document.body.innerText.includes('Download department PDF')");
       await evaluate(`(() => {
-        const original = URL.createObjectURL;
-        URL.createObjectURL = function(blob) {
-          if(blob.type !== 'application/pdf') return original.call(URL,blob);
-          URL.createObjectURL = original;
-          blob.slice(0,5).text().then(header=>document.body.dataset.pdfCheck=header+String(blob.size>1000));
-          return original.call(URL,blob);
+        // The download helper clicks a detached anchor. A document listener
+        // cannot catch it and would leave a native Save As dialog open in CI.
+        const proto = HTMLAnchorElement.prototype;
+        const original = proto.click;
+        proto.click = function () {
+          if (!this.download.startsWith('CTQA-Department-') || !this.download.endsWith('.pdf'))
+            return original.call(this);
+          proto.click = original;
+          fetch(this.href).then(response=>response.blob()).then(async blob=>{
+            const header=await blob.slice(0,5).text();
+            document.body.dataset.pdfCheck=header+String(blob.type==='application/pdf' && blob.size>1000);
+          });
         };
-        document.addEventListener('click',event=>{
-          if(event.target.download?.endsWith('.pdf'))event.preventDefault();
-        },true);
         [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Download department PDF').click();
       })()`);
       await until("document.body.dataset.pdfCheck==='%PDF-true'");
