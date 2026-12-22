@@ -1,7 +1,8 @@
 import { useContext, useEffect } from "react";
 import { ScannerSelection } from "@/lib/qa-scanner-selection";
 import { unitDisplayName } from "@/lib/qa-unit-name";
-import { SCANNERS } from "@/lib/qa-data";
+import { ScannerDot } from "./ui";
+import { SCANNERS, type ScannerId } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
 export function UnitFilter({
   value,
@@ -22,7 +23,7 @@ export function UnitFilter({
   useEffect(() => {
     remember?.(invalid || value === "legacy" ? undefined : value);
   }, [remember, invalid, value]);
-  function choice(id: string, label: string, title?: string) {
+  function choice(id: string, label: string, title?: string, model?: ScannerId) {
     const selected = (value ?? "") === id;
     return (
       <button
@@ -38,6 +39,9 @@ export function UnitFilter({
           selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"
         }`}
       >
+        {model && (
+          <ScannerDot id={model} className={selected ? "ring-1 ring-primary-foreground" : ""} />
+        )}
         <span className="break-words min-w-0">{label}</span>
         {counts && (
           <span className="rounded bg-foreground/10 px-1.5 text-xs tabular-nums">
@@ -53,7 +57,7 @@ export function UnitFilter({
       {config.units.map((u) => {
         const label = unitDisplayName(u, config.units) + (u.retired ? " · retired" : "");
         const model = SCANNERS.find((model) => model.id === u.model)?.name ?? "unknown model";
-        return choice(u.id, label, label + " · " + model);
+        return choice(u.id, label, label + " · " + model, u.model);
       })}
       {!required && choice("legacy", "Unmatched", "Not matched to a scanner")}
       {invalid && <span>Unknown scanner — no results</span>}

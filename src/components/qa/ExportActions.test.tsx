@@ -106,6 +106,8 @@ it.each(["reject", "partial", "complete", "download-throw"])(
       });
     const Component = (ExportsRoute as unknown as MockRoute).component;
     render(<Component />);
+    expect(screen.getByText("Printed NOT OK · 1")).toBeVisible();
+    expect(screen.getByText("Daily · 1")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Download ZIP" })).toBeEnabled());
     if (outcome === "reject" || outcome === "download-throw") {
@@ -113,6 +115,12 @@ it.each(["reject", "partial", "complete", "download-throw"])(
       expect(state.success).not.toHaveBeenCalled();
       expect(state.warning).not.toHaveBeenCalled();
     } else if (outcome === "partial") {
+      expect(screen.getByText(/Last ZIP request/)).toHaveTextContent("1 omitted");
+      expect(state.log).toHaveBeenCalledWith(
+        "warning",
+        "app",
+        expect.stringContaining("1 omitted"),
+      );
       expect(state.warning).toHaveBeenCalledWith(
         expect.stringContaining("0 verified PDFs included; 1 omitted"),
       );

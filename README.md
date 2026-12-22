@@ -2,11 +2,18 @@
 
 **A Windows program that keeps track of Siemens CT quality assurance reports.** It reads the QA PDFs your scanners produce, shows which Daily and Monthly checks are in, and files a copy of each report in a library on your own computer. It works without the internet.
 
-[**Download for Windows**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
+[**Download the full Windows program**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [**Update an existing 6.0.x installation**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Update-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
 
 ![Today page with four example scanners](docs/images/today.png)
 
 *All pictures use made-up reports.*
+
+## In version 6.0.8
+
+- **Scanner tabs** use the same model colors as Today. Check the name to distinguish scanners of the same model.
+- **Log** shows dates, areas and counts. Search for a message, area or level. Choose **Download filtered log** to save just the matching entries. Detailed logs may contain file and folder names.
+- **Exports** lets you select this month or the previous month, check counts and preview up to 20 reports. A ZIP request shows how many PDFs were included and omitted. Check the downloaded inventory for details.
+- **Trends** identifies the reading and printed limits separately. Choose **Outside limits only** to narrow the table while keeping all chart points in view. Open a row to check its source.
 
 ## Start
 

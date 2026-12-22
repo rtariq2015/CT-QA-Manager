@@ -1,3 +1,4 @@
+import { log } from "@/lib/qa-logger";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { createFileRoute } from "@tanstack/react-router";
@@ -39,7 +40,10 @@ function Exports() {
   const { reports: allReports, config } = useQa();
   const unit = Route.useSearch().unit;
   const navigate = Route.useNavigate();
-  const reports = reportsForUnit(allReports, config, unit);
+  const reports = useMemo(
+    () => reportsForUnit(allReports, config, unit),
+    [allReports, config, unit],
+  );
   const [model, setScanner] = useState<ScannerId | "all">("all");
   const scanner = modelFilter(unit, model === "all" ? undefined : model) ?? "all";
   const [year, setYear] = useState("all");
@@ -79,22 +83,50 @@ function Exports() {
       : unit
         ? "Unknown scanner"
         : "All scanners";
-  const title =
-    `CT QA export — ${exported} ${year === "all" ? "" : year}${month === "all" ? "" : "-" + month}`.trim();
   const monthName = (value: string) =>
     new Date(`2000-${value}-01T00:00:00Z`).toLocaleString("en-US", {
       month: "long",
       timeZone: "UTC",
     });
 
+  const title = [
+    "CT QA export",
+    exported,
+    month === "all" ? undefined : monthName(month),
+    year === "all" ? "All years" : year,
+    type === "all" ? undefined : type,
+    status === "all" ? undefined : "Printed " + status,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const conn = useConnection();
   const reading = conn.state === "reading";
   const withPdf = list.filter((r) => r.originalUrl).length;
+  const flagged = list.filter((r) => r.printedStatus === "NOT OK").length;
+  const [receipt, setReceipt] = useState("");
+  function period(previous: boolean) {
+    const now = new Date();
+    const date = new Date(now.getFullYear(), now.getMonth() - (previous ? 1 : 0), 1);
+    setYear(String(date.getFullYear()));
+    setMonth(String(date.getMonth() + 1).padStart(2, "0"));
+  }
   async function zip() {
+    setReceipt("");
     setBusy(true);
     try {
       const { zip, pdfs, omitted } = await buildZip(list, title, config);
       download("CTQA-Export.zip", zip, "application/zip");
+      const result = pdfs + " verified PDFs included · " + omitted + " omitted";
+      log(omitted ? "warning" : "info", "app", "ZIP download requested · " + result);
+      setReceipt(
+        "Last ZIP request · " +
+          title +
+          " · " +
+          result +
+          ". " +
+          (omitted ? "Check the inventory for reasons. " : "") +
+          "Check your download folder to confirm delivery.",
+      );
       if (omitted)
         toast.warning(
           `ZIP prepared: ${pdfs} verified PDFs included; ${omitted} omitted. See the inventory for reasons. Download requested; delivery is not confirmed.`,
@@ -104,6 +136,7 @@ function Exports() {
           `ZIP prepared: ${pdfs} verified PDFs included. Download requested; delivery is not confirmed.`,
         );
     } catch (error) {
+      log("error", "app", "ZIP export failed. Check the selected reports and try again.");
       toast.error(error instanceof Error ? error.message : "Could not build the ZIP");
     } finally {
       setBusy(false);
@@ -114,7 +147,13 @@ function Exports() {
     try {
       if (format === "csv") download("Report list.csv", buildCsv(list, config), "text/csv");
       else download("Report Summary.html", buildSummaryHtml(list, title, config), "text/html");
+      log(
+        "info",
+        "app",
+        format.toUpperCase() + " download requested · " + list.length + " reports",
+      );
     } catch {
+      log("error", "app", format.toUpperCase() + " export failed.");
       toast.error(
         `Could not download the ${format === "csv" ? "report list" : "summary"}. Please try again.`,
       );
@@ -135,9 +174,17 @@ function Exports() {
         title={`${list.length} ${list.length === 1 ? "report" : "reports"} selected`}
       />
       <p className="-mt-2 mb-4 text-sm text-muted-foreground">
-        <strong>{exported}</strong> · {withPdf} of {list.length} reports have a saved PDF. If the
+        <strong>{exported}</strong> · {withPdf} of {list.length} reports have a linked PDF. If the
         ZIP cannot include a PDF, its list says which one and why.
       </p>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => period(false)}>
+          This month
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => period(true)}>
+          Previous month
+        </Button>
+      </div>
       <div className="mb-5 flex flex-wrap items-center gap-2" aria-label="Export filters">
         {unit === "legacy" && (
           <select
@@ -210,6 +257,50 @@ function Exports() {
           </Button>
         )}
       </div>
+      <section aria-label="Export preview" className="mb-5 rounded-lg border bg-card p-4">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <strong>Selection preview</strong>
+          {["Daily", "Monthly", "Other"].map((kind) => (
+            <span key={kind}>
+              {kind} · {list.filter((r) => r.type === kind).length}
+            </span>
+          ))}
+          <span className={flagged ? "font-semibold text-destructive" : ""}>
+            Printed NOT OK · {flagged}
+          </span>
+        </div>
+        {!list.length ? (
+          <p className="mt-2 text-sm">
+            No reports match this selection. Check the scanner and date filters.
+          </p>
+        ) : (
+          <details className="mt-2 text-sm">
+            <summary className="cursor-pointer font-medium text-primary">
+              Preview up to 20 reports
+            </summary>
+            <ul className="mt-2 max-h-56 divide-y overflow-y-auto">
+              {list.slice(0, 20).map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-x-3 py-2">
+                  <span>{r.date}</span>
+                  <span>{r.type}</span>
+                  <span className="min-w-0 flex-1 break-all">{r.fileName}</span>
+                  <strong>{r.printedStatus ?? "Not available"}</strong>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {list.length > withPdf && (
+          <p className="mt-2 text-sm font-medium">
+            {list.length - withPdf} without a linked PDF. Check the ZIP inventory for omissions.
+          </p>
+        )}
+        {reading && (
+          <p role="status" className="mt-2 text-sm">
+            Scanning in progress. Counts may change before the scan finishes.
+          </p>
+        )}
+      </section>
       <div className="grid gap-3 sm:grid-cols-3">
         <ExportCard
           icon={<Download />}
@@ -236,6 +327,11 @@ function Exports() {
           label="Download summary"
         />
       </div>
+      {receipt && (
+        <p role="status" className="mt-3 rounded-lg border bg-muted/40 p-3 text-sm">
+          {receipt}
+        </p>
+      )}
     </div>
   );
 }

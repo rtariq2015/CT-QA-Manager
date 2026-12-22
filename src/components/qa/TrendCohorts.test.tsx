@@ -442,12 +442,17 @@ it("keeps missing/ambiguous evidence visible but unconnected without a reference
         ],
       })),
   });
-  expect(screen.getByText("2 readings from 1 reports")).toBeInTheDocument();
+  expect(screen.getByText("2 readings from 1 report")).toBeInTheDocument();
   expect(screen.getByText(/^Not enough comparable reports/)).toBeInTheDocument();
   expect(screen.getByText("Not shown: baseline unclear")).toBeInTheDocument();
   expect(screen.getByRole("table")).toHaveTextContent("Out of limit");
   expect(screen.getByRole("table")).toHaveTextContent("Incomplete extraction");
   expect(pick().selectedOptions[0]?.text).toContain("Cannot be compared");
+  fireEvent.click(screen.getByRole("button", { name: "Outside limits only (1)" }));
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
+  expect(screen.getByText("2 readings from 1 report")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show all readings" }));
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
 });
 it("limits ranges using the selected cohort dates and keeps a scanner chosen", async () => {
   const f = await mount({

@@ -65,7 +65,10 @@ const RANGES = [
 function Trends() {
   const { reports: allReports, config } = useQa();
   const unit = defaultUnit(Route.useSearch().unit, config);
-  const reports = reportsForUnit(allReports, config, unit, true);
+  const reports = useMemo(
+    () => reportsForUnit(allReports, config, unit, true),
+    [allReports, config, unit],
+  );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const scanner = config.units.find((u) => u.id === unit)?.model ?? "flash";
@@ -131,6 +134,9 @@ function Trends() {
   };
   const last = points.at(-1)?.m;
   const out = points.filter((p) => isOutOfLimit(p.m));
+  const [limited, setLimited] = useState<string>();
+  const tableScope = JSON.stringify([scope, selected?.id, selected?.episode, range]);
+  const onlyOut = limited === tableScope && out.length > 0;
   const choose = (next: TrendSearch) => {
     setChoice(undefined);
     setPicked(null);
@@ -220,15 +226,25 @@ function Trends() {
         )}
         {selected && (
           <>
-            <p>{selected.label}</p>
-            <p>
-              {points.length} readings from {evidence?.reportCount ?? 0} reports
-            </p>
-            <p role="status">
-              {evidence?.sufficient
-                ? "Enough comparable reports to show a direction. This is not a clinical assessment."
-                : "Not enough comparable reports to show a direction. At least 4 are needed."}
-            </p>
+            <div className="rounded-lg border bg-muted/40 p-3 text-sm">
+              <p className="font-semibold">{selected.label}</p>
+              <div className="my-1 flex flex-wrap gap-x-3">
+                <span>
+                  {points.length} {points.length === 1 ? "reading" : "readings"} from{" "}
+                  {evidence?.reportCount ?? 0} {evidence?.reportCount === 1 ? "report" : "reports"}
+                </span>
+                {points.length > 0 && (
+                  <span>
+                    First to last reading · {points[0]?.r.date} – {points.at(-1)?.r.date}
+                  </span>
+                )}
+              </div>
+              <p role="status" className="text-muted-foreground">
+                {evidence?.sufficient
+                  ? "Enough comparable reports to show a direction. This is not a clinical assessment."
+                  : "Not enough comparable reports to show a direction. At least 4 are needed."}
+              </p>
+            </div>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
               <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />
@@ -246,6 +262,29 @@ function Trends() {
                 }
                 tone={evidence?.offset !== undefined && evidence.offset > 0.5 ? "warn" : undefined}
               />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+              <span className="inline-flex items-center gap-2">
+                <span aria-hidden className="w-6 border-t-2 border-primary" />
+                Reading
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span aria-hidden className="w-6 border-t-2 border-dashed border-destructive" />
+                Printed limits
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span aria-hidden className="size-2.5 rounded-full bg-destructive" />
+                Outside limits
+              </span>
+              {selected.comparable && last && last.baseline !== null && (
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="w-6 border-t-2 border-dashed border-muted-foreground"
+                  />
+                  Baseline
+                </span>
+              )}
             </div>
             <div className="h-[380px] rounded-lg border bg-card p-3">
               {points.length === 0 ? (
@@ -307,11 +346,15 @@ function Trends() {
                         border: "1px solid var(--border)",
                         borderRadius: 6,
                       }}
-                      formatter={(v: number) => [`${v} ${last?.unit ?? info.unit}`, info.label]}
+                      formatter={(v: number, name: string) => [
+                        `${v} ${last?.unit ?? info.unit}`,
+                        name,
+                      ]}
                     />
                     <Line
                       type="linear"
                       dataKey="value"
+                      name={info.label}
                       stroke="var(--primary)"
                       strokeWidth={evidence?.sufficient ? 1.5 : 0}
                       isAnimationActive={false}
@@ -338,49 +381,77 @@ function Trends() {
               )}
             </div>
             <p className="text-sm text-muted-foreground">{info.note}.</p>
-            <table aria-label="Original trend readings" className="w-full text-sm">
-              <caption>All readings in this selection, as printed in the reports.</caption>
-              <thead>
-                <tr>
-                  <th>Report</th>
-                  <th>Printed date/time</th>
-                  <th>Page / reading</th>
-                  <th>Value / limits</th>
-                  <th>Printed result</th>
-                  <th>Source</th>
-                </tr>
-              </thead>
-              <tbody>
-                {points.map((p) => (
-                  <tr key={JSON.stringify([p.input, p.r.id, p.ordinal])}>
-                    <td>{p.r.id}</td>
-                    <td>
-                      {p.r.date} {p.r.time}
-                    </td>
-                    <td>
-                      {p.m.page} / {p.ordinal + 1}
-                    </td>
-                    <td>
-                      {p.m.value} {p.m.unit} / {p.m.lower} … {p.m.upper}
-                      {isOutOfLimit(p.m) ? " · Out of limit" : ""}
-                    </td>
-                    <td>
-                      {p.r.printedStatus ?? "Unknown"}
-                      {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
-                    </td>
-                    <td>
-                      <Button
-                        variant="outline"
-                        aria-label={`Open ${p.r.id} reading ${p.ordinal + 1}`}
-                        onClick={() => pickReading(p)}
-                      >
-                        Open
-                      </Button>
-                    </td>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">Original readings</h2>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!out.length}
+                aria-pressed={onlyOut}
+                onClick={() => setLimited(onlyOut ? undefined : tableScope)}
+              >
+                {onlyOut ? "Show all readings" : "Outside limits only (" + out.length + ")"}
+              </Button>
+            </div>
+            <div className="max-h-80 overflow-auto rounded-lg border">
+              <table
+                aria-label="Original trend readings"
+                className="w-full min-w-[44rem] text-left text-sm [&_td]:p-2 [&_th]:p-2"
+              >
+                <caption className="p-2 text-left text-muted-foreground">
+                  {onlyOut
+                    ? "Table filtered to readings outside printed limits. The chart still shows all readings."
+                    : "All readings in this selection, as printed in the reports."}
+                </caption>
+                <thead className="sticky top-0 bg-muted">
+                  <tr>
+                    <th>Report</th>
+                    <th>Printed date/time</th>
+                    <th>Page / reading</th>
+                    <th>Value / limits</th>
+                    <th>Printed result</th>
+                    <th>Source</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(onlyOut ? out : points).map((p) => (
+                    <tr
+                      className={cn(
+                        "border-t",
+                        isOutOfLimit(p.m) && "bg-destructive/5",
+                        pickedPoint === p && "bg-accent",
+                      )}
+                      key={JSON.stringify([p.input, p.r.id, p.ordinal])}
+                    >
+                      <td className="max-w-48 break-all">{p.r.id}</td>
+                      <td>
+                        {p.r.date} {p.r.time}
+                      </td>
+                      <td>
+                        {p.m.page} / {p.ordinal + 1}
+                      </td>
+                      <td>
+                        {p.m.value} {p.m.unit} / {p.m.lower} … {p.m.upper}
+                        {isOutOfLimit(p.m) ? " · Out of limit" : ""}
+                      </td>
+                      <td>
+                        {p.r.printedStatus ?? "Unknown"}
+                        {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
+                      </td>
+                      <td>
+                        <Button
+                          variant="outline"
+                          aria-label={`Open ${p.r.id} reading ${p.ordinal + 1}`}
+                          onClick={() => pickReading(p)}
+                        >
+                          Open
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             {pickedPoint && (
               <div>
                 <div className="mb-2 flex flex-wrap items-center gap-2">

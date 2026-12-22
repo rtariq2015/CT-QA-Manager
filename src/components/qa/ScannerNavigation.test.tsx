@@ -1,8 +1,10 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { newUnit } from "@/lib/qa-identity";
 import { DEFAULT, normalizeConfig } from "@/lib/qa-settings";
+import { scanColor } from "./ui";
 import { UnitFilter } from "./UnitFilter";
 import { Route as Folders } from "@/routes/folders";
 import { Route as Reports } from "@/routes/reports";
@@ -98,10 +100,20 @@ it("updates review counts and scanner choices as Settings changes", () => {
   const view = render(<UnitFilter {...props} />);
   expect(screen.getByRole("button", { name: "All scanners 3" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Room A 2", pressed: true })).toBeVisible();
+  const dot = (name: string) =>
+    screen.getByRole("button", { name }).querySelector<HTMLElement>('[aria-hidden="true"]');
+  expect(dot("Room A 2")).toBeVisible();
+  expect(dot("Room B 0")).toBeVisible();
+  expect(dot("All scanners 3")).toBeNull();
+  expect(dot("Unmatched 1")).toBeNull();
   const before = config.units;
   try {
     config.units = [...before, next];
     view.rerender(<UnitFilter {...props} counts={{ [next.id]: 4 }} />);
+    expect(dot("Room C 4")).toBeVisible();
+    const markup = renderToStaticMarkup(<UnitFilter {...props} />);
+    expect(markup).toContain(scanColor.flash);
+    expect(markup).toContain(scanColor.drive);
     fireEvent.click(screen.getByRole("button", { name: "Room C 4" }));
     expect(props.onChange).toHaveBeenCalledWith(next.id);
   } finally {
