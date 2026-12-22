@@ -323,7 +323,9 @@ function sourceRow(row) {
     typeof row.path !== "string" ||
     !optional(row, "user") ||
     (row.portableFolderId !== undefined &&
-      (row.kind !== "local" || typeof row.portableFolderId !== "string" || !/^[a-f0-9]{64}$/.test(row.portableFolderId))) ||
+      (row.kind !== "local" ||
+        typeof row.portableFolderId !== "string" ||
+        !/^[a-f0-9]{64}$/.test(row.portableFolderId))) ||
     !optional(row, "credentialTarget") ||
     (row.scanner !== undefined && !models.has(row.scanner)) ||
     (row.kind !== undefined && !["local", "network"].includes(row.kind))
@@ -430,7 +432,8 @@ export function validateConfig(raw) {
   if (!Array.isArray(raw.units) || !object(raw.assignments))
     fail("Invalid physical scanner registry");
   const ids = new Set(),
-    roots = new Set();
+    roots = new Set(),
+    colors = new Set();
   const units = raw.units.map((u) => {
     if (
       !object(u) ||
@@ -443,7 +446,7 @@ export function validateConfig(raw) {
         "systemId",
         "provisional",
         "retired",
-        ...(raw.schemaVersion === 3 ? ["location", "archiveNaming"] : []),
+        ...(raw.schemaVersion === 3 ? ["location", "archiveNaming", "color"] : []),
       ]) ||
       !validId(u.id, "unit") ||
       ids.has(u.id) ||
@@ -467,6 +470,15 @@ export function validateConfig(raw) {
         : u.archiveRoot !== archiveRootFor(u.id, u.archiveNaming))
     )
       fail("Unsafe or duplicate archive root");
+    if (u.color !== undefined) {
+      if (
+        typeof u.color !== "string" ||
+        !/^#[0-9a-f]{6}$/i.test(u.color) ||
+        colors.has(u.color.toLowerCase())
+      )
+        fail("Invalid or duplicate scanner color");
+      colors.add(u.color.toLowerCase());
+    }
     ids.add(u.id);
     roots.add(u.archiveRoot.toLowerCase());
     return { ...u, ...(u.archiveNaming ? { archiveNaming: { ...u.archiveNaming } } : {}) };

@@ -1,3 +1,5 @@
+import { scannerColors } from "@/lib/qa-scanner-colors";
+import { ScannerColorPicker } from "./ScannerColorPicker";
 import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useConnection } from "@/components/qa/LiveLog";
@@ -40,7 +42,14 @@ export function ScannerEditor({
     >
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold">{unitDisplayName(unit, cfg.units)}</h3>
+          <h3 className="font-semibold">
+            <span
+              aria-hidden
+              className="mr-2 inline-block size-3 rounded-full ring-1 ring-foreground/25"
+              style={{ backgroundColor: scannerColors(cfg.units).get(unit.id) }}
+            />
+            {unitDisplayName(unit, cfg.units)}
+          </h3>
           <p className="text-xs text-muted-foreground">
             {SCANNERS.find((model) => model.id === unit.model)?.name ?? "Model not selected"} ·{" "}
             {folders.length} {folders.length === 1 ? "folder" : "folders"}
@@ -128,6 +137,16 @@ export function ScannerEditor({
             </select>
           </label>
         </div>
+        <ScannerColorPicker
+          key={unit.id}
+          unit={unit}
+          units={cfg.units}
+          onChoose={(color) =>
+            set({
+              units: cfg.units.map((item) => (item.id === unit.id ? { ...item, color } : item)),
+            })
+          }
+        />
         {unit.provisional && (
           <div className="space-y-2 text-sm">
             <p>

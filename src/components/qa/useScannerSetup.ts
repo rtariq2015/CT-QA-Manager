@@ -1,3 +1,4 @@
+import { withScannerColors } from "@/lib/qa-scanner-colors";
 import { useEffect, useRef, useState } from "react";
 import { previewFolderModel } from "@/lib/qa-folder-model";
 import { desktop } from "@/lib/qa-desktop";
@@ -51,7 +52,9 @@ export function useScannerSetup(context: Context) {
       );
     const reconciled = reconcileConfig(ctx.current.committed, current.value, ctx.current.reports);
     // Validate the machine-local draft. Only the portable writer removes account fields.
-    return parseSettingsJson(toSettingsJson(reconciled));
+    return parseSettingsJson(
+      toSettingsJson({ ...reconciled, units: withScannerColors(reconciled.units) }),
+    );
   }
   function selectModel(id: string, model: ScannerId, fromFolder?: string) {
     const current = ctx.current.current();

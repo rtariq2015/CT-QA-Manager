@@ -1,7 +1,7 @@
 {
   "name": "tanstack_start_ts",
   "private": true,
-  "version": "6.1.0",
+  "version": "6.2.0",
   "productName": "CT QA Manager",
   "main": "electron/main.cjs",
   "sideEffects": false,

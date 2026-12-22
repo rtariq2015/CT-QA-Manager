@@ -1,3 +1,4 @@
+import { withScannerColors } from "@/lib/qa-scanner-colors";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
@@ -449,7 +450,7 @@ for (const native of [false, true]) {
         .click();
       await p.result;
     });
-    expect(f.qa.config.units).toEqual(oldUnits);
+    expect(f.qa.config.units).toEqual(withScannerColors(oldUnits));
     expect(f.qa.config.sources).toEqual(oldSources);
     expect(f.qa.config.identifierMappings).toEqual(oldMappings);
     expect(f.qa.config.assignments["r42"]).toEqual(oldAssignment);

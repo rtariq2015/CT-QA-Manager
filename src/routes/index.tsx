@@ -1,3 +1,4 @@
+import { scannerColors, scanColor } from "@/lib/qa-scanner-colors";
 import { lastRefresh } from "@/lib/qa-activity";
 import { StorageSummary } from "@/components/qa/StorageSummary";
 import { countByUnit } from "@/lib/qa-unit-views";
@@ -13,7 +14,7 @@ import { useQa } from "@/lib/qa-store";
 import { useConfiguredFolders, useConnection } from "@/components/qa/LiveLog";
 import { scannerConnection } from "@/components/qa/ScannerConnection";
 import { Button } from "@/components/ui/button";
-import { Pill, ScannerDot, fmtDate, scanColor } from "@/components/qa/ui";
+import { Pill, ScannerDot, fmtDate } from "@/components/qa/ui";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -49,6 +50,7 @@ function Today() {
     startupError,
     reloadRequired,
   } = useQa();
+  const colors = scannerColors(config.units);
   const connection = useConnection();
   const sources = useConfiguredFolders();
   const groups = useMemo(
@@ -340,7 +342,7 @@ function Today() {
                 className={`${scannerColumns} px-4 py-3 first:border-t md:px-5 md:first:border-t-0`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <ScannerDot id={scanner} />
+                  <ScannerDot id={scanner} color={colors.get(unitId ?? "")} />
                   <div className="min-w-0">
                     <p className="break-words font-semibold">{name}</p>
                     {actions}
@@ -429,7 +431,7 @@ function Today() {
                       className="block h-full rounded-full"
                       style={{
                         width: `${(monthly.done / MONTHLY_CHECKLIST.length) * 100}%`,
-                        background: scanColor[scanner],
+                        background: colors.get(unitId ?? "") ?? scanColor[scanner],
                       }}
                     />
                   </span>

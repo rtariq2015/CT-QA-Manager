@@ -1,4 +1,5 @@
-import { unitLabel } from "@/lib/qa-identity";
+import { scannerColors } from "@/lib/qa-scanner-colors";
+import { unitLabel, unitScope } from "@/lib/qa-identity";
 import { FilingHistory } from "@/components/qa/FilingHistory";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { countByUnit, modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
@@ -88,6 +89,7 @@ function Review() {
     reports,
   } = useQa();
   const unit = Route.useSearch().unit;
+  const colors = scannerColors(config.units);
   const pending = reportsForUnit(allPending, config, unit);
   const failedImports = unit
     ? unit === "legacy"
@@ -583,7 +585,7 @@ function Review() {
                 >
                   <span className="flex w-full items-center justify-between gap-1 text-sm">
                     <span className="flex items-center gap-2">
-                      <ScannerDot id={r.scanner} />
+                      <ScannerDot id={r.scanner} color={colors.get(unitScope(r, config) ?? "")} />
                       {unitLabel(r, config)}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">

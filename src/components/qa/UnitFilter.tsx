@@ -1,3 +1,4 @@
+import { scannerColors } from "@/lib/qa-scanner-colors";
 import { useContext, useEffect } from "react";
 import { ScannerSelection } from "@/lib/qa-scanner-selection";
 import { unitDisplayName } from "@/lib/qa-unit-name";
@@ -17,6 +18,7 @@ export function UnitFilter({
   counts?: Record<string, number>;
 }) {
   const { config } = useQa();
+  const colors = scannerColors(config.units);
   const total = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
   const invalid = value && value !== "legacy" && !config.units.some((u) => u.id === value);
   const remember = useContext(ScannerSelection);
@@ -40,7 +42,11 @@ export function UnitFilter({
         }`}
       >
         {model && (
-          <ScannerDot id={model} className={selected ? "ring-1 ring-primary-foreground" : ""} />
+          <ScannerDot
+            id={model}
+            color={colors.get(id)}
+            className={selected ? "ring-1 ring-primary-foreground" : ""}
+          />
         )}
         <span className="break-words min-w-0">{label}</span>
         {counts && (

@@ -1,3 +1,4 @@
+import { scannerColors } from "@/lib/qa-scanner-colors";
 import { useMemo, useState } from "react";
 import { useQa } from "@/lib/qa-store";
 import { isOutOfLimit, trendCohorts, type TrendCohort } from "@/lib/qa-data";
@@ -70,7 +71,16 @@ export function CompareScanners({ selected, range }: { selected: TrendCohort; ra
               const x = (t: string) => 6 + (348 * (Date.parse(t + "Z") - from)) / (to - from);
               return (
                 <figure key={i} className="min-w-0 rounded-md border p-3">
-                  <figcaption className="font-semibold">{name}</figcaption>
+                  <figcaption className="font-semibold">
+                    <span
+                      aria-hidden
+                      className="mr-2 inline-block size-3 rounded-full ring-1 ring-foreground/25"
+                      style={{
+                        backgroundColor: scannerColors(config.units).get((i ? target : source).id),
+                      }}
+                    />
+                    {name}
+                  </figcaption>
                   <p>
                     {last.r.date} · Latest {last.m.value} {last.m.unit}
                   </p>

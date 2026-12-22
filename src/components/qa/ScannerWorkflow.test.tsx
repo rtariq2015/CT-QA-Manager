@@ -1,3 +1,4 @@
+import { swatches, withScannerColors } from "@/lib/qa-scanner-colors";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentType, ReactNode } from "react";
@@ -164,12 +165,17 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
     path: f.folders.second,
     bindingRevision: 1,
   });
+  expect(parseSettingsJson(f.native.read()).units.map((u) => u.color)).toEqual([
+    swatches.Blue,
+    swatches.Orange,
+  ]);
   expect(f.qa.config.units[0]?.archiveRoot).toBe(old.archiveRoot);
   expect(f.qa.config.units[1]?.archiveRoot).not.toBe(old.archiveRoot);
   expect(existsSync(f.library)).toBe(false);
   expect(readFileSync(join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
   fireEvent.click(card(old.id).getByRole("button", { name: "Edit Old Xcite" }));
   change(card(old.id).getByLabelText("Scanner name"), "Renamed old Xcite");
+  fireEvent.click(card(old.id).getByRole("button", { name: "Pink" }));
   expect(within(screen.getByTestId("today")).queryByText("Renamed old Xcite")).toBeNull();
   await save();
   expect(within(screen.getByTestId("today")).getByText("Renamed old Xcite")).toBeInTheDocument();
@@ -186,7 +192,12 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
   fireEvent.click(card(old.id).getByRole("button", { name: "Remove scanner" }));
   expect(f.qa.config.units[0]?.retired).not.toBe(true);
   await save();
-  expect(f.qa.config.units[0]).toEqual({ ...old, name: "Renamed old Xcite", retired: true });
+  expect(f.qa.config.units[0]).toEqual({
+    ...old,
+    name: "Renamed old Xcite",
+    retired: true,
+    color: swatches.Pink,
+  });
   expect(f.qa.config.sources.some((item) => item.unitId === old.id)).toBe(false);
   expect(within(screen.getByTestId("today")).queryByText("Renamed old Xcite")).toBeNull();
   expect(lights.queryByText("Renamed old Xcite")).toBeNull();
@@ -353,7 +364,7 @@ it("all folders are outside Advanced and retain binding/login controls when edit
   expect(f.qa.config.sources).toHaveLength(2);
   await save();
   expect(f.qa.config.sources).toEqual([primary]);
-  expect(f.qa.config.units).toEqual(f.initial.units);
+  expect(f.qa.config.units).toEqual(withScannerColors(f.initial.units));
   expect(readFileSync(join(f.folders.second, "sentinel.txt"), "utf8")).toBe(
     "synthetic source bytes remain unchanged",
   );

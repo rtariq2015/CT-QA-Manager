@@ -23,6 +23,9 @@ async function prepare() {
   fs.mkdirSync(samples);
   const config = schema.validateConfig({
     ...seed.snapshot.config,
+    units: seed.snapshot.config.units.map((u, i) =>
+      i === 0 ? { ...u, color: "#2468ac" } : i === 1 ? { ...u, color: "#ed820a" } : u,
+    ),
     sync: "30",
     sources: [{ ...seed.snapshot.config.sources[0], path: samples }],
     assignments: {},

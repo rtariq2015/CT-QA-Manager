@@ -62,8 +62,8 @@ internal static class Update {
         CheckPath(Path.Combine(app, "electron", "main.cjs"));
         var old = ReadVersion(root);
         var next = ReadVersion(Source);
-        if (old.Major != 6 || old.Minor != 0 || old.Build < 0 || old.Revision != -1 || old >= next)
-            throw new IOException("Choose an earlier 6.0.x release. Installed version: " + old);
+        if (old.Major != 6 || old.Minor > 1 || old.Build < 0 || old.Revision != -1 || old >= next)
+            throw new IOException("Choose a 6.0.x or 6.1.x release. Installed version: " + old);
         RequireClosed();
         if (interactive && MessageBox.Show("Update " + old + " to " + next + " here?\n\n" + root +
             "\n\nKeep the drive connected. Old program files will be backed up. Reports and settings stay in place.",

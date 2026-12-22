@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { newUnit } from "@/lib/qa-identity";
 import { DEFAULT, normalizeConfig } from "@/lib/qa-settings";
-import { scanColor } from "./ui";
+import { scanColor, swatches } from "@/lib/qa-scanner-colors";
 import { UnitFilter } from "./UnitFilter";
 import { Route as Folders } from "@/routes/folders";
 import { Route as Reports } from "@/routes/reports";
@@ -113,6 +113,7 @@ it("updates review counts and scanner choices as Settings changes", () => {
     expect(dot("Room C 4")).toBeVisible();
     const markup = renderToStaticMarkup(<UnitFilter {...props} />);
     expect(markup).toContain(scanColor.flash);
+    expect(markup).toContain(swatches.Orange);
     expect(markup).toContain(scanColor.drive);
     fireEvent.click(screen.getByRole("button", { name: "Room C 4" }));
     expect(props.onChange).toHaveBeenCalledWith(next.id);

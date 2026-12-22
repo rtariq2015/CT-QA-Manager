@@ -18,6 +18,7 @@ export function portableConfig(raw: Config): UnitConfig {
 }
 
 export interface ScannerUnit {
+  color?: string;
   id: string;
   name: string;
   model?: ScannerId;
