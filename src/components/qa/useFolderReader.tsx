@@ -154,6 +154,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     session?: { totals: RefreshTotals; known: Set<string> },
   ) {
     const binding = bindingFor(source);
+    let imported = false;
     const scan = startScan(kind, sourceReadMs, configuredFolder);
     let ok = 0,
       bad = 0,
@@ -293,6 +294,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               else {
                 session.known.add(result.report.id);
                 session.totals.added++;
+                if (result.saved && !result.archiveError) imported = true;
               }
             }
             scan.recordRead(result);
@@ -332,6 +334,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       scan.finish(total, { code: "folder-batch-failed" });
       throw error;
     } finally {
+      if (imported && source?.id && currentBinding(binding)) completedHere(source, true);
       if (session) session.totals.issues += bad + skipped + unidentified + unsaved;
       setConnection({ state: "ready" });
       setBusy(null);

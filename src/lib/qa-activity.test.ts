@@ -17,6 +17,10 @@ it("distinguishes libraries, changed folders and full backups", () => {
   const now = Date.now();
   const a = { unitId: "unit", id: "a", path: "synthetic", bindingRevision: 1 } as Source;
   const b = { ...a, id: "b" };
+  completedHere(a, true);
+  expect(lastCompletion(a, true)).toBe(now);
+  expect(lastCompletion(a)).toBe(0);
+  expect(lastCompletion({ ...a, bindingRevision: 2 }, true)).toBe(0);
   completedHere(a);
   expect(lastRefresh([a, b])).toBe(0);
   vi.advanceTimersByTime(1000);
@@ -53,6 +57,33 @@ it("reads priority PDFs first and still verifies every path", async () => {
       "a.pdf",
     ]);
     expect(check).toHaveBeenCalledTimes(3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+it("checks changed fingerprints first and detects a file replaced after metadata prefetch", async () => {
+  const { createFolderScan } = createRequire(import.meta.url)("../../electron/folder-scan.cjs");
+  const dir = await mkdtemp(path.join(tmpdir(), "qa-known-"));
+  try {
+    const a = path.join(dir, "a.pdf"),
+      b = path.join(dir, "b.pdf");
+    await writeFile(a, "old");
+    await writeFile(b, "new");
+    const status = vi.fn(async () => {
+      if (status.mock.calls.length === 1) await writeFile(a, "replacement");
+      return true;
+    });
+    const scan = await createFolderScan(
+      dir,
+      status,
+      undefined,
+      () => 2,
+      (file: string) => file.endsWith("a.pdf"),
+    );
+    const result = await scan.next();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(result.unchanged).toBe(1);
+    expect(result.issues).toMatchObject([{ name: "a.pdf", code: "source-unsafe" }]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

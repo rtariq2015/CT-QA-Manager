@@ -37,7 +37,15 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
     }
   };
   return (
-    <Tabs defaultValue="general">
+    <Tabs
+      id="backup-recovery"
+      className="scroll-mt-40"
+      defaultValue={
+        typeof window !== "undefined" && window.location.hash.endsWith("#backup-recovery")
+          ? "backup"
+          : "general"
+      }
+    >
       <TabsList className="mb-4 flex h-auto flex-wrap">
         <TabsTrigger value="general">General</TabsTrigger>
         <TabsTrigger value="backup">Backup &amp; recovery</TabsTrigger>

@@ -319,7 +319,9 @@ function createCatalog(libraryRoot, persistence = () => null) {
       load();
       const paths = new Set();
       for (const source of bySource.keys()) paths.add(source.slice(0, 64));
-      return (file) => paths.has(hash(path.normalize(file)));
+      return (file, fingerprint) => fingerprint
+        ? bySource.has(fingerprint)
+        : paths.has(hash(path.normalize(file)));
     },
     hasSource(source) {
       const index = load();

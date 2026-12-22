@@ -1,15 +1,16 @@
+import { folderCheck } from "@/lib/qa-logger";
 import { MissingReports } from "@/components/qa/MissingReports";
 import { dailyDue } from "@/lib/qa-daily-plan";
 import { desktop } from "@/lib/qa-desktop";
 import { RefreshResult } from "@/components/qa/RefreshResult";
 import { requestScannerRefresh, requestFolderRefresh } from "@/components/qa/settings/connection";
 import { scannerColors, scanColor } from "@/lib/qa-scanner-colors";
-import { lastRefresh } from "@/lib/qa-activity";
+import { lastCompletion, lastRefresh } from "@/lib/qa-activity";
 import { StorageSummary } from "@/components/qa/StorageSummary";
 import { countByUnit } from "@/lib/qa-unit-views";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ArrowRight, CalendarDays, ChevronRight, History } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { MONTHLY_CHECKLIST, trendWarnings } from "@/lib/qa-data";
 import { monthlyCoverage } from "@/lib/qa-monthly-status";
 import { QA_ALERTS, reportAlert, strongestReportAlert } from "@/lib/qa-report-status";
@@ -44,6 +45,7 @@ const scannerColumns =
   "grid grid-cols-2 items-center gap-3 md:grid-cols-[minmax(9rem,1.5fr)_minmax(5rem,.8fr)_minmax(8rem,1.15fr)_minmax(6.5rem,.9fr)]";
 
 function Today() {
+  const [showChecklist, setShowChecklist] = useState(false);
   const {
     reports,
     pending,
@@ -214,7 +216,12 @@ function Today() {
               {recorded} / {expected}
             </strong>
             <p className="text-xs text-muted-foreground">
-              Tests recorded · {expected - recorded} remaining
+              Tests recorded ·{" "}
+              {expected === 0
+                ? "None expected"
+                : expected === recorded
+                  ? "All recorded"
+                  : expected - recorded + " remaining"}
               <progress
                 aria-label="Recorded monthly tests"
                 max={expected}
@@ -229,6 +236,125 @@ function Today() {
             <p className="text-xs text-muted-foreground">{exceptions} QA exceptions</p>
           </Link>
         </section>
+      )}
+      {assigned > 0 && (
+        <details
+          onToggle={(e) => setShowChecklist(e.currentTarget.open)}
+          className="mb-4 rounded-lg border bg-card p-3 text-sm"
+        >
+          <summary className="cursor-pointer font-semibold">
+            Manager checklist &amp; scanner health
+          </summary>
+          {showChecklist && (
+            <>
+              {" "}
+              <p className="my-2 text-muted-foreground">
+                {connection.state === "reading"
+                  ? "Checking folders. Counts may change."
+                  : "Updated from saved records. Receiving a report does not mean it passed."}
+              </p>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                <li>
+                  <button
+                    onClick={() => {
+                      document
+                        .getElementById("scanner-status-heading")
+                        ?.scrollIntoView({ block: "center" });
+                    }}
+                    className="text-primary underline"
+                  >
+                    Check folders
+                  </button>{" "}
+                  · {scanners.filter((s) => s.access.state === "reachable").length} of{" "}
+                  {scanners.length} scanners reachable
+                </li>
+                <li>
+                  <button
+                    className="text-primary underline"
+                    onClick={() => {
+                      const view = document.querySelector<HTMLDetailsElement>("#missing-daily");
+                      if (view) {
+                        view.open = true;
+                        view.scrollIntoView({ block: "center" });
+                      }
+                    }}
+                  >
+                    Check Daily reports
+                  </button>{" "}
+                  ·{" "}
+                  {scheduled.length
+                    ? received === scheduled.length
+                      ? "All received"
+                      : scheduled.length - received + " missing"
+                    : "None scheduled"}
+                </li>
+                <li>
+                  <Link to="/review" className="text-primary underline">
+                    Review outstanding items
+                  </Link>{" "}
+                  ·{" "}
+                  {reviewCount === 0 ? (
+                    "Queue clear"
+                  ) : (
+                    <>
+                      {exceptions} exceptions · {filing} filing · {importIssues} import issues
+                    </>
+                  )}
+                </li>
+                <li>
+                  <Link to="/monthly" search={{ month }} className="text-primary underline">
+                    Check monthly records
+                  </Link>{" "}
+                  · {expected - recorded} remaining
+                </li>
+              </ul>
+              <div className="mt-3 divide-y border-t">
+                {scanners.map(({ unitId, name, access }, i) => {
+                  const folders = groups[i]!.folders.filter(
+                    (s) => s.enabled !== false && s.path.trim(),
+                  );
+                  const latest = Math.max(0, ...folders.map((s) => lastCompletion(s, true)));
+                  return (
+                    <div key={unitId ?? i} className="py-2">
+                      <div className="flex flex-wrap gap-x-3">
+                        <strong>{name}</strong>
+                        <Link
+                          className="text-primary underline"
+                          to="/settings"
+                          hash={unitId ? "scanner-" + unitId : ""}
+                        >
+                          {access.label}
+                        </Link>
+                        {unitId && !!waitingByUnit[unitId] && (
+                          <Link
+                            to="/review"
+                            search={{ unit: unitId }}
+                            className="text-primary underline"
+                          >
+                            {waitingByUnit[unitId]} awaiting review
+                          </Link>
+                        )}
+                      </div>
+                      <p>
+                        Last new report saved here ·{" "}
+                        {latest ? new Date(latest).toLocaleString() : "No import recorded here"}
+                      </p>
+                      {folders.map((s, j) => {
+                        const at = folderCheck(connection, s)?.successfulAt;
+                        return (
+                          <p key={s.id ?? j} className="text-muted-foreground">
+                            Folder {j + 1} · Last successful access ·{" "}
+                            {at ? new Date(at).toLocaleString() : "No check recorded here"}
+                          </p>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </details>
       )}
       <RefreshResult />
       <section

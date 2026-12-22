@@ -592,6 +592,7 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
           return offerUnplaced(fingerprint, status);
         },
         (file, relative) => changes?.has(relative.toLowerCase()) ? 0 : known?.(file) ? 2 : 1,
+        known,
       );
       requester.check();
       // Two scanners must not share a folder. The login above can bring another scanner's folder

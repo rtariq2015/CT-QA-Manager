@@ -225,6 +225,16 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
   expect(configuredScanners(f.qa.config.sources, f.qa.config.units)).toHaveLength(2);
   expect(activeConfiguredScanners(f.qa.config.sources, f.qa.config.units)).toHaveLength(1);
 });
+it("opens manager details on demand and shows activity separately from review", async () => {
+  const f = await start();
+  const today = within(screen.getByTestId("today"));
+  expect(today.queryByText(/Last new report saved here/)).toBeNull();
+  fireEvent.click(today.getByText(/Manager checklist/));
+  expect(await today.findByText(/Last new report saved here/)).toBeInTheDocument();
+  expect(today.getByText(/Last successful access/)).toBeInTheDocument();
+  expect(today.getByText("Review outstanding items")).toBeInTheDocument();
+  expect(f.qa.config).toEqual(f.initial);
+});
 it("cancelled and refused scanner saves preserve committed IDs, paths and views", async () => {
   const f = await start(),
     before = f.native.read(),

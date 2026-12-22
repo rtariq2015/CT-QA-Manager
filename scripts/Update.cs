@@ -22,6 +22,29 @@ internal static class Update {
         }
     }
 
+    // Stream large files so slow removable media still show useful progress.
+    static void Stage(string file, string target, int number) {
+        if (new FileInfo(file).Length < 8388608) { File.Copy(file, target); return; }
+        using (var input = File.OpenRead(file))
+        using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+            var buffer = new byte[1024 * 1024];
+            var size = input.Length;
+            long copied = 0;
+            int last = -1, count;
+            while ((count = input.Read(buffer, 0, buffer.Length)) > 0) {
+                output.Write(buffer, 0, count);
+                copied += count;
+                if (size < 8388608) continue;
+                int percent = (int)(copied * 100 / size);
+                if (percent >= last + 5 || percent == 100) {
+                    Console.WriteLine("Copying file {0} of {1} - {2}% of this file ({3} MB copied)", number, Hashes.Count, percent, copied / 1048576);
+                    last = percent;
+                }
+            }
+            if (size >= 8388608) Console.WriteLine("Verifying the copied file. Keep the drive connected.");
+        }
+    }
+
     static void Verify(string file, string expected) {
         CheckPath(file);
         using (var stream = File.OpenRead(file))
@@ -62,8 +85,8 @@ internal static class Update {
         CheckPath(Path.Combine(app, "electron", "main.cjs"));
         var old = ReadVersion(root);
         var next = ReadVersion(Source);
-        if (old.Major != 6 || old.Minor > 3 || old.Build < 0 || old.Revision != -1 || old >= next)
-            throw new IOException("Choose an earlier 6.0.x through 6.3.x release. Installed version: " + old);
+        if (old.Major != 6 || old.Minor > 4 || old.Build < 0 || old.Revision != -1 || old >= next)
+            throw new IOException("Choose an earlier 6.0.x through 6.4.x release. Installed version: " + old);
         RequireClosed();
         if (interactive && MessageBox.Show("Update " + old + " to " + next + " here?\n\n" + root +
             "\n\nKeep the drive connected. Old program files will be backed up. Reports and settings stay in place.",
@@ -88,7 +111,7 @@ internal static class Update {
         Console.WriteLine("Step 2 of 3 - Copying and checking files. Large files can take several minutes.");
         foreach (var pair in Hashes) {
             if (checkedFiles % 10 == 0 || pair.Key == Launcher)
-                Console.WriteLine("{0}% - Checking file {1} of {2}{3}", checkedFiles * 100 / Hashes.Count,
+                Console.WriteLine("{0}% of files checked - Checking file {1} of {2}{3}", checkedFiles * 100 / Hashes.Count,
                     checkedFiles + 1, Hashes.Count, pair.Key == Launcher ? " (large program file)" : "");
             if (pair.Key == Launcher || pair.Key.StartsWith(App + @"\", StringComparison.Ordinal)) {
                 var name = pair.Key == Launcher ? "launcher.bin" : pair.Key;
@@ -96,7 +119,7 @@ internal static class Update {
                 CheckPath(file);
                 var target = Path.Combine(stage, name);
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
-                File.Copy(file, target);
+                Stage(file, target, checkedFiles + 1);
                 Verify(target, pair.Value);
             } else Verify(Path.Combine(root, pair.Key), pair.Value);
             checkedFiles++;

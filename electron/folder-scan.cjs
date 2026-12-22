@@ -157,7 +157,7 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
  * A status with `unplacedReportId` is accepted, but that saved report still has no scanner,
  * so its PDF is handed over to be checked against this folder's scanner.
  */
-async function createFolderScan(dir, sourceStatus, linkSource, priority) {
+async function createFolderScan(dir, sourceStatus, linkSource, priority, known) {
   const root = await fs.realpath(dir);
   const context = { selected: path.resolve(dir), root, stat: await ids.stat(root) };
   if (!context.stat.isDirectory() || !sameIdentity(context.stat, context.stat)) throw unsafe();
@@ -176,6 +176,27 @@ async function createFolderScan(dir, sourceStatus, linkSource, priority) {
         issues = [];
       let unchanged = 0,
         bytes = 0;
+      // Overlap metadata only, within one batch. Watcher hits and new paths still
+      // go first. Always recheck the current path before accepting a saved copy.
+      const inspected = new Map();
+      if (known && paths[index]?.rank === 2) {
+        const batch = paths.slice(index, index + BATCH_FILES);
+        for (let start = 0; start < batch.length; start += 4) {
+          await Promise.all(batch.slice(start, start + 4).map(async row => {
+            if (row.unsafe) return;
+            try {
+              const stat = await checkedPath(context, row.file);
+              const fingerprint = sourceFingerprint(row.file, stat);
+              inspected.set(row, { stat, fingerprint, changed: !known(row.file, fingerprint) });
+            } catch (error) {
+              inspected.set(row, { error });
+            }
+          }));
+        }
+        const changed = row => Number(Boolean(inspected.get(row)?.changed));
+        batch.sort((a, b) => changed(b) - changed(a));
+        paths.splice(index, batch.length, ...batch);
+      }
       for (let count = 0; count < BATCH_FILES && index < paths.length; count++) {
         const candidate = paths[index],
           file = candidate.file,
@@ -183,8 +204,10 @@ async function createFolderScan(dir, sourceStatus, linkSource, priority) {
         const relativePath = path.relative(root, file);
         try {
           if (candidate.unsafe) throw unsafe();
-          const before = await checkedPath(context, file);
-          const fingerprint = sourceFingerprint(file, before);
+          const info = inspected.get(candidate);
+          if (info?.error) throw info.error;
+          const before = info?.stat ?? await checkedPath(context, file);
+          const fingerprint = info?.fingerprint ?? sourceFingerprint(file, before);
           let status = await sourceStatus(fingerprint),
             data;
           const unlinked =

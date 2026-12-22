@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { desktop } from "@/lib/qa-desktop";
 import { backupDue, lastCompletion } from "@/lib/qa-activity";
@@ -40,8 +41,10 @@ export function StorageSummary() {
                 : (free / 1e9).toFixed(1) + " GB free"}
             {low && (
               <p className="font-medium text-destructive">
-                Low space. Free up room before importing more PDFs. Keep QA Library and QA State
-                intact.
+                {free !== null && free < 250000000
+                  ? "Critical — less than 250 MB free."
+                  : "Low space."}{" "}
+                Free up room before importing more PDFs. Keep QA Library and QA State intact.
               </p>
             )}
           </div>
@@ -55,11 +58,20 @@ export function StorageSummary() {
             {backup
               ? "Last verified here " + new Date(backup).toLocaleDateString()
               : "No verified backup recorded here"}
-            {backupDue(backup) && (
-              <p className="font-medium text-foreground">
-                Weekly reminder · Settings → Backup &amp; recovery → Back up now
-              </p>
-            )}
+            <p className="font-medium text-foreground">
+              {backup
+                ? Math.floor((Date.now() - backup) / 86400000) +
+                  " days since the last verified backup here. "
+                : "Weekly reminder. "}
+              <Link
+                className="font-semibold text-primary underline"
+                to="/settings"
+                hash="backup-recovery"
+              >
+                Open Backup &amp; recovery
+              </Link>{" "}
+              and choose Back up now. Keep a copy on a separate drive.
+            </p>
           </div>
         </div>
       )}

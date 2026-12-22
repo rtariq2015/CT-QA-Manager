@@ -22,7 +22,14 @@ import {
   type KeyboardEvent as ReviewKeyboardEvent,
 } from "react";
 import { toast } from "sonner";
-import { SCANNERS, scannerById, type ReportType, type ScannerId } from "@/lib/qa-data";
+import {
+  METRICS,
+  isOutOfLimit,
+  SCANNERS,
+  scannerById,
+  type ReportType,
+  type ScannerId,
+} from "@/lib/qa-data";
 import { matchingReviewReports, reviewMatchKey } from "@/lib/qa-review-matching";
 import { useQa } from "@/lib/qa-store";
 import { reportReviewLane, reviewAction, reviewReason } from "@/lib/qa-triage";
@@ -752,10 +759,37 @@ function Review() {
                 The printed NOT OK still needs your check.
               </p>
             )}
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer">Review guidance</summary>
-              <p className="mt-1">{reviewAction(current)}</p>
-            </details>
+            <div aria-label="Review guidance" className="rounded-md bg-muted/50 p-3 text-sm">
+              <p>
+                <strong>What to check</strong> · {reviewAction(current)}
+              </p>
+              <ul className="mt-1 list-inside list-disc">
+                {current.printedSections
+                  ?.filter((s) => s.status === "NOT OK" || s.status === "Aborted")
+                  .map((s, i) => (
+                    <li key={"section" + i}>
+                      Page {s.page} · {s.label} · {s.status}
+                    </li>
+                  ))}
+                {current.measurements.filter(isOutOfLimit).map((m, i) => (
+                  <li key={i}>
+                    Page {m.page} ·{" "}
+                    {METRICS.find((item) => item.id === m.metric)?.label ?? m.metric} {m.context}{" "}
+                    {m.tube ? " · Tube " + m.tube : ""} · {m.value} {m.unit} outside {m.lower} to{" "}
+                    {m.upper} {m.unit}
+                  </li>
+                ))}
+              </ul>
+              {current.extractionIncomplete && (
+                <p className="font-medium">
+                  Some details could not be read. Check the original PDF for missing values.
+                </p>
+              )}
+              <p className="mt-1 text-xs">
+                If you are unsure, leave this item in Review. Filing or acknowledging it does not
+                certify the scanner.
+              </p>
+            </div>
           </section>
           <ReportPreview
             key={current.id}
