@@ -10,6 +10,17 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fail = (code) => {
   throw new Error(code);
 };
+// Only substitute the parser's voltage placeholder and append a recovered
+// kernel. Location, position and other labels must survive byte for byte.
+function enrichedContext(old, next) {
+  let context = old.context;
+  if (typeof context !== "string") return false;
+  if (old.kv == null && Number.isFinite(next.kv))
+    context = context.replace(/^Voltage unknown(?= · |$)/, next.kv + " kV");
+  if (!old.kernel && next.kernel) context += " · " + next.kernel;
+  return next.context === context;
+}
+
 // Rereads may fill omitted context or add readings. Never discard a reading,
 // change a numeric result/limit or silently combine two previous readings.
 function preservesReadings(before, after) {
@@ -20,9 +31,7 @@ function preservesReadings(before, after) {
       (next) =>
         Object.entries(old).every(
           ([field, value]) =>
-            (field === "context" &&
-              old.metric === next.metric &&
-              ((!old.kernel && next.kernel) || (old.kv == null && next.kv != null))) ||
+            (field === "context" && enrichedContext(old, next)) ||
             (field === "kernel" && !value && next.kernel) ||
             next[field] === value,
         ) &&

@@ -116,7 +116,13 @@ for (const phase of ["absent", "complete", "partial"])
       assert.equal(store.catalog.pending(), false);
       assert.equal(store.catalog.entries().length, phase === "complete" ? 1 : 0);
       if (phase === "complete") {
-        report.measurements[0].kv = 120;
+        const reading = report.measurements[0];
+        const context = reading.context;
+        reading.kv = 120;
+        reading.kernel = "Br40d";
+        reading.context = "Different position · Br40d";
+        assert.throws(() => cat.save(item), /IMMUTABLE/);
+        reading.context = context + " · Br40d";
         cat.save(item);
         report.measurements[0].value++;
         assert.throws(() => cat.save(item), /IMMUTABLE/);

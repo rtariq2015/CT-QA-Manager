@@ -46,6 +46,14 @@ jobs:
         shell: pwsh
         run: |
           node -e 'const fs=require("node:fs");const p=fs.realpathSync(process.env.RUNNER_TEMP);fs.appendFileSync(process.env.GITHUB_ENV,"TEMP="+p+"\nTMP="+p+"\n");'
+      - name: Reserve the stable updater for the stable product
+        if: ${{ !inputs.diagnostics_only }}
+        shell: pwsh
+        run: |
+          $product = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($product.productName -cne 'CT QA Manager' -or $product.version -notmatch '^\d+\.\d+\.\d+$') {
+            throw 'Use the separate CT QA SQLite Windows checks workflow for beta packages. They cannot update stable installations.'
+          }
       - name: Check draft matches source
         shell: pwsh
         run: |
