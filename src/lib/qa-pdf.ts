@@ -476,8 +476,9 @@ function splitCells(parts: Part[]): string[] {
 }
 
 /** Preview the printed model only. No cache, import, filing or scanner assignment. */
-export async function detectSetupModel(file: File) {
-  const report = await readInner("preview.pdf", await file.arrayBuffer());
+export async function detectSetupModel(file: File | Uint8Array) {
+  const bytes = "arrayBuffer" in file ? await file.arrayBuffer() : new Uint8Array(file).buffer;
+  const report = await readInner("preview.pdf", bytes);
   const evidence = report.identity?.modelEvidence;
   if (
     !evidence?.length ||

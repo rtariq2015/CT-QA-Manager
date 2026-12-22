@@ -85,6 +85,7 @@ async function findPdfs(context, dir, files) {
   if (samePath(dir, context.root)) await checkRoot(context);
   else await checkedPath(context, dir, true);
   for (const entry of entries) {
+    context.check?.();
     const file = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) files.push({ file, unsafe: true });
     else if (entry.isDirectory()) {
@@ -273,4 +274,25 @@ async function readBoundedFile(context, file, { maxBytes = 32 * 1024 * 1024 } = 
     identity: [before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs],
   };
 }
-module.exports = { createFolderScan, isContainedPath, createBoundedFileContext, readBoundedFile };
+
+// Read-only preview for a folder selected in the native dialog. No catalog or login access.
+async function setupPreview(dir, check) {
+  const context = await createBoundedFileContext(dir, { check });
+  const paths = [];
+  await findPdfs(context, context.root, paths);
+  let index = 0;
+  return async () => {
+    const files = [];
+    let bytes = 0;
+    while (index < paths.length && files.length < BATCH_FILES && bytes < BATCH_BYTES) {
+      const entry = paths[index++];
+      if (entry.unsafe) throw unsafe();
+      const { bytes: data } = await readBoundedFile(context, entry.file, { maxBytes: BATCH_BYTES });
+      bytes += data.length;
+      files.push(data);
+    }
+    await checkRoot(context);
+    return { files, total: paths.length, done: index === paths.length };
+  };
+}
+module.exports = { createFolderScan, isContainedPath, createBoundedFileContext, readBoundedFile, setupPreview };

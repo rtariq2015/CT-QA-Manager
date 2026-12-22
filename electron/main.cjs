@@ -10,7 +10,7 @@ const path = require("path");
 const fs = require("fs");
 const { createCatalog } = require("./catalog.cjs");
 const { createInboxStore } = require("./inbox.cjs");
-const { createFolderScan } = require("./folder-scan.cjs");
+const { createFolderScan, setupPreview } = require("./folder-scan.cjs");
 const realFolder = require("./real-folder.cjs").createRealFolder();
 const { createNetworkLogins } = require("./network-logins.cjs");
 const { backupDestination, writeOffsiteBackup } = require("./offsite-backup.cjs");
@@ -185,14 +185,14 @@ const nativeWrites = require("./write-barrier.cjs").createWriteBarrier({
 });
 const setupGuarded = new Set([
   "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
-  "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder",
+  "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder", "ctqa:nextPreview",
   "ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport",
   "ctqa:writeOffsiteBackup", "ctqa:recoverLibrary", "ctqa:openLibrary", "ctqa:saveLogin", "ctqa:forgetLogin",
   "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
 ]);
 // Opening a scanner folder writes nothing and can wait for a network folder to time out. The
 // window saves its state through the same queue, so it would freeze behind these.
-const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder"]);
+const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder", "ctqa:nextPreview"]);
 const archiveWrites = new Set(["ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport"]);
 function handleAppMessage(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -610,6 +610,50 @@ folderPicker = require("./folder-picker.cjs").createFolderPicker({
 });
 handleAppMessage("ctqa:assertSetupAvailable", () => folderPicker.assertAvailable());
 handleAppMessage("ctqa:pickSetupFolder", (e) => folderPicker.pick(captureRequester(e)));
+// The renderer cannot supply a path. Each selection belongs only to the requesting frame.
+const previews = new WeakMap();
+handleAppMessage("ctqa:pickPreview", async (event) => {
+  nativeWrites.assertOpen();
+  const owner = captureRequester(event);
+  previews.delete(owner);
+  const selected = await folderPicker.pick(owner);
+  if (!selected) return null;
+  owner.check();
+  nativeWrites.assertOpen();
+  const id = randomUUID();
+  previews.set(owner, { id, selected });
+  return { id, path: selected };
+});
+handleAppMessage("ctqa:endPreview", (event, id) => {
+  const owner = captureRequester(event);
+  if (previews.get(owner)?.id === id) previews.delete(owner);
+});
+handleAppMessage("ctqa:nextPreview", async (event, id) => {
+  const owner = captureRequester(event);
+  const state = previews.get(owner);
+  if (!state || state.id !== id || state.busy) throw Error("PREVIEW_UNAVAILABLE");
+  const check = () => {
+    owner.check();
+    nativeWrites.assertOpen();
+    if (previews.get(owner) !== state) throw Error("PREVIEW_EXPIRED");
+  };
+  state.busy = true;
+  try {
+    check();
+    folderPicker.assertAvailable();
+    state.next ??= await setupPreview(state.selected, check);
+    const batch = await state.next();
+    check();
+    folderPicker.assertAvailable();
+    if (batch.done) previews.delete(owner);
+    return batch;
+  } catch {
+    if (previews.get(owner) === state) previews.delete(owner);
+    throw Error("PREVIEW_UNAVAILABLE");
+  } finally {
+    state.busy = false;
+  }
+});
 handleAppMessage("ctqa:listCatalog", (_event, digest) => {
   catalog.assertReady();
   return catalog.reports(APP_URL, digest);

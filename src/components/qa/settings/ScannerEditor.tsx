@@ -23,6 +23,7 @@ export function ScannerEditor({
   const [detected, setDetected] = useState<ScannerId>();
   const [reading, setReading] = useState(false);
   const isNew = !qa.config.units.some((old) => old.id === unit.id);
+  const fromFolder = editor.draft.folderModels?.[unit.id];
   const card = useRef<HTMLElement>(null);
   const folders = cfg.sources.filter((source) => source.unitId === unit.id);
   const expanded = editorId === unit.id;
@@ -76,16 +77,23 @@ export function ScannerEditor({
                 }}
               />
               <span className="text-sm" role="status">
-                {detected && unit.model === detected
+                {fromFolder && unit.model
                   ? "Detected " +
-                    SCANNERS.find((m) => m.id === detected)?.model +
-                    ". Check the model before saving."
-                  : "Choose one QA PDF from this scanner or select its model below."}
+                    SCANNERS.find((m) => m.id === unit.model)?.model +
+                    " from the folder. Check the model before saving."
+                  : detected && unit.model === detected
+                    ? "Detected " +
+                      SCANNERS.find((m) => m.id === detected)?.model +
+                      ". Check the model before saving."
+                    : editor.isDesktop
+                      ? "Choose an existing folder below to detect the model, or select it manually."
+                      : "Choose one QA PDF from this scanner or select its model below."}
               </span>
             </div>
             <p className="text-xs text-muted-foreground">
-              The PDF stays on this computer. This step only reads the model. Choose the report
-              folder below to import reports.
+              {editor.isDesktop
+                ? "Folder detection checks the PDFs locally using Windows access. For a typed path or a folder requiring a separate login, choose the model or use one PDF. Reports import after saving."
+                : "The PDF stays on this computer. This step only reads the model."}
             </p>
           </div>
         )}

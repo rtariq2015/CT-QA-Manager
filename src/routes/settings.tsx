@@ -43,7 +43,7 @@ function Settings() {
                 disabled={!qa.settingsReady || qa.reloadRequired || saving || draft.conflict}
                 onClick={() => void save()}
               >
-                {saving ? "Saving…" : "Save"}
+                {editor.setup.progress ? "Checking folder…" : saving ? "Saving…" : "Save"}
               </Button>
               <Button variant="outline" disabled={saving} onClick={cancel}>
                 Cancel changes
@@ -51,10 +51,19 @@ function Settings() {
             </div>
           )}
         </PageHeader>
+        {editor.setup.progress && (
+          <div className="flex items-center gap-3">
+            <span role="status">{editor.setup.progress}</span>
+            <Button variant="outline" onClick={editor.setup.stopPreview}>
+              Stop model check
+            </Button>
+          </div>
+        )}
       </div>
       <p className="mb-3 text-sm">
-        Add a scanner, detect its model from a QA PDF, then choose its report folders. Connect &amp;
-        Save checks access and saves your changes.
+        {isDesktop
+          ? "Add a scanner and choose its report folder to detect the model, or select the model manually. Connect & Save checks access and saves your changes."
+          : "Add a scanner, detect its model from a QA PDF, then choose its report folders."}
       </p>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">

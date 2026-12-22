@@ -76,6 +76,9 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   /** Refuses while an unfinished folder setup from an earlier version is present. */
   assertSetupAvailable?(): Promise<void>;
   /** An existing folder the user picked, or null. Nothing is created. */
+  pickPreview?(): Promise<{ id: string; path: string } | null>;
+  nextPreview?(id: string): Promise<{ files: Uint8Array[]; total: number; done: boolean }>;
+  endPreview?(id: string): Promise<void>;
   pickSetupFolder?(): Promise<string | null>;
   readQaState?(legacy?: { values: Record<string, string | null>; journalPending: boolean; cacheKey: string | null; journal?: string | null; recovery?: QaPortableRecovery | null }): QaPortableState;
   compareQaState?(expected: QaPortableState["token"], values: Record<string, string | null>): QaPortableState;

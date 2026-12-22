@@ -129,11 +129,15 @@ export function useSettingsEditor() {
       [passwordKey(source)]: { binding: connectionKey(source), message, failed },
     }));
   const setup = useScannerSetup({
+    previewModels: true,
     draft,
     committed: qa.config,
     reports: qa.reports,
     current: () => draftRef.current,
-    install: installDraft,
+    install: (next) => {
+      setDraftError(null);
+      installDraft(next);
+    },
     reserve: () => {
       if (savingRef.current || !qa.settingsReady || qa.reloadRequired) return false;
       savingRef.current = true;
@@ -311,7 +315,9 @@ export function useSettingsEditor() {
     if (missing) {
       setEditing(missing.id);
       setDraftError(
-        "Choose a model or detect it from a PDF for " + missing.name + " before saving.",
+        "Choose a model or detect it from a PDF for " +
+          missing.name +
+          " before saving. You can also use Choose existing folder to check the PDFs automatically.",
       );
       return;
     }

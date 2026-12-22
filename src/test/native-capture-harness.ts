@@ -188,6 +188,7 @@ export function nativeCaptureHarness(folders?: { realpath(folder: string): Promi
   return {
     root,
     profile,
+    dialog: fakeElectron.dialog,
     barrier,
     native: internals,
     captureActivity,

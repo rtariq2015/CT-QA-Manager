@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { previewFolderModel } from "@/lib/qa-folder-model";
 import { desktop } from "@/lib/qa-desktop";
 import { toSettingsJson } from "../../../electron/unit-schema.mjs";
 import { parseSettingsJson, type UnitConfig } from "@/lib/qa-settings";
@@ -20,6 +21,7 @@ interface Context {
   reserve(): boolean;
   release(): void;
   error(message: string): void;
+  previewModels?: boolean;
   folderChange?(
     source: import("@/lib/qa-settings").Source,
     path: string,
@@ -30,11 +32,14 @@ export function useScannerSetup(context: Context) {
   const ctx = useRef(context),
     alive = useRef(true);
   ctx.current = context;
+  const [progress, setProgress] = useState("");
+  const preview = useRef<AbortController | null>(null);
   const [picked, setPicked] = useState<Record<string, string>>({});
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      preview.current?.abort();
     };
   }, []);
   /** The settings Save would write, checked against what is saved now. */
@@ -48,16 +53,24 @@ export function useScannerSetup(context: Context) {
     // Validate the machine-local draft. Only the portable writer removes account fields.
     return parseSettingsJson(toSettingsJson(reconciled));
   }
-  function selectModel(id: string, model: ScannerId) {
+  function selectModel(id: string, model: ScannerId, fromFolder?: string) {
     const current = ctx.current.current();
     if (ctx.current.committed.units.some((u) => u.id === id && !u.provisional)) return;
+    const folderModels = { ...current.folderModels };
+    if (fromFolder) folderModels[id] = fromFolder;
+    else delete folderModels[id];
     ctx.current.install(
-      editSetupDraft(current, {
-        units: current.value.units.map((u) =>
-          u.id === id ? { ...u, model, provisional: false } : u,
-        ),
-        sources: current.value.sources.map((s) => (s.unitId === id ? { ...s, scanner: model } : s)),
-      }),
+      editSetupDraft(
+        { ...current, folderModels },
+        {
+          units: current.value.units.map((u) =>
+            u.id === id ? { ...u, model, provisional: false } : u,
+          ),
+          sources: current.value.sources.map((s) =>
+            s.unitId === id ? { ...s, scanner: model } : s,
+          ),
+        },
+      ),
     );
   }
   async function detect(id: string, file: File) {
@@ -98,29 +111,82 @@ export function useScannerSetup(context: Context) {
         throw Error(
           "This desktop build cannot choose folders. Update the desktop app; pending settings were retained.",
         );
-      const path = await bridge.pickSetupFolder();
+      const initial = ctx.current.current();
+      const unitId = initial.value.sources.find((s) => s.id === sourceId)?.unitId;
+      const candidate = initial.value.units.find((u) => u.id === unitId);
+      const auto =
+        ctx.current.previewModels &&
+        candidate &&
+        (!candidate.model || initial.folderModels?.[candidate.id] === sourceId) &&
+        !ctx.current.committed.units.some((u) => u.id === unitId) &&
+        bridge.pickPreview &&
+        bridge.nextPreview &&
+        bridge.endPreview;
+      const choice = auto ? await bridge.pickPreview!() : null;
+      const path = auto ? choice?.path : await bridge.pickSetupFolder();
       if (!path) return;
-      const current = ctx.current.current();
-      if (
-        !alive.current ||
-        setupDraftToken(current.value) !== before ||
-        current.baseToken !== base ||
-        current.conflict
-      )
-        throw Error("Settings changed while choosing a folder; choose again.");
-      const source = current.value.sources.find((item) => item.id === sourceId),
-        unit = current.value.units.find((item) => item.id === source?.unitId);
-      if (!source || !unit || unit.retired) throw Error("Choose an active physical scanner first");
-      ctx.current.install(
-        editSetupDraft(current, {
-          sources: current.value.sources.map((item) =>
-            item.id === sourceId
-              ? { ...item, ...(ctx.current.folderChange?.(item, path) ?? { path }) }
-              : item,
+      try {
+        const current = ctx.current.current();
+        if (
+          !alive.current ||
+          setupDraftToken(current.value) !== before ||
+          current.baseToken !== base ||
+          current.conflict
+        )
+          throw Error("Settings changed while choosing a folder; choose again.");
+        const source = current.value.sources.find((item) => item.id === sourceId),
+          unit = current.value.units.find((item) => item.id === source?.unitId);
+        if (!source || !unit || unit.retired)
+          throw Error("Choose an active physical scanner first");
+        ctx.current.install(
+          editSetupDraft(
+            current,
+            {
+              sources: current.value.sources.map((item) =>
+                item.id === sourceId
+                  ? { ...item, ...(ctx.current.folderChange?.(item, path) ?? { path }) }
+                  : item,
+              ),
+            },
+            sourceId,
           ),
-        }),
-      );
-      setPicked((all) => ({ ...all, [sourceId]: path }));
+        );
+        setPicked((all) => ({ ...all, [sourceId]: path }));
+        if (!choice) return;
+
+        const pending = ctx.current.current();
+        const controller = new AbortController();
+        preview.current = controller;
+        controller.signal.addEventListener("abort", () => {
+          void bridge.endPreview!(choice.id).catch(() => {});
+        });
+        setProgress("Looking for QA PDFs…");
+        const result = await previewFolderModel(
+          bridge.nextPreview!,
+          choice.id,
+          controller.signal,
+          setProgress,
+        );
+        if (!alive.current) return;
+        if (
+          pending !== ctx.current.current() ||
+          pending.conflict ||
+          base !== settingsBaseToken(ctx.current.committed)
+        )
+          return ctx.current.error("Settings changed. Choose the folder again.");
+        if (controller.signal.aborted || !result.model)
+          return ctx.current.error(
+            (result.error ?? "Model check stopped.") +
+              " Choose the model manually or select a QA PDF.",
+          );
+        selectModel(unit.id, result.model, sourceId);
+      } finally {
+        if (choice) {
+          preview.current = null;
+          setProgress("");
+          await bridge.endPreview!(choice.id).catch(() => {});
+        }
+      }
     } catch (error) {
       ctx.current.error(
         error instanceof Error ? error.message : "The folder could not be chosen. Try again.",
@@ -137,5 +203,13 @@ export function useScannerSetup(context: Context) {
       ? [source.id]
       : [],
   );
-  return { choose, target, chosen, detect, selectModel };
+  return {
+    choose,
+    target,
+    chosen,
+    detect,
+    selectModel,
+    progress,
+    stopPreview: () => preview.current?.abort(),
+  };
 }

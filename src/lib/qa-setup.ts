@@ -31,15 +31,51 @@ export interface SetupDraft {
   value: UnitConfig;
   dirty: boolean;
   conflict: boolean;
+  folderModels?: Record<string, string>; // Draft only: unit ID to the source that supplied its model.
   pendingIdentifiers?: Record<string, { id: string; revision: number; confirmedAt: string }>;
 }
 export function createSetupDraft(config: Config): SetupDraft {
   const value = normalizeConfig(config);
   return { baseToken: settingsBaseToken(value), value, dirty: false, conflict: false };
 }
-export function editSetupDraft(draft: SetupDraft, changes: Partial<UnitConfig>): SetupDraft {
+export function editSetupDraft(
+  draft: SetupDraft,
+  changes: Partial<UnitConfig>,
+  recheckSource?: string,
+): SetupDraft {
   const value = { ...draft.value, ...changes };
-  return { ...draft, value, dirty: configToken(value) !== draft.baseToken };
+  const folderModels = { ...draft.folderModels };
+  for (const [unitId, sourceId] of Object.entries(folderModels)) {
+    const before = draft.value.sources.find((s) => s.id === sourceId);
+    const after = value.sources.find((s) => s.id === sourceId);
+    if (
+      sourceId !== recheckSource &&
+      after &&
+      after.unitId === unitId &&
+      before?.path === after.path &&
+      after.enabled !== false
+    )
+      continue;
+    delete folderModels[unitId];
+    value.units = value.units.map((u) => {
+      if (u.id !== unitId) return u;
+      const copy = { ...u };
+      delete copy.model;
+      return copy;
+    });
+    value.sources = value.sources.map((s) => {
+      if (s.unitId !== unitId) return s;
+      const copy = { ...s };
+      delete copy.scanner;
+      return copy;
+    });
+  }
+  return {
+    ...draft,
+    ...(draft.folderModels && { folderModels }),
+    value,
+    dirty: configToken(value) !== draft.baseToken,
+  };
 }
 export function refreshSetupDraft(draft: SetupDraft, config: Config): SetupDraft {
   const token = settingsBaseToken(config);

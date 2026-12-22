@@ -665,3 +665,94 @@ it("stops after one busy retry and clears the stale failure on a successful manu
   expect(selected.row().queryByRole("alert")).toBeNull();
   expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
 });
+
+it.each([
+  ["Local / Desktop", "C:\\Synthetic"],
+  ["Mapped Windows drive", "Z:\\Synthetic"],
+  ["Network", "\\\\fixture.invalid\\qa"],
+])(
+  "detects a new %s scanner before Connect & Save and clears a stale suggestion",
+  async (kind, path) => {
+    const f = await start();
+    const detect = vi
+      .spyOn(await import("@/lib/qa-pdf"), "detectSetupModel")
+      .mockResolvedValue("drive");
+    f.bridge.pickPreview = vi.fn(async () => ({ id: "selection", path }));
+    f.bridge.nextPreview = vi.fn(async () => ({
+      files: [new Uint8Array([1])],
+      total: 1,
+      done: true,
+    }));
+    f.bridge.endPreview = vi.fn(async () => {});
+    fireEvent.click(page().getByRole("button", { name: "Add scanner" }));
+    const id = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!.dataset[
+      "unitId"
+    ]!;
+    const row = card(id);
+    fireEvent.click(row.getByRole("button", { name: kind }));
+    const choose = () =>
+      act(async () => {
+        fireEvent.click(row.getByRole("button", { name: /^Choose existing folder/ }));
+      });
+    await choose();
+    expect(row.getByLabelText("Scanner model")).toHaveValue("drive");
+    expect(row.getByText(/Detected SOMATOM Drive from the folder/)).toBeVisible();
+    expect(f.qa.config.units).toHaveLength(1);
+    expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+    expect(f.bridge.testFolder).not.toHaveBeenCalled();
+    change(row.getByLabelText("Folder path"), path + "2");
+    expect(row.getByLabelText("Scanner model")).toHaveValue("");
+    await choose();
+    detect.mockRejectedValueOnce(Error("unreadable"));
+    await choose();
+    expect(row.getByLabelText("Scanner model")).toHaveValue("");
+    expect(page().getByRole("alert")).toHaveTextContent("Choose the model manually");
+    await choose();
+    await connect(id);
+    expect(f.qa.config.units.at(-1)?.model).toBe("drive");
+    expect(f.bridge.testFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ unitId: id, scanner: "drive", path }),
+    );
+  },
+);
+
+it("stops an unfinished preview without assigning a model and respects a manual choice", async () => {
+  const f = await start();
+  const pick = vi.fn(async () => ({ id: "preview", path: f.folders.second }));
+  f.bridge.pickPreview = pick;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  f.bridge.nextPreview = vi.fn(async () => {
+    await pending;
+    return { files: [new Uint8Array([1])], total: 1, done: true };
+  });
+  f.bridge.endPreview = vi.fn(async () => {
+    finish();
+  });
+  const detect = vi
+    .spyOn(await import("@/lib/qa-pdf"), "detectSetupModel")
+    .mockResolvedValue("drive");
+  fireEvent.click(page().getByRole("button", { name: "Add scanner" }));
+  const id = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!.dataset[
+    "unitId"
+  ]!;
+  const row = card(id);
+  const choose = () =>
+    fireEvent.click(row.getByRole("button", { name: /^Choose existing folder/ }));
+  choose();
+  await waitFor(() => expect(f.bridge.nextPreview).toHaveBeenCalled());
+  fireEvent.click(page().getByRole("button", { name: "Stop model check" }));
+  await waitFor(() => expect(page().getByRole("alert")).toHaveTextContent("stopped"));
+  expect(row.getByLabelText("Scanner model")).toHaveValue("");
+  expect(detect).not.toHaveBeenCalled();
+  change(row.getByLabelText("Scanner model"), "edge");
+  f.queue.push(f.folders.extra);
+  await act(async () => {
+    choose();
+  });
+  expect(row.getByLabelText("Scanner model")).toHaveValue("edge");
+  expect(row.getByLabelText("Folder path")).toHaveValue(f.folders.extra);
+  expect(pick).toHaveBeenCalledTimes(1);
+});
