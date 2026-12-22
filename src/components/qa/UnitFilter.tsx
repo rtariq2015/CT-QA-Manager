@@ -1,3 +1,5 @@
+import { useContext, useEffect } from "react";
+import { ScannerSelection } from "@/lib/qa-scanner-selection";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { SCANNERS } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
@@ -16,6 +18,10 @@ export function UnitFilter({
   const { config } = useQa();
   const total = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
   const invalid = value && value !== "legacy" && !config.units.some((u) => u.id === value);
+  const remember = useContext(ScannerSelection);
+  useEffect(() => {
+    remember?.(invalid || value === "legacy" ? undefined : value);
+  }, [remember, invalid, value]);
   function choice(id: string, label: string, title?: string) {
     const selected = (value ?? "") === id;
     return (

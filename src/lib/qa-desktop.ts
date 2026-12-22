@@ -18,6 +18,7 @@ export interface QaPortableRecovery {
 }
 declare global {
   interface Window {
+    ctqaLibraryId?: string;
     ctqaPortableEnabled?: boolean;
     ctqaPortableExpected?: boolean;
     ctqaPortableRecoveryCommitted?: boolean;
@@ -101,6 +102,7 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   saveCopy(rel: string, data: Uint8Array, previous?: string[], metadata?: CatalogMetadata): Promise<{ ok: boolean; path?: string; existed?: boolean; error?: string; catalogError?: string; originalUrl?: string }>;
   openLibrary(): Promise<{ ok: boolean; path: string; error?: string }>;
   recoverLibrary?(): Promise<{ target: string; backup: string; reports: number } | null>;
+  programSpace?(): Promise<number | null>;
   backupDestination(): Promise<string | null>;
   chooseBackupDestination(): Promise<string | null>;
   disconnectBackupDestination(): Promise<void>;

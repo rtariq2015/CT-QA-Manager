@@ -595,6 +595,12 @@ function Calendar({
   const counted = cells.filter(
     (d): d is string => !!d && d <= today && d >= firstSeen && isScheduledQaDay(d, schedule.days),
   );
+  const dates = cells.filter((date): date is string => !!date);
+  const alerts = dates.filter((date) => byDate.get(date)?.some((r) => reportAlert(r))).length;
+  const monthlies = dates.reduce(
+    (n, date) => n + (byDate.get(date)?.filter((r) => r.type === "Monthly").length ?? 0),
+    0,
+  );
   const got = counted.filter((d) => byDate.get(d)?.some((r) => r.type === "Daily")).length;
   return (
     <section className="rounded-lg border bg-card p-4 sm:p-5">
@@ -619,6 +625,24 @@ function Calendar({
             <ChevronRight />
           </Button>
         </div>
+        {month !== currentMonth && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              close();
+              onMonth(currentMonth);
+            }}
+          >
+            Current month
+          </Button>
+        )}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2 text-sm font-medium">
+        <span className="rounded border border-dashed border-warn px-2 py-1">
+          Scheduled Daily missing · {counted.length - got}
+        </span>
+        <span className="rounded border px-2 py-1">Days with alerts · {alerts}</span>
+        <span className="rounded border px-2 py-1">Monthly reports · {monthlies}</span>
       </div>
       <div className="mt-4 grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => (
@@ -669,7 +693,7 @@ function Calendar({
                 dayTone[state],
                 state === "miss" && "border-2",
                 d === day && "ring-2 ring-primary",
-                d === today && "font-bold",
+                d === today && "font-bold underline underline-offset-2",
               )}
             >
               {DailyIcon && <DailyIcon aria-hidden className="absolute left-1 top-1 size-4" />}

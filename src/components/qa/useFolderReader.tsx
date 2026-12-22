@@ -23,6 +23,7 @@ import {
 } from "@/lib/qa-settings";
 import { toast } from "sonner";
 import { useQa } from "@/lib/qa-store";
+import { completedHere } from "@/lib/qa-activity";
 import { startScan } from "@/lib/qa-scan-log";
 import { log, markFolderOpened, recordFolderCheck, setConnection } from "@/lib/qa-logger";
 import { finishStartupCheck } from "@/lib/qa-startup-check";
@@ -162,6 +163,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     log("info", "folder", `Opened folder "${folder}" (${kind}): ${total} PDFs found`);
     setConnection({
       state: "reading",
+      scannerName: source?.name ?? folder,
       kind,
       folder,
       done: 0,
@@ -320,6 +322,18 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     const summary = scan.finish(total);
     // Only a configured native scan checks every file in the folder.
     if (beforeDecision && source?.id) keepSourceIssues(source.id, issueIds, issuePaths);
+    if (
+      source?.id &&
+      beforeDecision &&
+      !bad &&
+      !skipped &&
+      !unsaved &&
+      !unidentified &&
+      total > 0 &&
+      ok + unchanged === total &&
+      currentBinding(binding)
+    )
+      completedHere(source);
     if (currentBinding(binding)) markFolderOpened(folder, kind, ok + unchanged, source);
     log(
       bad || unsaved || unidentified ? "warning" : "success",
@@ -478,8 +492,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         } catch {
           if (localStorage.getItem(SETTINGS_KEY) === saved) recordFolderCheck(s, false);
           const message = s.portableFolderId
-            ? `Scan interrupted for ${s.name}. Check the portable folder in Settings.`
-            : `Scan interrupted for ${s.name}`;
+            ? `Scan interrupted for ${s.name}. Check the drive connection, then select the PDF folder again in Settings.`
+            : `Scan interrupted for ${s.name}. Check folder access in Settings, then use Folders → Refresh now.`;
           log("error", "folder", message);
           toast.error(message);
         }

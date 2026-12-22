@@ -314,6 +314,13 @@ function createCatalog(libraryRoot, persistence = () => null) {
       load();
       if (damaged) throw new Error("Catalog metadata needs recovery; automatic scans are paused");
     },
+    // A path match affects ordering only. Never substitute it for a fingerprint.
+    knownPaths() {
+      load();
+      const paths = new Set();
+      for (const source of bySource.keys()) paths.add(source.slice(0, 64));
+      return (file) => paths.has(hash(path.normalize(file)));
+    },
     hasSource(source) {
       const index = load();
       return [...(bySource.get(source) ?? [])].some((key) => verifiedPdf(index.get(key)));

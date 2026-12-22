@@ -1,4 +1,5 @@
 import { version } from "../../../package.json";
+import { ScannerSelection } from "@/lib/qa-scanner-selection";
 import { scannerSearch } from "@/lib/qa-unit-views";
 import { Link, Outlet } from "@tanstack/react-router";
 import { Activity, CalendarCheck, ClipboardCheck, FileStack, LayoutDashboard, Moon, Sun, FolderTree, Download, Settings, HelpCircle, Keyboard, MoreHorizontal, ScrollText } from "lucide-react";
@@ -50,6 +51,7 @@ export function AppShell() {
   const { identification } = useFolderReader(undefined, true);
   const [isDesktop, setIsDesktop] = useState(false);
   useEffect(() => setIsDesktop(!!desktop()), []);
+  const [lastUnit, setLastUnit] = useState<string>();
   const [keys, setKeys] = useState(false);
   const [more, setMore] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -91,7 +93,7 @@ export function AppShell() {
               <p className="mb-1 px-3 text-xs font-medium uppercase tracking-wider text-sidebar-foreground/50">{g.label}</p>
               <div className="flex flex-col gap-0.5">
                 {g.items.map(({ to, label, icon: Icon }) => (
-                  <Link key={to} to={to} search={(current) => scannerSearch(to, current)} activeOptions={{ exact: to === "/" }} className={linkCls} activeProps={active}>
+                  <Link key={to} to={to} search={(current) => scannerSearch(to, { unit: lastUnit, ...current })} activeOptions={{ exact: to === "/" }} className={linkCls} activeProps={active}>
                     <Icon className="size-4.5" /><span>{label}</span>{badge(to)}
                   </Link>
                 ))}
@@ -133,13 +135,13 @@ export function AppShell() {
         <main className="min-w-0 flex-1 px-4 pb-24 pt-6 md:px-8 md:pb-10 md:pt-8">
           <StartupCheckNotice />
           {identification}
-          {today && <Outlet />}
+          {today && <ScannerSelection.Provider value={setLastUnit}><Outlet /></ScannerSelection.Provider>}
         </main>
       </div>
 
       <nav className="mobile-nav fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-sidebar text-sidebar-foreground md:hidden" aria-label="Main">
         {ALL.filter((i) => MOBILE_MAIN.includes(i.to)).map(({ to, label, icon: Icon }) => (
-          <Link key={to} to={to} search={(current) => scannerSearch(to, current)} activeOptions={{ exact: to === "/" }} className="relative flex flex-col items-center gap-0.5 py-2 text-xs text-sidebar-foreground/70" activeProps={{ className: "!text-sidebar-primary font-medium" }}>
+          <Link key={to} to={to} search={(current) => scannerSearch(to, { unit: lastUnit, ...current })} activeOptions={{ exact: to === "/" }} className="relative flex flex-col items-center gap-0.5 py-2 text-xs text-sidebar-foreground/70" activeProps={{ className: "!text-sidebar-primary font-medium" }}>
             <Icon className="size-5" />{label}
             {to === "/review" && needsReview > 0 && <span title="Waiting across all scanners" className="absolute right-3 top-1 rounded-full bg-sidebar-primary px-1.5 text-[11px] text-sidebar-primary-foreground">{needsReview}</span>}
           </Link>
@@ -152,7 +154,7 @@ export function AppShell() {
           <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
           <div className="grid grid-cols-2 gap-2 p-4">
             {ALL.filter((i) => !MOBILE_MAIN.includes(i.to)).map(({ to, label, icon: Icon }) => (
-              <Link key={to} to={to} search={(current) => scannerSearch(to, current)} onClick={() => setMore(false)} className="flex items-center gap-3 rounded-md border p-3"><Icon className="size-5" />{label}</Link>
+              <Link key={to} to={to} search={(current) => scannerSearch(to, { unit: lastUnit, ...current })} onClick={() => setMore(false)} className="flex items-center gap-3 rounded-md border p-3"><Icon className="size-5" />{label}</Link>
             ))}
           </div>
         </SheetContent>

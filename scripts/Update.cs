@@ -79,12 +79,17 @@ internal static class Update {
         var backup = Path.Combine(root, "Program backup " + old + " " + Guid.NewGuid().ToString("N").Substring(0,12));
         var stage = Path.Combine(backup, "staged");
         if (Directory.Exists(backup)) throw new IOException("Backup folder already exists.");
-        Console.WriteLine("Checking runtime and staging files. Please wait...");
+        Console.WriteLine("Step 1 of 3 - Checking program files. Keep the drive connected.");
         Console.WriteLine("Backup location: " + backup);
         Directory.CreateDirectory(stage);
         var stagedExe = Path.Combine(stage, "launcher.bin");
         var stagedApp = Path.Combine(stage, App);
+        int checkedFiles = 0;
+        Console.WriteLine("Step 2 of 3 - Copying and checking files. Large files can take several minutes.");
         foreach (var pair in Hashes) {
+            if (checkedFiles % 10 == 0 || pair.Key == Launcher)
+                Console.WriteLine("{0}% - Checking file {1} of {2}{3}", checkedFiles * 100 / Hashes.Count,
+                    checkedFiles + 1, Hashes.Count, pair.Key == Launcher ? " (large program file)" : "");
             if (pair.Key == Launcher || pair.Key.StartsWith(App + @"\", StringComparison.Ordinal)) {
                 var name = pair.Key == Launcher ? "launcher.bin" : pair.Key;
                 var file = Path.Combine(Source, name);
@@ -94,9 +99,11 @@ internal static class Update {
                 File.Copy(file, target);
                 Verify(target, pair.Value);
             } else Verify(Path.Combine(root, pair.Key), pair.Value);
+            checkedFiles++;
         }
         if (ReadVersion(stage) != next || ReadVersion(root) != old) throw new IOException("Version changed during update.");
         RequireClosed();
+        Console.WriteLine("Step 3 of 3 - All files verified. Saving the old program and installing the update...");
         var previous = Path.Combine(backup, "launcher.bin");
         var previousApp = Path.Combine(backup, "app");
         // Take the launcher out of service first. Never overwrite an existing path.
@@ -113,7 +120,7 @@ internal static class Update {
             if (Directory.Exists(app) && !Directory.Exists(previousApp)) File.Move(previous, exe);
             throw;
         }
-        Console.WriteLine("Updated to " + next + ". Open your usual shortcut or " + exe);
+        Console.WriteLine("100% - Updated to " + next + ". Open your usual shortcut or " + exe);
     }
 
     [STAThread]
@@ -132,6 +139,10 @@ internal static class Update {
             return 0;
         } catch (Exception error) {
             Console.Error.WriteLine(error.Message);
+            if (error is UnauthorizedAccessException)
+                Console.Error.WriteLine("Check that you can write to the program folder and the drive is not read-only.");
+            if ((error.HResult & 0xffff) == 112)
+                Console.Error.WriteLine("The drive is full. Free space outside the program folder before trying again.");
             Console.Error.WriteLine("Keep the installation and any backup folder intact. Do not delete QA State or QA Library.");
             return 1;
         }

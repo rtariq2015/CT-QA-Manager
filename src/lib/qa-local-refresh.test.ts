@@ -62,3 +62,11 @@ it("respects launch-only, network, disabled and retired settings and stops on fa
   refresh.dispose(owner);
   expect(handle.close).toHaveBeenCalledTimes(2);
 });
+it("keeps change hints for one matching scan only", () => {
+  const { observe, watch, config, source } = setup();
+  observe();
+  watch.mock.calls[0]![2]("change", "New.PDF");
+  expect(observe().has("new.pdf")).toBe(true);
+  expect(observe().size).toBe(0);
+  expect(observe({ ...config, sources: [{ ...source, bindingRevision: 2 }] })).toBeUndefined();
+});

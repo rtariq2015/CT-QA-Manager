@@ -1,3 +1,5 @@
+import { lastRefresh } from "@/lib/qa-activity";
+import { StorageSummary } from "@/components/qa/StorageSummary";
 import { countByUnit } from "@/lib/qa-unit-views";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ArrowRight, CalendarDays, ChevronRight, History } from "lucide-react";
@@ -55,64 +57,60 @@ function Today() {
   );
   const month = today.slice(0, 7);
   const dailyExpected = isScheduledQaDay(today, schedule.days);
-  const scanners = useMemo(
+  const byUnit = useMemo(() => {
+    const index = new Map<string, typeof reports>();
+    for (const report of reports) {
+      if (report.identity?.state !== "assigned") continue;
+      const id = report.identity.unitId;
+      if (!id) continue;
+      const rows = index.get(id);
+      if (rows) rows.push(report);
+      else index.set(id, [report]);
+    }
+    return index;
+  }, [reports]);
+  const summaries = useMemo(
     () =>
       groups.map((group) => {
         const { scanner, name, unitId } = group;
         const unit = config.units.find((item) => item.id === unitId);
-        const access = scannerConnection(
-          group,
-          connection,
-          !settingsReady || Boolean(startupError) || reloadRequired,
-        );
         if (!scanner || !unit || unit.retired)
-          return { name, unitId, access, archiveRoot: unit?.archiveRoot, results: undefined };
-        const mine = reports.filter(
-          (report) =>
-            report.scanner === scanner &&
-            report.identity?.state === "assigned" &&
-            report.identity.unitId === unitId,
+          return { name, unitId, archiveRoot: unit?.archiveRoot, results: undefined };
+        const mine = (byUnit.get(unitId ?? "") ?? []).filter(
+          (report) => report.scanner === scanner,
         );
         if (unit.provisional && mine.length === 0)
-          return { name, unitId, access, archiveRoot: unit.archiveRoot, results: undefined };
+          return { name, unitId, archiveRoot: unit.archiveRoot, results: undefined };
         const daily = mine.filter((report) => report.type === "Daily" && report.date === today);
         const monthly = monthlyCoverage(mine, scanner, month);
         const monthlyFlags = monthly.filed.filter((report) => reportAlert(report)).length;
         return {
           name,
           unitId,
-          access,
           archiveRoot: unit.archiveRoot,
           results: { scanner, daily, issue: strongestReportAlert(daily), monthly, monthlyFlags },
         };
       }),
-    [
-      groups,
-      reports,
-      month,
-      today,
-      config.units,
-      connection,
-      settingsReady,
-      startupError,
-      reloadRequired,
-    ],
+    [groups, byUnit, month, today, config.units],
   );
+  const scanners = summaries.map((summary, index) => ({
+    ...summary,
+    access: scannerConnection(
+      groups[index]!,
+      connection,
+      !settingsReady || Boolean(startupError) || reloadRequired,
+    ),
+  }));
   const trends = useMemo(
     () =>
       groups.flatMap(({ scanner, name, unitId, retired, provisional }) =>
         scanner && !retired && !provisional
-          ? trendWarnings(
-              reports.filter(
-                (r) => r.identity?.state === "assigned" && r.identity.unitId === unitId,
-              ),
-              scanner,
-            )
+          ? trendWarnings(byUnit.get(unitId ?? "") ?? [], scanner)
               .slice(0, 2)
               .map((warning) => ({ ...warning, scannerName: name, unitId }))
           : [],
       ),
-    [groups, reports],
+    [groups, byUnit],
   );
   const assigned = scanners.filter(({ results }) => results).length;
   const received = scanners.filter(({ results }) => results?.daily.length).length;
@@ -129,6 +127,20 @@ function Today() {
   }, [pending, failedImports, config]);
   const reviewCount = pending.length + importIssues;
   const unassigned = reports.filter((report) => report.identity?.state !== "assigned").length;
+  const attention = scanners.flatMap(({ access, results, name, unitId }, index) => {
+    const reasons = [
+      access.state === "failed" && "check folder",
+      results?.issue && "Daily alert",
+      results?.monthlyFlags && "Monthly alert",
+      access.state === "reachable" &&
+        results &&
+        dailyExpected &&
+        !results.daily.length &&
+        "Daily missing",
+      unitId && waitingByUnit[unitId] && "review waiting",
+    ].filter(Boolean);
+    return reasons.length ? [{ index, label: name + " · " + reasons.join(", ") }] : [];
+  });
   const dueIn = schedule.dueDay - Number(today.slice(8));
   const monthlyIncomplete = scanners.some(
     ({ results }) => results && results.monthly.done < MONTHLY_CHECKLIST.length,
@@ -152,6 +164,27 @@ function Today() {
           </Button>
         )}
       </header>
+      <StorageSummary />
+      {attention.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
+          <strong>Needs attention</strong>
+          {attention.map(({ label, index }) => (
+            <button
+              type="button"
+              key={index}
+              onClick={() =>
+                document
+                  .getElementById("status-" + index)
+                  ?.querySelector("a")
+                  ?.focus()
+              }
+              className="rounded border bg-card px-2 py-1 underline underline-offset-2"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <section
         className="overflow-hidden rounded-xl border bg-card"
@@ -202,8 +235,12 @@ function Today() {
         <ul className="divide-y">
           {scanners.map(({ name, unitId, results, access }, index) => {
             const waiting = unitId && waitingByUnit[unitId];
+            const refreshed = lastRefresh(groups[index]!.folders);
             const actions = (
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+              <div
+                id={"status-" + index}
+                className="scroll-mt-40 flex flex-wrap gap-x-3 gap-y-1 text-xs"
+              >
                 <Link
                   to="/settings"
                   hash={unitId ? `scanner-${unitId}` : ""}
@@ -216,6 +253,11 @@ function Today() {
                   {access.label}
                   {access.state === "failed" && " · Check folders"}
                 </Link>
+                {refreshed > 0 && (
+                  <span className="text-muted-foreground">
+                    Last full scan here · {new Date(refreshed).toLocaleString()}
+                  </span>
+                )}
                 {waiting ? (
                   <Link
                     to="/review"

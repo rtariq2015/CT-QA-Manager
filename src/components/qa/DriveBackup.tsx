@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { completedHere } from "@/lib/qa-activity";
 import { desktop } from "@/lib/qa-desktop";
 
 export function DriveBackup({ backupJson }: { backupJson: () => string }) {
@@ -37,11 +38,19 @@ export function DriveBackup({ backupJson }: { backupJson: () => string }) {
         const file = await bridge.writeOffsiteBackup(
           action === "backup" ? backupJson() : undefined,
         );
+        if (action === "backup") completedHere();
         setStatus(`Saved ${file}. If you chose Google Drive, check that syncing finishes.`);
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Backup action failed.";
-      setError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ""));
+      const hint = /ENOSPC|disk full/i.test(message)
+        ? "The destination is full. Choose a folder with more free space."
+        : /CHANGED|MISMATCH/.test(message)
+          ? "Verification failed. Keep your previous backup, wait for scanning to finish and try again."
+          : /EACCES|EPERM/.test(message)
+            ? "Choose a private folder you have permission to write to."
+            : "";
+      setError(hint || message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ""));
     } finally {
       setBusy(false);
     }

@@ -1,3 +1,4 @@
+import { progressText } from "@/lib/qa-activity";
 import { useQa } from "@/lib/qa-store";
 import { useConnection, useConfiguredFolders } from "@/components/qa/LiveLog";
 import { activeConfiguredScanners } from "@/lib/qa-settings";
@@ -59,16 +60,32 @@ export function ScannerLights() {
         );
       })}
       {connection.state === "reading" && connection.total > 0 && (
-        <li className="text-xs tabular-nums text-muted-foreground">
-          <span
-            role="progressbar"
-            aria-label={`Checking PDFs in ${connection.folder ?? "the folder"}`}
-            aria-valuemin={0}
-            aria-valuemax={connection.total}
-            aria-valuenow={connection.done}
-          >
-            {connection.done} / {connection.total} PDFs
-          </span>
+        <li className="w-full min-w-0 text-xs tabular-nums">
+          <div className="flex flex-wrap justify-between gap-x-2">
+            <strong>{connection.scannerName ?? connection.folder}</strong>
+            <span
+              role="progressbar"
+              aria-label={`Checking PDFs in ${connection.folder ?? "the folder"}`}
+              aria-valuemin={0}
+              aria-valuemax={connection.total}
+              aria-valuenow={connection.done}
+            >
+              {connection.done} / {connection.total} PDFs
+            </span>
+            <span>
+              {progressText(
+                connection.done,
+                connection.total,
+                connection.at ? Date.now() - Date.parse(connection.at) : 0,
+              )}
+            </span>
+          </div>
+          <div aria-hidden className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full bg-primary"
+              style={{ width: Math.min(100, (100 * connection.done) / connection.total) + "%" }}
+            />
+          </div>
         </li>
       )}
     </ul>

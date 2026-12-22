@@ -10,6 +10,7 @@ interface FolderCheck { ok: boolean | undefined; at: string; successfulAt?: stri
 export interface Connection {
   state: "idle" | "reading" | "ready";
   kind: FolderKind;
+  scannerName?: string;
   folder?: string;
   done: number;
   total: number;
@@ -44,8 +45,9 @@ function load() {
   } catch { /* ignore */ }
 }
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-function emit() {
+function emit(save = false) {
   subs.forEach((f) => f());
+  if (!save) return;
   if (typeof localStorage === "undefined") return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch { /* full */ } }, 300);
@@ -55,10 +57,10 @@ export function log(level: LogLevel, area: LogArea, message: string) {
   load();
   entries = [...entries, { id: ++seq, at: new Date().toISOString(), level, area, message: redact(message) }];
   if (entries.length > MAX_LINES) entries = entries.slice(-MAX_LINES);
-  emit();
+  emit(true);
 }
 export function getLog(): LogEntry[] { load(); return entries; }
-export function clearLog() { entries = []; clearScanHistory(); emit(); }
+export function clearLog() { entries = []; clearScanHistory(); emit(true); }
 export function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
 
 export function getConnection() {

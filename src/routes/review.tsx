@@ -608,40 +608,43 @@ function Review() {
             })}
           </div>
         </section>
-        <div className="flex min-w-0 items-center gap-1.5 min-[900px]:hidden">
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label="Previous report"
-            disabled={selectedIndex <= 0}
-            onClick={() => setCurrentId(scoped[selectedIndex - 1]?.id)}
-          >
-            <ChevronLeft />
-          </Button>
-          <select
-            className="h-9 min-w-0 flex-1 truncate rounded-md border bg-card px-2 text-sm"
-            aria-label="Select queued report"
-            value={current.id}
-            onChange={(e) => setCurrentId(e.target.value)}
-          >
-            {scoped.map((report, index) => (
-              <option key={report.id} value={report.id}>
-                {index + 1}/{scoped.length} · {unitLabel(report, config)} · {report.date.slice(5)}{" "}
-                {report.time.slice(0, 5)}
-              </option>
-            ))}
-          </select>
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label="Next report"
-            disabled={selectedIndex >= scoped.length - 1}
-            onClick={() => setCurrentId(scoped[selectedIndex + 1]?.id)}
-          >
-            <ChevronRight />
-          </Button>
-        </div>
         <div className="min-w-0 space-y-4">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <strong className="hidden text-sm min-[900px]:block">
+              Report {selectedIndex + 1} of {scoped.length}
+            </strong>
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Previous report"
+              disabled={selectedIndex <= 0}
+              onClick={() => setCurrentId(scoped[selectedIndex - 1]?.id)}
+            >
+              <ChevronLeft />
+            </Button>
+            <select
+              className="h-9 min-w-0 flex-1 truncate rounded-md border bg-card px-2 text-sm"
+              aria-label="Select queued report"
+              value={current.id}
+              onChange={(e) => setCurrentId(e.target.value)}
+            >
+              {scoped.map((report, index) => (
+                <option key={report.id} value={report.id}>
+                  {index + 1}/{scoped.length} · {unitLabel(report, config)} · {report.date.slice(5)}{" "}
+                  {report.time.slice(0, 5)}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Next report"
+              disabled={selectedIndex >= scoped.length - 1}
+              onClick={() => setCurrentId(scoped[selectedIndex + 1]?.id)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
           <section
             className="space-y-2 rounded-lg border bg-card p-3.5"
             aria-label="Review actions"
@@ -658,7 +661,7 @@ function Review() {
               <div className="flex flex-wrap items-center gap-1.5">
                 {current.autoFiled && (
                   <Button
-                    size="sm"
+                    size="lg"
                     disabled={filingBusy}
                     onClick={() => void doFile(current.type, true)}
                   >
@@ -668,7 +671,7 @@ function Review() {
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
-                      size="sm"
+                      size="lg"
                       variant={current.autoFiled ? "outline" : "default"}
                       disabled={filingBusy}
                     >

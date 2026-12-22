@@ -157,12 +157,16 @@ async function readStablePdf(context, file, before, fingerprint, maxBytes = Infi
  * A status with `unplacedReportId` is accepted, but that saved report still has no scanner,
  * so its PDF is handed over to be checked against this folder's scanner.
  */
-async function createFolderScan(dir, sourceStatus, linkSource) {
+async function createFolderScan(dir, sourceStatus, linkSource, priority) {
   const root = await fs.realpath(dir);
   const context = { selected: path.resolve(dir), root, stat: await ids.stat(root) };
   if (!context.stat.isDirectory() || !sameIdentity(context.stat, context.stat)) throw unsafe();
   const paths = [];
   await findPdfs(context, root, paths);
+  if (priority) {
+    for (const row of paths) row.rank = priority(row.file, path.relative(root, row.file));
+    paths.sort((a, b) => a.rank - b.rank);
+  }
   let index = 0;
   return {
     total: paths.length,

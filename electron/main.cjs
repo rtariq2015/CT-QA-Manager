@@ -555,13 +555,15 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   let delivered = false;
   try {
     const result = await openSourceFolder(source, async (p) => {
+      let changes;
       if (process.platform === "win32" && source.kind === "local") {
         requester.check();
-        localRefresh.observe(owner, initialConfig, binding.sourceId, libraryRoot(), (id, revision, available) => {
+        changes = localRefresh.observe(owner, initialConfig, binding.sourceId, libraryRoot(), (id, revision, available) => {
           requester.check();
           owner.send("ctqa:localChange", id, revision, available);
         });
       }
+      const known = catalog.knownPaths?.();
       state.scan = await createFolderScan(
         p,
         (fingerprint) =>
@@ -578,6 +580,7 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
           });
           return offerUnplaced(fingerprint, status);
         },
+        (file, relative) => changes?.has(relative.toLowerCase()) ? 0 : known?.(file) ? 2 : 1,
       );
       requester.check();
       // Two scanners must not share a folder. The login above can bring another scanner's folder
@@ -704,6 +707,11 @@ function savedBackupDestination() {
   return null;
 }
 
+handleAppMessage("ctqa:programSpace", async () => {
+  const { bavail, bsize } = await fs.promises.statfs(programRoot());
+  const bytes = bavail * bsize;
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+});
 handleAppMessage("ctqa:backupDestination", () => savedBackupDestination());
 handleAppMessage("ctqa:chooseBackupDestination", async (event) => {
   if (offsiteWrite) throw new Error("Wait for the current backup to finish.");

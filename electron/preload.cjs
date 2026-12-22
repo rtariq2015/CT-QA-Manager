@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   saveCopy: (rel, data, previous, metadata) => ipcRenderer.invoke("ctqa:saveCopy", rel, data, previous, metadata),
   openLibrary: () => ipcRenderer.invoke("ctqa:openLibrary"),
   recoverLibrary: () => ipcRenderer.invoke("ctqa:recoverLibrary"),
+  programSpace: () => ipcRenderer.invoke("ctqa:programSpace"),
   backupDestination: () => ipcRenderer.invoke("ctqa:backupDestination"),
   chooseBackupDestination: () => ipcRenderer.invoke("ctqa:chooseBackupDestination"),
   disconnectBackupDestination: () => ipcRenderer.invoke("ctqa:disconnectBackupDestination"),
@@ -135,6 +136,7 @@ if (process.argv.includes("--ctqa-portable")) {
       prototype.removeItem = function (key) { return this === storage ? change(String(key), () => remove.call(this, key)) : remove.call(this, key); };
       prototype.clear = function () { if (this === storage) throw new Error("QA_STATE_CLEAR_UNSUPPORTED"); return clear.call(this); };
       window.ctqaFlushPortableState = flush;
+      window.ctqaLibraryId = state.token.rootId;
       window.ctqaPortableEnabled = true;
     } catch {
       window.ctqaPortableEnabled = false;

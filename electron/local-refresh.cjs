@@ -39,10 +39,15 @@ function createLocalRefresh(watch = fs.watch) {
   function observe(owner, config, id, archive, notify) {
     const source = config.sources.find((s) => s.id === id);
     if (!eligible(config, source)) return;
+    const previous = rows.get(id);
+    const hints = previous && previous.owner === owner && previous.path === source.path &&
+      previous.revision === source.bindingRevision && previous.unitId === source.unitId
+      ? previous.changes : undefined;
     // Replace the handle at each scan in case the drive was remounted.
     stop(id);
     const root = source.path.trim();
     const row = {
+      changes: new Set(),
       owner,
       revision: source.bindingRevision,
       path: source.path,
@@ -65,6 +70,8 @@ function createLocalRefresh(watch = fs.watch) {
           if (inside(archive, file) || inside(path.join(path.dirname(archive), "QA State"), file))
             return;
           if (event !== "rename" && !/\.pdf$/i.test(name)) return;
+          if (inside(root, file) && row.changes.size < 512)
+            row.changes.add(path.relative(root, file).toLowerCase());
         }
         clearTimeout(row.timer);
         row.timer = setTimeout(() => {
@@ -81,6 +88,7 @@ function createLocalRefresh(watch = fs.watch) {
       stop(id);
       send(false);
     }
+    return hints;
   }
   function dispose(owner) {
     for (const [id, row] of rows) if (row.owner === owner) stop(id);
