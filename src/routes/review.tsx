@@ -123,7 +123,7 @@ function Review() {
         : failedImports.length
           ? "failed"
           : "exceptions");
-  const lane = active === "failed" ? [] : lanes[active];
+  const lane = useMemo(() => (active === "failed" ? [] : lanes[active]), [active, lanes]);
   const scoped = useMemo(
     () => (scanner ? lane.filter((r) => r.scanner === scanner) : lane),
     [scanner, lane],

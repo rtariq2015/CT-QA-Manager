@@ -36,11 +36,19 @@ export interface CatalogMetadata {
 
 export type LoginStatus = "session" | "none" | "saved" | "legacy" | "required";
 export type FolderDiagnostic = { code: string; nativeCode?: number };
-export type FolderStart = { ok: true; id: string; total: number } | { ok: false; error: string; diagnostic: FolderDiagnostic };
+export type FolderStart =
+  | { ok: true; id: string; total: number }
+  | { ok: false; error: string; diagnostic: FolderDiagnostic };
 export interface FolderBatch {
   issues?: FolderIssue[];
   /** `savedReportId`: this exact PDF is already saved, but not yet connected to a scanner. */
-  files: { name: string; data: Uint8Array; sourceKey?: string;relativePath?:string; savedReportId?: string }[];
+  files: {
+    name: string;
+    data: Uint8Array;
+    sourceKey?: string;
+    relativePath?: string;
+    savedReportId?: string;
+  }[];
   unreadableFiles: string[];
   unchanged: number;
   done: boolean;
@@ -55,23 +63,54 @@ export interface FolderIssue {
 }
 
 export interface NativeCaptureMember {
-  id: string; name: string;
+  id: string;
+  name: string;
   kind: "catalog-metadata" | "report-pdf" | "inbox-pdf" | "inbox-metadata" | "inbox-ack";
-  byteLength: number; sha256: string;
+  byteLength: number;
+  sha256: string;
 }
 export interface NativeCaptureStart {
-  token: string; epoch: number; inventoryDigest: string; settingsPresent: boolean;
-  nativeVerified: false; backupComplete: false;
+  token: string;
+  epoch: number;
+  inventoryDigest: string;
+  settingsPresent: boolean;
+  nativeVerified: false;
+  backupComplete: false;
   members: NativeCaptureMember[];
-  catalog: { key: string; record: import("../../electron/portable-snapshot-schema.mjs").CatalogRecord; memberName: string }[];
-  inbox: {entry: {id:string;reviewed?:boolean};metadata:string;pdf:string;token:string}[];
-  acknowledgements: {name:string;value:{version:1;id:string;token:string;acknowledged:true}}[];
+  catalog: {
+    key: string;
+    record: import("../../electron/portable-snapshot-schema.mjs").CatalogRecord;
+    memberName: string;
+  }[];
+  inbox: {
+    entry: { id: string; reviewed?: boolean };
+    metadata: string;
+    pdf: string;
+    token: string;
+  }[];
+  acknowledgements: {
+    name: string;
+    value: { version: 1; id: string; token: string; acknowledged: true };
+  }[];
 }
 export interface CaptureBridge {
   beginCapture(): Promise<NativeCaptureStart>;
-  readCaptureMember(token:string,epoch:number,id:string): Promise<{id:string;byteLength:number;sha256:string;bytes:Uint8Array}>;
-  finishCapture(token:string,epoch:number,digest:string): Promise<{alreadyFinished:boolean;nativeVerified:true;backupComplete:false;inventoryDigest?:string}>;
-  cancelCapture(token:string,epoch:number): Promise<{cancelled:true}>;
+  readCaptureMember(
+    token: string,
+    epoch: number,
+    id: string,
+  ): Promise<{ id: string; byteLength: number; sha256: string; bytes: Uint8Array }>;
+  finishCapture(
+    token: string,
+    epoch: number,
+    digest: string,
+  ): Promise<{
+    alreadyFinished: boolean;
+    nativeVerified: true;
+    backupComplete: false;
+    inventoryDigest?: string;
+  }>;
+  cancelCapture(token: string, epoch: number): Promise<{ cancelled: true }>;
 }
 export interface DesktopBridge extends Partial<CaptureBridge> {
   /** Refuses while an unfinished folder setup from an earlier version is present. */
@@ -81,12 +120,30 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   nextPreview?(id: string): Promise<{ files: Uint8Array[]; total: number; done: boolean }>;
   endPreview?(id: string): Promise<void>;
   pickSetupFolder?(): Promise<string | null>;
-  readQaState?(legacy?: { values: Record<string, string | null>; journalPending: boolean; cacheKey: string | null; journal?: string | null; recovery?: QaPortableRecovery | null }): QaPortableState;
-  compareQaState?(expected: QaPortableState["token"], values: Record<string, string | null>): QaPortableState;
-  resolveImport?(report: Report, sourceKey?: string, binding?: import("./qa-identity").ImportBinding): Promise<{report?: Report;conflict?: string;contentVariantOf?:string[]}>;
+  readQaState?(legacy?: {
+    values: Record<string, string | null>;
+    journalPending: boolean;
+    cacheKey: string | null;
+    journal?: string | null;
+    recovery?: QaPortableRecovery | null;
+  }): QaPortableState;
+  compareQaState?(
+    expected: QaPortableState["token"],
+    values: Record<string, string | null>,
+  ): QaPortableState;
+  resolveImport?(
+    report: Report,
+    sourceKey?: string,
+    binding?: import("./qa-identity").ImportBinding,
+  ): Promise<{ report?: Report; conflict?: string; contentVariantOf?: string[] }>;
   /** Every saved report, or only those whose PDF content has this digest. */
   listCatalog(digest?: string): Promise<Report[]>;
-  saveFailedImport(name: string, code: PdfFailureCode, bytes: Uint8Array, binding?: import("./qa-identity").ImportBinding): Promise<FailedImport | null>;
+  saveFailedImport(
+    name: string,
+    code: PdfFailureCode,
+    bytes: Uint8Array,
+    binding?: import("./qa-identity").ImportBinding,
+  ): Promise<FailedImport | null>;
   listFailedImports(): Promise<FailedImport[]>;
   /** Of these stored PDFs, the ones the library now holds a report from. */
   settledFailedImports(ids: string[]): Promise<string[]>;
@@ -99,7 +156,19 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   saveLogin(source: Source, password: string, remember?: boolean): Promise<void>;
   approveLegacyLogin(source: Source): Promise<boolean>;
   loginStatus(source: Source): Promise<LoginStatus>;
-  saveCopy(rel: string, data: Uint8Array, previous?: string[], metadata?: CatalogMetadata): Promise<{ ok: boolean; path?: string; existed?: boolean; error?: string; catalogError?: string; originalUrl?: string }>;
+  saveCopy(
+    rel: string,
+    data: Uint8Array,
+    previous?: string[],
+    metadata?: CatalogMetadata,
+  ): Promise<{
+    ok: boolean;
+    path?: string;
+    existed?: boolean;
+    error?: string;
+    catalogError?: string;
+    originalUrl?: string;
+  }>;
   openLibrary(): Promise<{ ok: boolean; path: string; error?: string }>;
   recoverLibrary?(): Promise<{ target: string; backup: string; reports: number } | null>;
   programSpace?(): Promise<number | null>;
@@ -107,7 +176,10 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   chooseBackupDestination(): Promise<string | null>;
   disconnectBackupDestination(): Promise<void>;
   writeOffsiteBackup(settings?: string): Promise<string>;
-  testFolder(s: Source, password?: string): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
+  testFolder(
+    s: Source,
+    password?: string,
+  ): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
   portableFolder?(source: Source): Promise<{ path: string; id: string } | null>;
   onLocalChange?(callback: (id: string, revision: number, available: boolean) => void): () => void;
   startFolderScan(s: Source): Promise<FolderStart>;

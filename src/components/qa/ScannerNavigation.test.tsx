@@ -79,8 +79,10 @@ it("defaults to a single scanner calendar and keeps same-model scanners separate
   for (const label of ["Daily OK", "Daily flagged", "Daily needs review", "Daily missing"])
     expect(legend).toHaveTextContent(label);
   const day = () => document.querySelector('[data-day-cell][aria-label^="2026-12-08"]');
+  expect(screen.getByText("Monthly reports · 0")).toBeVisible();
   expect(day()).not.toHaveAttribute("aria-label", expect.stringContaining("Monthly report"));
   choose("Room B");
+  expect(screen.getByText("Monthly reports · 1")).toBeVisible();
   expect(day()).toHaveAttribute("aria-label", expect.stringContaining("Monthly report"));
   choose("All scanners");
   expect(screen.getByRole("button", { name: "List", pressed: true })).toBeVisible();
