@@ -589,3 +589,79 @@ it("compact rows show one editor; switching and adding preserve other pending ed
     "Pending new name",
   ]);
 });
+
+it("connects two new network scanners in portable mode without a separate Save", async () => {
+  window.ctqaPortableEnabled = true;
+  try {
+    const f = await start();
+    for (const model of ["flash", "drive"]) {
+      fireEvent.click(page().getByRole("button", { name: "Add scanner" }));
+      const id = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!
+        .dataset["unitId"]!;
+      change(card(id).getByLabelText("Scanner name"), "Synthetic " + model);
+      change(card(id).getByLabelText("Scanner model"), model);
+      fireEvent.click(card(id).getByRole("button", { name: "Network" }));
+      change(card(id).getByLabelText("Server name or IP address"), model + ".invalid");
+      change(card(id).getByLabelText("Shared folder and optional subfolder"), "QA");
+      change(card(id).getByLabelText("Username"), "fixture");
+      change(card(id).getByLabelText("Password"), secretSentinel);
+      fireEvent.click(card(id).getByLabelText("Remember password on this computer"));
+      await connect(id);
+      const saved = f.qa.config.sources.at(-1)!;
+      expect(saved).toMatchObject({ unitId: id, user: "fixture" });
+      expect(f.bridge.saveLogin).toHaveBeenLastCalledWith(saved, secretSentinel, true);
+      expect(f.bridge.testFolder).toHaveBeenLastCalledWith(saved);
+      expect(f.native.read()).not.toContain("fixture");
+      secretNotPersisted();
+    }
+  } finally {
+    Reflect.deleteProperty(window, "ctqaPortableEnabled");
+  }
+});
+
+it("recovers from a temporarily busy settings writer before a single login and check", async () => {
+  const f = await start(),
+    selected = networkEntry(f);
+  vi.mocked(f.bridge.compareSettings!).mockRejectedValueOnce(
+    new Error("Another settings transaction is active"),
+  );
+  await connect(selected.id);
+  await waitFor(() => expect(qaWritesHeld()).toBe(false));
+  expect(f.bridge.saveLogin).toHaveBeenCalledTimes(1);
+  expect(f.bridge.testFolder).toHaveBeenCalledTimes(1);
+  expect(f.bridge.testFolder).toHaveBeenCalledWith(parseSettingsJson(f.native.read()).sources[0]);
+  secretNotPersisted();
+});
+
+it("explains overlapping scanner folders before attempting a login", async () => {
+  const f = await start(),
+    selected = networkEntry(f);
+  fireEvent.click(page().getByRole("button", { name: "Add scanner" }));
+  const id = [...document.querySelectorAll<HTMLElement>("section[data-unit-id]")].at(-1)!.dataset[
+    "unitId"
+  ]!;
+  change(card(id).getByLabelText("Scanner model"), "drive");
+  change(card(id).getByLabelText("Folder path"), f.folders.second);
+  await connect(id);
+  expect(card(id).getByRole("alert")).toHaveTextContent("another scanner");
+  expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+  expect(f.bridge.testFolder).not.toHaveBeenCalled();
+  expect(selected.row().getByLabelText("Password")).toHaveValue(secretSentinel);
+});
+
+it("stops after one busy retry and clears the stale failure on a successful manual save", async () => {
+  const f = await start(),
+    selected = networkEntry(f);
+  const busy = new Error("Another settings transaction is active");
+  const compare = vi.mocked(f.bridge.compareSettings!);
+  compare.mockClear().mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+  await connect(selected.id);
+  await waitFor(() => expect(qaWritesHeld()).toBe(false));
+  expect(compare).toHaveBeenCalledTimes(2);
+  expect(selected.row().getByRole("alert")).toHaveTextContent("Settings are busy");
+  expect(f.bridge.saveLogin).not.toHaveBeenCalled();
+  expect(f.bridge.testFolder).not.toHaveBeenCalled();
+  await save();
+  expect(selected.row().queryByRole("alert")).toBeNull();
+  expect(f.qa.config.sources[0]?.path).toBe(f.folders.second);
+});

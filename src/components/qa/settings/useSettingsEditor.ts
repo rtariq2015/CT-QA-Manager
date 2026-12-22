@@ -23,6 +23,7 @@ import {
   refreshSetupDraft,
   type SetupDraft,
 } from "@/lib/qa-setup";
+import { SettingsConflictError, SettingsTransactionError } from "@/lib/qa-settings-transaction";
 import { useQa } from "@/lib/qa-store";
 import { holdQaWrites, type QaWriteAdmission } from "@/lib/qa-write-barrier";
 import {
@@ -33,6 +34,40 @@ import {
   passwordKey,
   thrownConnectionReason,
 } from "./connection";
+
+// Only retry a known transient write refusal after the transaction restored its preimage.
+function retryableSave(error: unknown) {
+  return (
+    error instanceof SettingsTransactionError &&
+    error.recovered &&
+    /(?:Another settings transaction is active|SQLITE_BUSY|database is locked|EBUSY)\b/.test(
+      error.message,
+    )
+  );
+}
+
+function saveFailure(error: unknown, verifying: boolean) {
+  if (verifying)
+    return "Settings were saved, but the saved folder differs from the selection. Reopen Settings and verify the scanner, folder and account.";
+  if (error instanceof SettingsConflictError)
+    return "Settings changed elsewhere. Reopen the app and check the scanner settings before trying again.";
+  if (error instanceof SettingsTransactionError && !error.recovered)
+    return "Settings recovery is required. Keep the app folder in place and check Backup & recovery.";
+  const reason = error instanceof Error ? error.message : "";
+  if (reason === "Folder overlaps another physical scanner's folder")
+    return "This folder overlaps another scanner’s folder. Choose a separate report folder for each scanner.";
+  if (reason === "SOURCE_CHANGED")
+    return "The selected folder or account changed. Check the scanner, folder and account, then try again.";
+  if (
+    reason === "WRITE_BUSY" ||
+    retryableSave(error) ||
+    reason === "Settings recovery or another transaction is active"
+  )
+    return "Settings are busy. Wait for the current operation to finish, then click Connect & Save again.";
+  if (error instanceof SettingsTransactionError)
+    return "The previous settings were restored. Check that the app folder is writable, then try again.";
+  return "Could not save settings. Check the scanner details and folder paths, then use Save at the top of Settings for more information.";
+}
 
 /** The Settings page's pending changes, and everything that saves, connects or signs in. */
 export function useSettingsEditor() {
@@ -293,11 +328,11 @@ export function useSettingsEditor() {
     // Saved settings decide what can be read, so the folders are read again after every save.
     let reread = false;
     let published: Source | undefined;
+    let verifying = false;
     let phase: "settings" | "credentials" | "connection" = "settings";
     const commit = async (admission?: QaWriteAdmission) => {
       const current = draftRef.current;
-      if (qa.reloadRequired || current.conflict)
-        throw Error("Settings changed or require reload; pending edits were retained.");
+      if (qa.reloadRequired || current.conflict) throw new SettingsConflictError();
       const next = setup.target();
       const target = selected
         ? next.sources.find((source) => source.id === selected.id)
@@ -311,12 +346,22 @@ export function useSettingsEditor() {
           (target.user ?? "") !== (selected.user ?? ""))
       )
         throw Error("SOURCE_CHANGED");
-      const committed = await qa.saveConfig(next, undefined, current.baseToken, admission);
+      const persist = () => qa.saveConfig(next, undefined, current.baseToken, admission);
+      const committed = await persist().catch(async (error) => {
+        if (!selected || !retryableSave(error)) throw error;
+        showOutcome(selected, "Settings are busy. Retrying once…");
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (draftRef.current !== current) throw new SettingsConflictError();
+        // Recheck the same base under the original write hold. Never retry a login.
+        return persist();
+      });
+      verifying = true;
       if (selected && !committed) throw Error("SOURCE_CHANGED");
       const actual = committed ?? next;
       latestConfig.current = actual;
       installDraft(createSetupDraft(actual));
       if (!selected) {
+        setOutcomes({});
         // A plain Save does not sign in, so a typed password would be lost without a word.
         if (
           actual.sources.some((source) => kindOf(source) === "network" && pw[passwordKey(source)])
@@ -359,7 +404,7 @@ export function useSettingsEditor() {
       if (selected) {
         const message =
           phase === "settings"
-            ? "Settings were not saved or the committed binding could not be verified. Connection was not attempted."
+            ? saveFailure(error, verifying) + " Connection was not attempted."
             : phase === "credentials"
               ? "Settings saved, but the network login could not be saved. Connection was not attempted."
               : "Settings saved. Connection could not be verified.";
