@@ -5,7 +5,7 @@ import { useQa } from "@/lib/qa-store";
 import { desktop } from "@/lib/qa-desktop";
 import { scannerById } from "@/lib/qa-data";
 import { assignment, identitySetupCandidate, rememberPrintedIdentifier } from "@/lib/qa-identity";
-import { preparedDecisionReport, type PreparedPdf } from "@/lib/qa-pdf";
+import { canonicalDecisionConfig, preparedDecisionReport, type PreparedPdf } from "@/lib/qa-pdf";
 import {
   addSetupScanner,
   createSetupDraft,
@@ -182,7 +182,10 @@ export function ScannerIdentificationDialog({
         throw Error(
           "Settings changed elsewhere. Cancel and reopen this PDF; pending decisions were not saved.",
         );
-      const committed = await qa.saveConfig(setup.target(), undefined, current.baseToken);
+      const target = await canonicalDecisionConfig(prepared, setup.target(), unitId);
+      if (!alive.current) return;
+      const committed = await qa.saveConfig(target.config, undefined, current.baseToken);
+      target.retain?.();
       decisionSaved = true;
       install(createSetupDraft(committed));
       if (!alive.current) return;

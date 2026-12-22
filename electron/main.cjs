@@ -291,19 +291,24 @@ handleAppMessage("ctqa:loginStatus", (_e, source) => networkLogins().status(sour
 const failedNetworkAccounts = new Map();
 handleAppMessage("ctqa:forgetLogin", async (event, source) => {
   const request = captureRequester(event);
-  await bindingConfig(sourceBinding(source), source);
+  await bindingConfig(sourceBinding(source), source, { credentialsOnly: true });
   request.check();
   networkLogins().forget(source);
   failedNetworkAccounts.delete(networkAccountKey(source));
 });
 handleAppMessage("ctqa:saveLogin", async (event, source, password, remember) => {
   const request = captureRequester(event);
-  await bindingConfig(sourceBinding(source), source);
+  await bindingConfig(sourceBinding(source), source, { credentialsOnly: true });
   request.check();
   networkLogins().save(source, password, remember);
   failedNetworkAccounts.delete(networkAccountKey(source));
 });
-handleAppMessage("ctqa:approveLegacyLogin", (_e, source) => networkLogins().approveLegacy(source));
+handleAppMessage("ctqa:approveLegacyLogin", async (event, source) => {
+  const request = captureRequester(event);
+  await bindingConfig(sourceBinding(source), source, { credentialsOnly: true });
+  request.check();
+  return networkLogins().approveLegacy(source);
+});
 
 const netUse = createNetUse(execFile);
 function folderFailure(source, code, message, nativeCode) {
@@ -376,7 +381,7 @@ async function openSourceFolder(source, open, trialPassword) {
   }
 }
 
-async function bindingConfig(binding = {}, suppliedSource, { fresh = false } = {}) {
+async function bindingConfig(binding = {}, suppliedSource, { fresh = false, credentialsOnly = false } = {}) {
   if (suppliedSource && (!binding.sourceId || !binding.unitId || !binding.bindingRevision))
     throw new Error(
       "A persisted source ID, unit and revision are required before native folder access",
@@ -415,6 +420,13 @@ async function bindingConfig(binding = {}, suppliedSource, { fresh = false } = {
         source.kind !== suppliedSource.kind)
     )
       throw new Error("Source folder changed; operation discarded");
+    // A login may need replacing while its server is offline. Keep the saved
+    // binding checks above. Only actual file operations resolve physical aliases.
+    if (credentialsOnly) {
+      if (source.kind !== "network" || source.name !== suppliedSource.name)
+        throw new Error("Network folder settings changed");
+      return config;
+    }
     const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
     const [actual, ...otherPaths] = await Promise.all([
       realFolder(source.path, { fresh: true }),
@@ -767,7 +779,8 @@ handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata)
     };
     const finishCopy = (file, existed) => {
       const catalogError = remember(file);
-      if (!catalogError) removePreviousCopies(alternatives, buf, metadata?.reportId);
+      if (catalogError) throw Error(catalogError + ". Reopen the app to check the saved PDF before retrying.");
+      removePreviousCopies(alternatives, buf, metadata?.reportId);
       const id = metadata?.reportId;
       const originalUrl = !catalogError && catalog.fileForReport(id)
         ? `${APP_URL}saved-report/${createHash("sha256").update(id).digest("hex")}.pdf`
@@ -785,15 +798,19 @@ handleAppMessage("ctqa:saveCopy", async (_e, rel, data, previous = [], metadata)
     }
     let target = destination;
     for (let suffix = 2; ; suffix++) {
-      try {
+      if (fs.lstatSync(target, {throwIfNoEntry:false})) {
+        if (sameBytes(target)) return finishCopy(target, true);
+        target = path.join(dir, `${stem}_${suffix}${ext}`);
+        continue;
+      }
+      if (metadata?.report && desktopSqlite)
+        catalog.save({ ...metadata, target, bytes:buf }, true);
+      // An exclusive-create race must not redirect the prepared intent.
+      {
         const fd = fs.openSync(target, "wx", 0o600);
         try { fs.writeFileSync(fd, buf); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
         break;
-      } catch (err) {
-        if (err.code !== "EEXIST") throw err;
       }
-      if (sameBytes(target)) return finishCopy(target, true);
-      target = path.join(dir, `${stem}_${suffix}${ext}`);
     }
     return finishCopy(target, false);
   } catch (err) { return { ok: false, error: String(err && err.message || err) }; }

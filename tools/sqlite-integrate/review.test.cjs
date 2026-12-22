@@ -87,3 +87,46 @@ test("nested recovered reports accept a native path refresh without allowing rel
     store.close();
   }
 });
+for (const phase of ["absent", "complete", "partial"])
+  test("pending PDF on reopen: " + phase, async (t) => {
+    const { open, libraryRoot } = await setup(t);
+    let store = open();
+    const report = structuredClone(seed.incoming.report),
+      bytes = Buffer.from(seed.incoming.document.base64, "base64");
+    const target = path.join(libraryRoot, "unit", "qa.pdf");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const cat = createCatalog(
+      () => libraryRoot,
+      () => store.catalog,
+    );
+    const item = { reportId: report.id, report, target, bytes };
+    cat.save(item, true);
+    assert.equal(store.catalog.pending(), true);
+    assert.equal(store.catalog.entries().length, 0);
+    if (phase !== "absent")
+      fs.writeFileSync(target, phase === "complete" ? bytes : bytes.subarray(0, 8));
+    store.close();
+    if (phase === "partial") {
+      assert.throws(open, /INCOMPLETE_ARCHIVE/);
+      assert.deepEqual(fs.readFileSync(target), bytes.subarray(0, 8));
+      return;
+    }
+    store = open();
+    try {
+      assert.equal(store.catalog.pending(), false);
+      assert.equal(store.catalog.entries().length, phase === "complete" ? 1 : 0);
+      if (phase === "complete") {
+        report.measurements[0].kv = 120;
+        cat.save(item);
+        report.measurements[0].value++;
+        assert.throws(() => cat.save(item), /IMMUTABLE/);
+        store.close();
+        store = open();
+        const saved = JSON.parse(store.catalog.entries()[0].bytes).report;
+        assert.equal(saved.measurements[0].kv, 120);
+        assert.equal(saved.printedStatus, "NOT OK");
+      }
+    } finally {
+      store.close();
+    }
+  });

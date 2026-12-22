@@ -144,7 +144,7 @@ export async function inspectPreparedPdf(prepared: PreparedPdf, reports: Report[
       (report) =>
         report.contentDigest === state.digest &&
         report.scanner === current.scanner &&
-        report.fileName === current.fileName &&
+        (report.fileName === current.fileName || report.id === state.retained?.id) &&
         report.date === current.date &&
         report.time === current.time &&
         (!scope ||
@@ -211,6 +211,39 @@ export function preparedDecisionReport(
     return { ...current, id: state.retained.id };
   }
   return current;
+}
+
+// Resolve renamed copies before persisting the temporary filename-derived ID.
+export async function canonicalDecisionConfig(
+  prepared: PreparedPdf,
+  next: import("./qa-settings").UnitConfig,
+  unitId: string,
+) {
+  const state = payload(prepared);
+  const bridge = desktop();
+  if (state.retained || !bridge?.resolveImport) return { config: next };
+  const current = preparedDecisionReport(prepared, next, unitId);
+  const found = await bridge.resolveImport(current, state.sourceKey, state.binding);
+  if (found?.conflict) throw Error(found.conflict);
+  const prior = found?.report;
+  if (!prior || prior.id === current.id) return { config: next };
+  if (
+    prior.contentDigest !== state.digest ||
+    prior.scanner !== current.scanner ||
+    prior.date !== current.date ||
+    prior.time !== current.time ||
+    effectiveIdentity(prior, next).unitId !== unitId
+  )
+    throw Error("The saved report belongs to a different scanner or PDF.");
+  const assignments = { ...next.assignments };
+  delete assignments[current.id];
+  const result = assignment({ ...next, assignments }, prior, unitId);
+  return {
+    config: result,
+    retain: () => {
+      state.retained = structuredClone(prior);
+    },
+  };
 }
 /**
  * Connects a report saved without a scanner to the scanner of the linked folder its PDF is in.
@@ -341,21 +374,15 @@ async function commitBoundPdf(
     );
   let originalUrl: string | undefined;
   let saved = false;
-  let archiveError: string | undefined;
   if (bridge) {
-    try {
-      ({ saved, originalUrl } = await saveArchivedReport(
-        classifyReport(parsed),
-        new Uint8Array(bytes),
-        parsed,
-        sourceKey,
-        false,
-        binding,
-      ));
-    } catch (err) {
-      archiveError = err instanceof Error ? err.message : String(err);
-      log("error", "folder", `Could not save a copy of ${file.name}: ${archiveError}`);
-    }
+    ({ saved, originalUrl } = await saveArchivedReport(
+      classifyReport(parsed),
+      new Uint8Array(bytes),
+      parsed,
+      sourceKey,
+      true,
+      binding,
+    ));
   }
   if (!originalUrl) {
     originalUrl = sourceUrls.get(parsed) ?? URL.createObjectURL(file);
@@ -372,7 +399,6 @@ async function commitBoundPdf(
     cached,
     readMs,
     saved,
-    ...(archiveError === undefined ? {} : { archiveError }),
   };
 }
 

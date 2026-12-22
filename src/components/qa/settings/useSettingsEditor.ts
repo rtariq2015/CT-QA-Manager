@@ -43,7 +43,31 @@ export function useSettingsEditor() {
   const [saving, setSaving] = useState(false),
     savingRef = useRef(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [pw, setPw] = useState<Record<string, string>>({});
   const installDraft = useCallback((next: SetupDraft) => {
+    // All draft paths, including picker results, imports and external refreshes,
+    // must invalidate a pending password before it can follow another account.
+    const previous = draftRef.current.value.sources;
+    setPw((current) => {
+      if (!Object.keys(current).length) return current;
+      const kept = { ...current };
+      for (const source of previous) {
+        const after = next.value.sources.find((x) => x.id === source.id);
+        const root = (path: string) =>
+          /^\\\\[^\\]+\\[^\\]+/.exec(path.trim().replaceAll("/", "\\"))?.[0].toLowerCase();
+        const user = (s: Source) => s.user?.trim().toLowerCase() ?? "";
+        if (
+          !after ||
+          after.unitId !== source.unitId ||
+          after.enabled === false ||
+          kindOf(after) !== "network" ||
+          (root(source.path) && root(source.path) !== root(after.path)) ||
+          (user(source) && user(source) !== user(after))
+        )
+          delete kept[passwordKey(source)];
+      }
+      return kept;
+    });
     draftRef.current = next;
     setDraft(next);
   }, []);
@@ -119,7 +143,6 @@ export function useSettingsEditor() {
       toast.error(String(error));
     }
   };
-  const [pw, setPw] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState<Record<string, LoginStatus>>({});
   const [loginRevision, setLoginRevision] = useState(0);
   const [isDesktop, setIsDesktop] = useState(false);

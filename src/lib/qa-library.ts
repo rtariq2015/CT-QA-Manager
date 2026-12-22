@@ -1,7 +1,7 @@
 import { unitLabel } from "./qa-identity";
 import type { Config } from "./qa-settings";
 import { filingLabel } from "./qa-triage";
-import { log } from "./qa-logger";
+
 import { desktop } from "./qa-desktop";
 import { ALL_SCANNERS, type Report, type ReportType } from "./qa-data";
 
@@ -77,7 +77,7 @@ export async function saveArchivedReport(
   data?: Uint8Array,
   original?: Report,
   source?: string,
-  requireCatalog = false,
+  _requireCatalog = true,
   binding?: import("./qa-identity").ImportBinding,
 ) {
   const bridge = desktop();
@@ -101,10 +101,7 @@ export async function saveArchivedReport(
     ...(source ? { source } : {}),
   });
   if (!result.ok) throw new Error(result.error ?? "Could not update the QA Library");
-  if (result.catalogError) {
-    if (requireCatalog) throw new Error(result.catalogError);
-    log("warning", "folder", result.catalogError);
-  }
+  if (result.catalogError) throw new Error(result.catalogError);
   return { saved: !result.existed, originalUrl: result.originalUrl };
 }
 

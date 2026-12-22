@@ -43,11 +43,15 @@ function createNetworkLogins(file, legacyFile, encryption) {
     const key = scope(root, source.user);
     if (entry) entries.set(key, { name: source.name, ...entry });
     else entries.delete(key);
+    replace(file, entries);
+    session.delete(key);
+  }
+
+  function replace(file, entries) {
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
       fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(entries)), { flag: "wx" });
       fs.renameSync(temp, file);
-      session.delete(key);
     } finally {
       fs.rmSync(temp, { force: true });
     }
@@ -58,6 +62,12 @@ function createNetworkLogins(file, legacyFile, encryption) {
     forget(source) {
       const root = source?.kind === "network" && shareRoot(source.path);
       if (!root) throw Error("Invalid network folder");
+      const legacy = read(legacyFile);
+      const old = legacy.get(source.name);
+      if (isLogin(old) && account(old.user) === account(source.user)) {
+        legacy.delete(source.name);
+        replace(legacyFile, legacy);
+      }
       saveEntry(source, root, null);
     },
     save(source, password, remember = true) {

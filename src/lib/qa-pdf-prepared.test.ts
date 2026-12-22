@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { syntheticPdf } from "@/test/synthetic-pdf";
 import {
+  canonicalDecisionConfig,
   prepareQaPdf,
   inspectPreparedPdf,
   commitPreparedPdf,
@@ -204,4 +205,73 @@ it("reconciles unchanged unassigned native catalog before assignment, retaining 
     discardPreparedPdf(initial);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("uses the verified original assignment for a renamed report-only copy", async () => {
+  const unit = newUnit("Xcite", "xcite");
+  let config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [unit],
+    sources: [],
+    identifierMappings: [],
+    assignments: {},
+  });
+  resumeImports(config);
+  const input = pdf("CAT-01"),
+    a = actions(),
+    initial = await prepareQaPdf(input.file, a);
+  const original = preparedDecisionReport(initial, config, unit.id);
+  config = assignment(config, original, unit.id);
+  resumeImports(config);
+  const file = new File([input.bytes], "renamed.pdf", { type: "application/pdf" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => input.bytes.slice().buffer });
+  const copy = await prepareQaPdf(file, a);
+  const proposed = preparedDecisionReport(copy, config, unit.id);
+  expect(proposed.id).not.toBe(original.id);
+  Object.assign(window, {
+    ctqaDesktop: {
+      listCatalog: async () => [original],
+      resolveImport: async () => ({ report: original }),
+    },
+  });
+  const resolved = await canonicalDecisionConfig(
+    copy,
+    assignment(config, proposed, unit.id),
+    unit.id,
+  );
+  config = resolved.config;
+  resolved.retain?.();
+  expect(Object.keys(config.assignments)).toEqual([original.id]);
+  resumeImports(config);
+  expect((await commitPreparedPdf(copy, a, unit.id)).report.id).toBe(original.id);
+  discardPreparedPdf(initial);
+  discardPreparedPdf(copy);
+});
+
+it("keeps failed native catalog saves out of the report list", async () => {
+  const unit = newUnit("Xcite", "xcite");
+  const config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [unit],
+    sources: [],
+    identifierMappings: [],
+    assignments: {},
+  });
+  resumeImports(config);
+  const input = pdf("CAT-02"),
+    a = actions(),
+    prepared = await prepareQaPdf(input.file, a);
+  const decision = preparedDecisionReport(prepared, config, unit.id);
+  resumeImports(assignment(config, decision, unit.id));
+  Object.assign(window, {
+    ctqaDesktop: {
+      listCatalog: async () => [],
+      saveCopy: async () => ({ ok: true, catalogError: "catalog failed" }),
+    },
+  });
+  await expect(commitPreparedPdf(prepared, a, unit.id)).rejects.toThrow("catalog failed");
+  expect(a.addReport).not.toHaveBeenCalled();
+  discardPreparedPdf(prepared);
 });

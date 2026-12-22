@@ -291,9 +291,9 @@ export function FolderEditor({
                     : missingUser
                       ? "Enter a username with the password."
                       : login === "saved"
-                        ? "A login is saved. Forget it to remove the saved password for this account and share."
+                        ? "A login is saved. An unchecked replacement lasts only until restart. Forget Login removes the saved login for this share and any matching older scanner login."
                         : login === "session"
-                          ? "Using a temporary login until the app closes."
+                          ? "Using a temporary login until the app closes. Any previously saved login will apply again after restart."
                           : "Leave both fields blank for Windows access. A new password is temporary unless you choose to remember it."}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 sm:col-span-2">

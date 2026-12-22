@@ -98,7 +98,7 @@ function createCatalog(libraryRoot, persistence = () => null) {
     } catch { return undefined; }
   }
 
-  function save({ reportId, report, target, bytes, source, binding }) {
+  function save({ reportId, report, target, bytes, source, binding }, prepareOnly = false) {
     if (typeof reportId !== "string") return;
     const index = load();
     const key = hash(reportId);
@@ -118,6 +118,11 @@ function createCatalog(libraryRoot, persistence = () => null) {
       path: path.relative(libraryRoot(), target), digest, sources,
     };
     const storage = persistence();
+    if (prepareOnly) {
+      if (!storage) throw Error("SQLite archive unavailable");
+      storage.prepare(key, entry);
+      return;
+    }
     if (storage) storage.put(key, entry);
     else {
       fs.mkdirSync(directory(), { recursive: true });

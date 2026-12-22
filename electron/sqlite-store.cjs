@@ -10,6 +10,32 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fail = (code) => {
   throw new Error(code);
 };
+// Rereads may fill omitted context or add readings. Never discard a reading,
+// change a numeric result/limit or silently combine two previous readings.
+function preservesReadings(before, after) {
+  if (JSON.stringify(before) === JSON.stringify(after)) return true;
+  const remaining = [...after];
+  return before.every((old) => {
+    const index = remaining.findIndex(
+      (next) =>
+        Object.entries(old).every(
+          ([field, value]) =>
+            (field === "context" &&
+              old.metric === next.metric &&
+              ((!old.kernel && next.kernel) || (old.kv == null && next.kv != null))) ||
+            (field === "kernel" && !value && next.kernel) ||
+            next[field] === value,
+        ) &&
+        ["tube", "slice", "mode", "baseline", "referenceDate", "limitSource"].every(
+          (k) => old[k] === next[k],
+        ),
+    );
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+    return true;
+  });
+}
+
 /** Main-process authority. Paths come only from main's fixed program/userData roots. */
 function createSqliteStore({ programRoot, libraryRoot, schema, staging = false }) {
   fs.mkdirSync(programRoot, { recursive: true });
@@ -187,18 +213,42 @@ function createSqliteStore({ programRoot, libraryRoot, schema, staging = false }
           .all()
           .map((row) => ({ name: row.key + ".json", bytes: Buffer.from(row.payload) }));
       },
+      // Commit an intent before creating an archive file. An interrupted
+      // publication is never visible to the renderer as a saved report.
+      prepare(key, entry) {
+        entry = { ...entry, path: entry.path.replaceAll("\\", "/") };
+        validate(key, entry);
+        transaction(() => {
+          if (db.prepare("SELECT 1 FROM catalog WHERE key=? OR path=?").get(key, entry.path))
+            fail("QA_SQLITE_EXISTING_ARCHIVE");
+          db.prepare("INSERT INTO meta VALUES (?,?)").run("pending:" + key, JSON.stringify(entry));
+        });
+      },
+      pending() {
+        check();
+        return (
+          db.prepare("SELECT 1 FROM meta WHERE key LIKE 'pending:%' LIMIT 1").get() !== undefined
+        );
+      },
       put(key, entry) {
         entry = { ...entry, path: entry.path.replaceAll("\\", "/") };
         validate(key, entry);
         transaction(() => {
+          const pending = db.prepare("SELECT value FROM meta WHERE key=?").get("pending:" + key);
+          if (pending) {
+            if (pending.value !== JSON.stringify(entry)) fail("QA_SQLITE_PENDING_MISMATCH");
+            verifyPending(entry);
+            db.prepare("DELETE FROM meta WHERE key=?").run("pending:" + key);
+          }
           const old = db.prepare("SELECT payload FROM catalog WHERE key=?").get(key);
           if (old) {
             const previous = JSON.parse(old.payload);
             if (
               previous.path.replaceAll("\\", "/") !== entry.path ||
               previous.digest !== entry.digest ||
-              JSON.stringify(previous.report.measurements) !==
-                JSON.stringify(entry.report.measurements) ||
+              !preservesReadings(previous.report.measurements, entry.report.measurements) ||
+              (previous.report.printedStatus === "Aborted" &&
+                !["Aborted", "NOT OK"].includes(entry.report.printedStatus)) ||
               (previous.report.printedStatus === "NOT OK" &&
                 entry.report.printedStatus !== "NOT OK")
             )
@@ -219,6 +269,34 @@ function createSqliteStore({ programRoot, libraryRoot, schema, staging = false }
         });
       },
     };
+    function verifyPending(entry) {
+      const target = path.resolve(libraryRoot, entry.path);
+      if (
+        !/\.pdf$/i.test(entry.path) ||
+        entry.path.split("/").some((x) => !x || x === ".." || x === "." || x.includes(":")) ||
+        fs.lstatSync(libraryRoot).isSymbolicLink() ||
+        fs.realpathSync(target) !== path.resolve(fs.realpathSync(libraryRoot), entry.path)
+      )
+        fail("QA_SQLITE_PENDING_PATH");
+      const before = ids.identity(checkedFile(target));
+      if (hash(fs.readFileSync(target)) !== entry.digest || !ids.same(before, checkedFile(target)))
+        fail("QA_SQLITE_INCOMPLETE_ARCHIVE");
+    }
+    for (const row of db.prepare("SELECT key,value FROM meta WHERE key LIKE 'pending:%'").all()) {
+      const key = row.key.slice(8),
+        entry = JSON.parse(row.value);
+      validate(key, entry);
+      if (db.prepare("SELECT 1 FROM catalog WHERE key=? OR path=?").get(key, entry.path))
+        fail("QA_SQLITE_PENDING_CONFLICT");
+      const target = path.resolve(libraryRoot, entry.path);
+      if (!fs.lstatSync(target, { throwIfNoEntry: false })) {
+        // Interrupted before exclusive creation. The source can be imported normally.
+        transaction(() => db.prepare("DELETE FROM meta WHERE key=?").run(row.key));
+      } else {
+        // Never overwrite, delete, or trust a partial or substituted PDF.
+        catalog.put(key, entry);
+      }
+    }
     for (const row of db.prepare("SELECT key,payload FROM catalog").all())
       validate(row.key, JSON.parse(row.payload));
     const native = {

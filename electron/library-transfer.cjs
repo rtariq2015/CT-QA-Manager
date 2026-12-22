@@ -137,6 +137,7 @@ function metadata(root, schema, store, staging = false) {
       !fs.existsSync(path.join(root, "ctqa-setup-journal.json")),
     "PENDING",
   );
+  requireValid(!store?.catalog.pending(), "PENDING");
   const doc = store ? store.state.read() : portable.read();
   requireValid(doc?.values?.["qa-settings"], "MISSING_SETTINGS");
   const native = store

@@ -98,6 +98,7 @@ async function open(room1: Uint8Array[], change: Partial<DesktopBridge> = {}) {
     [first!.id!, room1],
     [second!.id!, [pdf("EXAMPLE-KNOWN", 13)]],
   ]);
+  f.bridge.saveCopy = vi.fn(async () => ({ ok: true, existed: false }));
   f.bridge.startFolderScan = vi.fn(async (source) => ({
     ok: true as const,
     id: source.id!,

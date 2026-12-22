@@ -53,7 +53,7 @@ it("binds saved credentials to the approved network share and username", () => {
     const legacy = join(dir, "logins.json");
     const scoped = join(dir, "network-logins.json");
     writeFileSync(legacy, JSON.stringify({ Edge: { user: "QA\\reader", pass: Buffer.from("fixture").toString("base64") } }));
-    const decryptString = vi.fn(() => "fixture");
+    const decryptString = vi.fn((data: Buffer) => data.toString());
     const { createNetworkLogins } = require("../../electron/network-logins.cjs");
     const store = createNetworkLogins(scoped, legacy, {
       isEncryptionAvailable: () => true,
@@ -77,9 +77,14 @@ it("binds saved credentials to the approved network share and username", () => {
     expect(store.status({...first,user:""})).toBe("none");
     store.save(second,"temporary",false);
     expect(store.connection(second)).toMatchObject({status:"session",login:{password:"temporary"}});
+    store.forget(first);
+    const restarted=createNetworkLogins(scoped,legacy,{decryptString,isEncryptionAvailable:()=>true,encryptString:(password:string)=>Buffer.from(password)});
+    expect(restarted.approveLegacy(first)).toBe(false);
+    expect(restarted.connection(first).login).toBeUndefined();
+    expect(restarted.connection(second)).toMatchObject({status:"saved",login:{password:"placeholder"}});
     store.forget(second);
     expect(store.connection(second).login).toBeUndefined();
-    expect(store.status(first)).toBe("saved");
+    expect(store.status(first)).not.toBe("legacy");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

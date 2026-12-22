@@ -91,6 +91,7 @@ async function start(native = false, empty = false, strict = false, protectedHis
   fixtures.push(f);
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(f.initial));
   if (protectedHistory) localStorage.setItem("qa-filings", '{"r42":"Monthly","__proto__":"Other"}');
+  f.bridge.saveCopy = vi.fn(async () => ({ ok: true, existed: false }));
   if (native) Object.assign(window, { ctqaDesktop: f.bridge });
   vi.stubGlobal("URL", {
     createObjectURL: vi.fn(() => "blob:prepared-success"),
@@ -258,7 +259,8 @@ it("saves a new scanner and reads its PDF on Windows, where folders cannot be sy
   const result = await p.result;
   if (result === null || typeof result === "symbol")
     throw Error("Synthetic native import did not finish");
-  expect(result.archiveError).toMatch(/does not run imports/);
+  expect(result.saved).toBe(true);
+  expect(result.archiveError).toBeUndefined();
   expect(f.qa.config.units).toHaveLength(1);
   expect(f.qa.config.units[0]?.name).toBe("Bay Ridge");
   expect(f.qa.config.units[0]?.archiveRoot).toMatch(/^Bay-Ridge--/);

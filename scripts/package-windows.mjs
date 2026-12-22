@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
 import { createBuilder } from "vite";
 
+if (process.platform !== "win32")
+  throw new Error("Build on Windows to include and verify the required network login helper.");
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = path.join(root, "electron-release");
 const { productName } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));

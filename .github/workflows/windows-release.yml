@@ -101,7 +101,7 @@ jobs:
                   if (!$asked) { throw 'The empty library button could not be pressed.' }
                   continue
                 }
-                if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/qa-state.json'))) {
+                if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq $expectedTitle -and (Test-Path (Join-Path $folder 'QA State/ctqa.sqlite'))) {
                   $ready = $true
                   break
                 }
@@ -110,9 +110,10 @@ jobs:
               if (!$process.CloseMainWindow()) { throw 'Packaged app did not accept normal close.' }
               if (!$process.WaitForExit(30000)) { throw 'Packaged app did not finish clean shutdown.' }
               if ($process.ExitCode -ne 0) { throw 'Packaged app exited with an error.' }
-              $state = Get-Content -LiteralPath (Join-Path $folder 'QA State/qa-state.json') -Raw | ConvertFrom-Json
-              if (!$state.rootId) { throw 'Portable state has no document identity.' }
-              return $state.rootId
+              $db = Join-Path $folder 'QA State/ctqa.sqlite'
+              $id = node -e 'const db=new (require("node:sqlite").DatabaseSync)(process.argv[1],{readOnly:true}); const a=require("node:assert/strict"); a.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok"); a.equal(db.prepare("SELECT COUNT(*) n FROM owner").get().n,0); const doc=JSON.parse(db.prepare("SELECT document FROM state WHERE id=1").get().document); a.ok(doc.rootId); console.log(doc.rootId); db.close()' $db
+              if ($LASTEXITCODE -ne 0 -or !$id) { throw 'SQLite verification failed.' }
+              return $id
             } finally {
               if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
             }
@@ -150,7 +151,7 @@ jobs:
         run: |
           $folder = "electron-release/CT QA Manager-win32-x64"
           $zip = "CT-QA-Manager-Windows-x64.zip"
-          if (!(Test-Path "$folder/CT QA Manager.exe") -or !(Test-Path "$folder/resources/app/dist/client/index.html")) {
+          if (!(Test-Path "$folder/resources/app/electron/NetworkLogin.exe") -or !(Test-Path "$folder/CT QA Manager.exe") -or !(Test-Path "$folder/resources/app/dist/client/index.html")) {
             throw "Windows package is incomplete."
           }
           Compress-Archive -LiteralPath $folder -DestinationPath $zip

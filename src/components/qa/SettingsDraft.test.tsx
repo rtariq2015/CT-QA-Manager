@@ -456,3 +456,55 @@ it("keeps the account through portable Connect & Save and builds a UNC path from
     Reflect.deleteProperty(window, "ctqaPortableEnabled");
   }
 });
+it("picker clears pending password on share change", async () => {
+  const saveLogin = vi.fn(),
+    testFolder = vi.fn(async () => ({ ok: true }));
+  const folder = "\\\\synthetic-b.invalid\\qa";
+  Object.assign(window, {
+    ctqaPortableEnabled: true,
+    ctqaDesktop: {
+      loginStatus: async () => "none",
+      saveLogin,
+      testFolder,
+      pickSetupFolder: async () => folder,
+    },
+  });
+  try {
+    render(<Component />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
+    change("Folder path", "\\\\synthetic-a.invalid\\qa");
+    change("Username", "fixture");
+    change("Password", "fixture-only");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Choose existing folder/ }));
+    });
+    expect(screen.getByLabelText("Folder path")).toHaveValue(folder);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Connect & Save" }));
+    });
+    expect(saveLogin).not.toHaveBeenCalled();
+    expect(testFolder).toHaveBeenCalledWith(expect.objectContaining({ path: folder }));
+  } finally {
+    Reflect.deleteProperty(window, "ctqaPortableEnabled");
+  }
+});
+it("rejects failed catalog writes even for first imports", async () => {
+  const { saveArchivedReport } = await import("@/lib/qa-library");
+  const seed = (await import("../../../tools/sqlite-phase4/synthetic-seed.json")).default;
+  Object.assign(window, {
+    ctqaDesktop: {
+      saveCopy: async () => ({
+        ok: true,
+        existed: false,
+        catalogError: "synthetic catalog write failure",
+      }),
+    },
+  });
+  const report = { ...seed.incoming.report, source: "uploaded", type: "Monthly" };
+  const input = report as unknown as import("@/lib/qa-data").Report;
+  await expect(
+    saveArchivedReport(input, new Uint8Array([1]), input, undefined, false),
+  ).rejects.toThrow("synthetic catalog");
+});
