@@ -228,6 +228,7 @@ function handleAppMessage(channel, handler) {
   });
 }
 
+const localRefresh = require("./local-refresh.cjs").createLocalRefresh();
 const settingsPath = () => path.join(app.isPackaged ? path.dirname(process.execPath) : app.getPath("userData"), "Settings.json");
 
 const settingsStore = require("./settings-store.cjs").createSettingsStore(
@@ -277,8 +278,14 @@ const settingsStore = require("./settings-store.cjs").createSettingsStore(
   { ...(app.isPackaged ? { preimageDirectory: () => path.join(app.getPath("userData"), "QA Settings Preimages", portable.locations(programRoot()).cacheKey) } : {}), persistence: () => desktopSqlite?.native ?? null },
 );
 handleAppMessage("ctqa:readSettings", () => settingsStore.read());
-handleAppMessage("ctqa:saveSettings", (_event, json) => settingsStore.write(json, settingsStore.read()));
-handleAppMessage("ctqa:compareSettings", (_event, expected, next) => settingsStore.write(next, expected));
+async function saveSettings(next, expected) {
+  const schema = await import("./unit-schema.mjs");
+  const config = next === null ? null : schema.fromSettingsJson(next);
+  await settingsStore.write(next, expected);
+  localRefresh.reconcile(config);
+}
+handleAppMessage("ctqa:saveSettings", (_event, json) => saveSettings(json, settingsStore.read()));
+handleAppMessage("ctqa:compareSettings", (_event, expected, next) => saveSettings(next, expected));
 
 // Windows protects saved passwords. The network share and account identify each login.
 let machineLogins;
@@ -458,6 +465,7 @@ const offeredReports = new Set();
 const requesterEpochs = new WeakMap();
 const requestContexts = new WeakMap();
 function invalidateRequester(owner) {
+  localRefresh.dispose(owner);
   const previous = requesterEpochs.get(owner);
   requesterEpochs.delete(owner);
   if (previous && typeof nativeCapture !== "undefined")
@@ -506,7 +514,7 @@ handleAppMessage("ctqa:testFolder", async (_e, source, trialPassword) => {
 handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   const requester = captureRequester(event);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source);
+  const initialConfig = await bindingConfig(binding, source);
   requester.check();
   const owner = event.sender;
   const previous = folderScans.get(owner);
@@ -538,6 +546,13 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
   let delivered = false;
   try {
     const result = await openSourceFolder(source, async (p) => {
+      if (process.platform === "win32" && source.kind === "local") {
+        requester.check();
+        localRefresh.observe(owner, initialConfig, binding.sourceId, libraryRoot(), (id, revision, available) => {
+          requester.check();
+          owner.send("ctqa:localChange", id, revision, available);
+        });
+      }
       state.scan = await createFolderScan(
         p,
         (fingerprint) =>
@@ -1036,7 +1051,9 @@ app.whenReady().then(async () => {
   migrationWindow?.destroy(); migrationWindow = undefined;
   mainWindow?.destroy(); mainWindow = undefined;
   const code = failureCode(error);
-  dialog.showErrorBox("CT QA Manager", `The saved reports and settings in this folder could not be verified, so the program did not open. Your existing files were kept.\n\nReason: ${code === "QA_BOOTSTRAP_FAILED" && qaFailure || code}\n\nKeep this folder as it is and include the reason when you report this.`);
+  if (code === "QA_SQLITE_WRITER_BUSY" || qaFailure === "QA_SQLITE_WRITER_BUSY") {
+    dialog.showErrorBox("CT QA Manager", "This library is busy. If CT QA Manager is already open, use Folders > Refresh now in that window. Otherwise wait for it to close before reopening. Keep the drive connected and all files in place. (QA_SQLITE_WRITER_BUSY)");
+  } else dialog.showErrorBox("CT QA Manager", `The saved reports and settings in this folder could not be verified, so the program did not open. Your existing files were kept.\n\nReason: ${code === "QA_BOOTSTRAP_FAILED" && qaFailure || code}\n\nKeep this folder as it is and include the reason when you report this.`);
   app.quit();
 });
 

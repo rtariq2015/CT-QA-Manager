@@ -363,6 +363,34 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     retries.current!.reconcile(config.sources);
   }, [config.sources]);
   useEffect(() => () => retries.current!.dispose(), []);
+  useEffect(() => {
+    if (!autoConnect) return;
+    return desktop()?.onLocalChange?.((id, revision, available) => {
+      const saved = localStorage.getItem(SETTINGS_KEY);
+      if (!saved) return;
+      let cfg;
+      try {
+        cfg = normalizeConfig(JSON.parse(saved));
+      } catch {
+        return;
+      }
+      const source = cfg.sources.find((s) => s.id === id);
+      if (
+        cfg.sync === "launch" ||
+        !source ||
+        source.bindingRevision !== revision ||
+        kindOf(source) !== "local" ||
+        source.enabled === false
+      )
+        return;
+      if (!available) {
+        log("warning", "folder", "Local change detection unavailable. Scheduled checks continue.");
+        return;
+      }
+      retryTargets.current.add(id);
+      setRescan(true);
+    });
+  }, [autoConnect]);
   async function connectAll(targets?: Set<string>) {
     const d = desktop();
     if (!d || !catalogReadyForScan || !settingsReady) return;

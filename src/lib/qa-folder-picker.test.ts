@@ -247,14 +247,17 @@ it("actual window lifecycle releases retained scan lease on destruction without 
     main.indexOf("const requesterEpochs ="),
     main.indexOf('handleAppMessage("ctqa:testFolder"'),
   );
+  const dispose = vi.fn();
   new Function(
     "win",
     "folderScans",
+    "localRefresh",
     "APP_URL",
     lifecycle + "\nfunction attach() {\n" + body + "\n}\nattach();",
-  )(win, leases, "ctqa://app/");
+  )(win, leases, { dispose }, "ctqa://app/");
   expect(leases.size).toBe(1);
   expect(listeners.has("destroyed")).toBe(true);
   listeners.get("destroyed")!();
   expect(leases.size).toBe(0);
+  expect(dispose).toHaveBeenCalledWith(contents);
 });

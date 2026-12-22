@@ -79,6 +79,9 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
               <option value="30">Every 30 min</option>
               <option value="60">Every hour</option>
             </select>
+            <span className="mt-1 block text-xs text-muted-foreground">
+              Choose an interval to also check local folders when files change while the Windows app is open.
+            </span>
           </label>
         </section>
         <p className="mb-3 text-sm">

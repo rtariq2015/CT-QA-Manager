@@ -1,3 +1,4 @@
+import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { createFileRoute } from "@tanstack/react-router";
@@ -106,6 +107,11 @@ function Folders() {
       <PageHeader eyebrow="Folders" title="Report library">
         <div className="flex flex-wrap gap-2">
           {bridge && (
+            <Button variant="outline" onClick={requestFolderRefresh} disabled={!!busy || reading}>
+              Refresh now
+            </Button>
+          )}
+          {bridge && (
             <Button
               variant="outline"
               onClick={() =>
@@ -128,6 +134,13 @@ function Folders() {
         </div>
       </PageHeader>
       {inputEl}
+      {bridge && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          {config.sync === "launch"
+            ? "Automatic refresh is off. In Settings → General → Check folders, select an interval and save."
+            : `Windows checks local folders for changes and scans all enabled folders every ${config.sync} minutes.`}
+        </p>
+      )}
 
       <div className="mb-5 grid gap-3 rounded-lg border bg-card p-4 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
         <p className="text-muted-foreground">

@@ -170,6 +170,7 @@ function lifecycle() {
     "createFolderScan",
     "catalog",
     "randomUUID",
+    "localRefresh",
     code + "\nreturn {folderScans, captureRequester, invalidateRequester};",
   )(
     (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn),
@@ -180,6 +181,7 @@ function lifecycle() {
     scan,
     { scopedSourceStatus: () => ({ state: "unseen" }) },
     () => "synthetic-lease",
+    { dispose() {} },
   );
   const listeners = new Map<string, (...args: unknown[]) => void>(),
     frame = {},

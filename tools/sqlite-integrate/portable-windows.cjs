@@ -23,6 +23,7 @@ async function prepare() {
   fs.mkdirSync(samples);
   const config = schema.validateConfig({
     ...seed.snapshot.config,
+    sync: "30",
     sources: [{ ...seed.snapshot.config.sources[0], path: samples }],
     assignments: {},
     identifierMappings: [],
@@ -120,7 +121,12 @@ function verify() {
         .all()
         .map((r) => [r.report_id, JSON.parse(r.payload)]),
     );
-    assert.equal(rows.size, 120);
+    assert.equal(rows.size, param === "refreshed" ? 121 : 120);
+    if (param === "refreshed") {
+      const added = [...rows.values()].find((r) => r.report.date === "2026-12-21");
+      assert.equal(added.report.identity.unitId, ref.units[0].id);
+      assert.equal(added.report.printedStatus, "NOT OK");
+    }
     if (!filed) {
       const occurrences = rows.get(ref.files[0].id).occurrences;
       assert.deepEqual(occurrences.map((o) => o.relativePath).sort(), [
@@ -247,6 +253,31 @@ async function exercise() {
         ") && JSON.parse(localStorage.getItem('qa-filing-history-v1')).entries.length===0",
     );
     console.log("Packaged Review showed synthetic NOT OK reports. Verified", action);
+    if (action === "reopen") {
+      const unit = seed.snapshot.config.units[0].id;
+      await evaluate(`location.hash='#/reports?unit=${unit}&view=calendar&month=2026-12'`);
+      const cell = `document.querySelector('[data-day-cell][aria-label^="2026-12-21"]')`;
+      await until("!!" + cell);
+      const before = await evaluate(cell + ".ariaLabel");
+      const incoming = path.join(base, "Sample reports", "Incoming");
+      fs.mkdirSync(incoming, { recursive: true });
+      const pdf = path.join(incoming, "New.PDF");
+      const data = Buffer.from(seed.incoming.document.base64, "base64");
+      fs.writeFileSync(
+        pdf,
+        Buffer.from(data.toString("latin1").replaceAll("SYNTH-P3", "SYNTH-00"), "latin1"),
+        { flag: "wx" },
+      );
+      try {
+        await until("window.ctqaDesktop.listCatalog().then(rows=>rows.length===121)");
+        await until(cell + ".ariaLabel !== " + JSON.stringify(before));
+        assert.match(await evaluate(cell + ".ariaLabel"), /Other report alert|Latest Daily/);
+        await until("JSON.parse(localStorage.getItem('qa-scan-history')).at(-1).found===3");
+        console.log("PASS new nested local PDF appeared on the open calendar automatically");
+      } finally {
+        fs.unlinkSync(pdf);
+      }
+    }
   } finally {
     clearTimeout(timer);
     ws.close();

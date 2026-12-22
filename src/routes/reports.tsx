@@ -600,6 +600,7 @@ function Calendar({
           if (!d) return <div key={`e${i}`} />;
           const rs = byDate.get(d) ?? [];
           const monthly = rs.some((r) => r.type === "Monthly");
+          const other = rs.some((r) => r.type === "Other");
           const { latestDaily, otherAlert } = calendarDayResults(rs);
           const alert = otherAlert && QA_ALERTS[otherAlert.alert];
           const future = d > today;
@@ -612,7 +613,9 @@ function Calendar({
             otherAlert && alert
               ? `Other report alert · ${otherAlert.report.type} · ${alert.label}`
               : undefined;
-          const title = [dailyLabel, otherLabel].filter(Boolean).join(". ");
+          const title = [dailyLabel, otherLabel, monthly && "Monthly report", other && "Other report"]
+            .filter(Boolean)
+            .join(". ");
           return (
             <Button
               variant="ghost"
@@ -641,7 +644,10 @@ function Calendar({
                   aria-hidden
                 />
               )}
-              {monthly && <span className="absolute bottom-1 size-1.5 rounded-full bg-primary" />}
+              <span className="absolute bottom-1 flex gap-1" aria-hidden>
+                {monthly && <span className="size-1.5 rounded-full bg-primary" />}
+                {other && <span className="size-1.5 rounded-full border border-current" />}
+              </span>
             </Button>
           );
         })}
@@ -724,6 +730,14 @@ function Calendar({
           <li className="flex items-center gap-1.5">
             <AlertCircle className="size-3 text-destructive" aria-hidden />
             Alert on another report
+          </li>
+          <li className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+            Monthly report
+          </li>
+          <li className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full border border-current" aria-hidden />
+            Other report
           </li>
         </ul>
         <p>

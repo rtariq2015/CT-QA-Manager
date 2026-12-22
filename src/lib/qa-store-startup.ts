@@ -6,6 +6,7 @@ import { newestFirst, type Report } from "./qa-data";
 import { desktop } from "./qa-desktop";
 import { FILING_HISTORY_KEY, parseFilingHistory, type Filing } from "./qa-filings";
 import {
+  DEFAULT,
   buildSettingsJson,
   normalizeConfig,
   parseSettingsJson,
@@ -89,7 +90,7 @@ export async function loadSavedState(admission: QaWriteAdmission): Promise<{
           sources: [],
           dueDay: 10,
           days: "every",
-          sync: "launch",
+          sync: DEFAULT.sync,
         });
   if (window.ctqaPortableEnabled && local) {
     const cached = normalizeConfig(JSON.parse(local));

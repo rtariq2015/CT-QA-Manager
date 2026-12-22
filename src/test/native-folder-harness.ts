@@ -39,6 +39,8 @@ export function nativeFolderHarness(
     createHash,
     randomUUID,
     createFolderScan,
+    localRefresh: { observe() {}, dispose() {} },
+    libraryRoot: () => "/synthetic/archive",
     realFolder: createRealFolder(),
     settingsStore: { read: () => buildSettingsJson(config) },
     catalog,

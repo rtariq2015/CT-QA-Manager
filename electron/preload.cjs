@@ -59,6 +59,11 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   chooseBackupDestination: () => ipcRenderer.invoke("ctqa:chooseBackupDestination"),
   disconnectBackupDestination: () => ipcRenderer.invoke("ctqa:disconnectBackupDestination"),
   writeOffsiteBackup: (settings) => ipcRenderer.invoke("ctqa:writeOffsiteBackup", settings),
+  onLocalChange: (callback) => {
+    const listener = (_event, id, revision, available) => callback(id, revision, available);
+    ipcRenderer.on("ctqa:localChange", listener);
+    return () => ipcRenderer.removeListener("ctqa:localChange", listener);
+  },
   startFolderScan: (source) => ipcRenderer.invoke("ctqa:startFolderScan", source),
   nextFolderBatch: (id) => ipcRenderer.invoke("ctqa:nextFolderBatch", id),
   endFolderScan: (id) => ipcRenderer.invoke("ctqa:endFolderScan", id),

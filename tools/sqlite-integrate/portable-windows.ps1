@@ -63,7 +63,8 @@ function Open-Populated($Folder,$Mode) {
   } finally {
     if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
   }
-  Invoke-Check 'verify' $Folder 'undone'
+  if ($Mode -eq 'reopen') { Invoke-Check 'verify' $Folder 'refreshed' }
+  else { Invoke-Check 'verify' $Folder 'undone' }
 }
 function Mount-TestImage($Image) {
   Mount-DiskImage -ImagePath $Image | Out-Null
