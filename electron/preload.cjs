@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   saveCopy: (rel, data, previous, metadata) => ipcRenderer.invoke("ctqa:saveCopy", rel, data, previous, metadata),
   openLibrary: () => ipcRenderer.invoke("ctqa:openLibrary"),
   recoverLibrary: () => ipcRenderer.invoke("ctqa:recoverLibrary"),
+  monthlyPdf: () => ipcRenderer.invoke("ctqa:monthlyPdf"),
   programSpace: () => ipcRenderer.invoke("ctqa:programSpace"),
   backupDestination: () => ipcRenderer.invoke("ctqa:backupDestination"),
   chooseBackupDestination: () => ipcRenderer.invoke("ctqa:chooseBackupDestination"),

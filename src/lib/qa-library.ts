@@ -296,8 +296,8 @@ export async function buildExportFiles(reports: Report[], title: string, config?
   const { readExportPdf, ExportPdfError } = await import("./qa-export-pdf");
   const files: Record<string, Uint8Array> = Object.create(null);
   const inventory = listing(reports);
-  for (const r of reports) {
-    const item = inventory.find((item) => item.reportId === r.id)!;
+  for (const [index, r] of reports.entries()) {
+    const item = inventory[index]!;
     try {
       const verified = await readExportPdf(r);
       files[item.path] = verified.bytes;
@@ -324,9 +324,115 @@ export async function buildExportFiles(reports: Report[], title: string, config?
   return { files, pdfs, omitted, inventory };
 }
 
-export async function buildZip(reports: Report[], title: string, config?: Config) {
+export interface Inspection {
+  history: import("./qa-filings").Filing[];
+  today: string;
+}
+export function inspectionTables(
+  reports: Report[],
+  inventory: ExportItem[],
+  inspection: Inspection,
+  config?: Config,
+) {
+  const table = (rows: (string | number)[][]) =>
+    rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const items = new Map(inventory.map((item) => [item.reportId, item]));
+  const selected = new Map(reports.map((r) => [r.id, r]));
+  const history = [
+    ["Report ID", "Report date", "Action time (UTC)", "Previous filing", "Recorded filing"],
+  ];
+  for (const h of inspection.history) {
+    const r = selected.get(h.id);
+    if (!r) continue;
+    history.push([r.id, r.date, new Date(h.at).toISOString(), h.previous ?? "", h.type]);
+  }
+  const groups = new Map<
+    string,
+    {
+      name: string;
+      id: string;
+      month: string;
+      count: number;
+      pdfs: number;
+      pending: number;
+      daily: Set<string>;
+      flagged: number;
+    }
+  >();
+  for (const r of reports) {
+    const item = items.get(r.id)!;
+    const id = item.identityState === "assigned" ? item.unitId : "";
+    const month = r.date.slice(0, 7);
+    const key = JSON.stringify([id, month]);
+    const row = groups.get(key) ?? {
+      name: id && config ? unitLabel(r, config) : id || "Unassigned",
+      id,
+      month,
+      count: 0,
+      pdfs: 0,
+      pending: 0,
+      daily: new Set<string>(),
+      flagged: 0,
+    };
+    row.count++;
+    if (item.state === "included") row.pdfs++;
+    if (r.needsReview) row.pending++;
+    if (r.type === "Daily") row.daily.add(r.date);
+    if (r.printedStatus === "NOT OK") row.flagged++;
+    groups.set(key, row);
+  }
+  const summary: (string | number)[][] = [
+    [
+      "Scanner",
+      "Unit ID",
+      "Month",
+      "Selected reports",
+      "Verified PDFs",
+      "Omitted PDFs",
+      "Unique Daily dates",
+      "Printed NOT OK",
+      "Awaiting review",
+    ],
+  ];
+  for (const row of groups.values())
+    summary.push([
+      row.name,
+      row.id,
+      row.month,
+      row.count,
+      row.pdfs,
+      row.count - row.pdfs,
+      row.daily.size,
+      row.flagged,
+      row.pending,
+    ]);
+  return {
+    "Filing history.csv": table(history),
+    "Package completeness.csv": table(summary),
+    "Read me.txt": [
+      "CT QA inspection package · " + inspection.today,
+      "Only the selected reports are included. Coverage here describes the export, not the QA schedule.",
+      "Check Export inventory.json for missing PDFs and reasons. Report list.csv links each report ID to its original filename and export path.",
+      "Filing history includes available recorded actions for these reports. Free-text notes are omitted. Actions may predate the selected period or occur later.",
+      "A filing decision is not clinical approval. Check the originals before use.",
+    ].join("\r\n"),
+  };
+}
+export async function buildZip(
+  reports: Report[],
+  title: string,
+  config?: Config,
+  inspection?: Inspection,
+) {
   const { zipSync } = await import("fflate");
   const { files, ...outcome } = await buildExportFiles(reports, title, config);
+  if (inspection) {
+    const { strToU8 } = await import("fflate");
+    for (const [name, text] of Object.entries(
+      inspectionTables(reports, outcome.inventory, inspection, config),
+    ))
+      files[name] = strToU8(text);
+  }
   return { zip: zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>, ...outcome };
 }
 

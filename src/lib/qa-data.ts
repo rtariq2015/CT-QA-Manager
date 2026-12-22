@@ -527,11 +527,14 @@ function buildCohorts(
   return out;
 }
 
-export function trendRange(cohort: TrendCohort, days: number): TrendPoint[] {
+export type TrendWindow = number | { start: string; end: string };
+export function trendRange(cohort: TrendCohort, days: TrendWindow): TrendPoint[] {
+  if (typeof days !== "number")
+    return cohort.points.filter((p) => p.r.date >= days.start && p.r.date <= days.end);
   const dates = cohort.points.map((p) => p.r.date).filter((d) => validReportTimestamp(d, "00:00"));
   const newest = dates.sort().at(-1);
   if (!newest) return cohort.points;
-  const since = addDays(newest, -days);
+  const since = addDays(newest, 1 - days);
   return cohort.points.filter(
     (p) => p.r.date >= since || !validReportTimestamp(p.r.date, p.r.time),
   );
@@ -566,6 +569,33 @@ export function trendEvidence(cohort: TrendCohort, points = cohort.points) {
   };
 }
 
+/** Descriptive pattern only. No inferred limits and no change to printed status. */
+export function driftWatch(cohort: TrendCohort, points: TrendPoint[]) {
+  const evidence = trendEvidence(cohort, points);
+  if (!evidence.sufficient) return;
+  const recent = evidence.samples.slice(-4);
+  const first = recent[0]!.m,
+    last = recent[3]!.m;
+  if (
+    recent.some(
+      (p) =>
+        isOutOfLimit(p.m) ||
+        p.m.limitSource !== "printed" ||
+        p.m.lower !== last.lower ||
+        p.m.upper !== last.upper,
+    )
+  )
+    return;
+  const direction = last.value > first.value ? 1 : -1;
+  if (!recent.every((p, i) => !i || direction * (p.m.value - recent[i - 1]!.m.value) > 0)) return;
+  if (direction * (last.value - (last.lower + last.upper) / 2) <= 0) return;
+  return {
+    direction: direction > 0 ? "rising" : "falling",
+    values: recent.map((p) => p.m.value),
+    unit: last.unit,
+    limit: direction > 0 ? last.upper : last.lower,
+  };
+}
 export interface TrendWarning {
   scanner: ScannerId;
   metric: MetricId;

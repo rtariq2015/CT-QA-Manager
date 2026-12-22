@@ -402,3 +402,23 @@ it("byte-only verification never fetches, keeps original bytes private and refus
   ).rejects.toMatchObject({ reason: "aborted" });
   expect(network).not.toHaveBeenCalled();
 });
+
+it("keeps inspection history scoped and reports missing copies without exporting notes", async () => {
+  const history = ["selected", "hidden"].map((id) => ({
+    id,
+    previous: undefined,
+    type: "Daily" as const,
+    at: 12345,
+    note: "private-note",
+  }));
+  const out = await buildZip([r("selected")], "Selected", undefined, {
+    history,
+    today: "2026-12-16",
+  });
+  const files = unzipSync(out.zip);
+  const log = strFromU8(files["Filing history.csv"]!);
+  expect(log).toContain("selected");
+  expect(log).not.toMatch(/hidden|private-note/);
+  expect(strFromU8(files["Package completeness.csv"]!)).toContain("2026-12,1,0,1,1,1,1");
+  expect(out.omitted).toBe(1);
+});

@@ -37,7 +37,7 @@ export const Route = createFileRoute("/exports")({
 const sel = "h-10 max-w-full rounded-md border bg-card px-2 text-sm";
 
 function Exports() {
-  const { reports: allReports, config } = useQa();
+  const { reports: allReports, config, history = [], today } = useQa();
   const unit = Route.useSearch().unit;
   const navigate = Route.useNavigate();
   const reports = useMemo(
@@ -110,16 +110,25 @@ function Exports() {
     setYear(String(date.getFullYear()));
     setMonth(String(date.getMonth() + 1).padStart(2, "0"));
   }
-  async function zip() {
+  async function zip(inspection = false) {
     setReceipt("");
     setBusy(true);
     try {
-      const { zip, pdfs, omitted } = await buildZip(list, title, config);
-      download("CTQA-Export.zip", zip, "application/zip");
+      const { zip, pdfs, omitted } = await buildZip(
+        list,
+        title,
+        config,
+        inspection ? { history, today } : undefined,
+      );
+      download(
+        inspection ? "CTQA-Inspection-" + today + ".zip" : "CTQA-Export.zip",
+        zip,
+        "application/zip",
+      );
       const result = pdfs + " verified PDFs included · " + omitted + " omitted";
       log(omitted ? "warning" : "info", "app", "ZIP download requested · " + result);
       setReceipt(
-        "Last ZIP request · " +
+        (inspection ? "Last inspection ZIP request · " : "Last ZIP request · ") +
           title +
           " · " +
           result +
@@ -301,12 +310,25 @@ function Exports() {
           </p>
         )}
       </section>
+      <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+        <div className="min-w-0 flex-1 basis-80">
+          <h2 className="font-semibold">Inspection package</h2>
+          <p className="text-sm text-muted-foreground">
+            Includes the selected PDFs that pass verification, report list, summary, available
+            filing history without notes and PDF completeness by scanner and month. Check the
+            inventory for omissions.
+          </p>
+        </div>
+        <Button disabled={busy || reading || !list.length} onClick={() => void zip(true)}>
+          Download inspection ZIP
+        </Button>
+      </section>
       <div className="grid gap-3 sm:grid-cols-3">
         <ExportCard
           icon={<Download />}
           title="Full package (ZIP)"
           text="Copies of the PDFs in scanner / year / month folders, plus the list and summary."
-          onClick={zip}
+          onClick={() => void zip()}
           disabled={busy || reading || !list.length}
           label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"}
         />

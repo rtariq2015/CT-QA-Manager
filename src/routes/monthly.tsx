@@ -1,5 +1,9 @@
 import { flushSync } from "react-dom";
-import { scheduledDates } from "@/lib/qa-daily-plan";
+import { periodSummary, recurringIssues } from "@/lib/qa-management";
+import { AnnualSummary } from "@/components/qa/AnnualSummary";
+import { desktop } from "@/lib/qa-desktop";
+import { download } from "@/lib/qa-library";
+import { toast } from "sonner";
 import { reportReviewLane } from "@/lib/qa-triage";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
@@ -55,7 +59,14 @@ function monthOptions(today: string, reportMonths: string[]) {
 }
 
 function Monthly() {
-  const { reports: allReports, today, schedule, config } = useQa();
+  const {
+    reports: allReports,
+    today,
+    schedule,
+    config,
+    history = [],
+    failedImports = [],
+  } = useQa();
   const unit = defaultUnit(Route.useSearch().unit, config);
   const selectedUnit = config.units.find((u) => u.id === unit && u.model && !u.provisional);
   const reports = reportsForUnit(allReports, config, selectedUnit?.id, true);
@@ -72,7 +83,8 @@ function Monthly() {
       ),
     [today, currentMonth, reports],
   );
-  const month = monthPick && months.includes(monthPick) ? monthPick : currentMonth;
+  const month = monthPick && monthPick <= currentMonth ? monthPick : currentMonth;
+  const availableMonths = months.includes(month) ? months : [...months, month].sort().reverse();
 
   const coverage = useMemo(
     () => monthlyCoverage(reports, scanner, month),
@@ -114,6 +126,27 @@ function Monthly() {
   const noResult = missing.length - awaiting.size;
 
   const [department, setDepartment] = useState(false);
+  const [saving, setSaving] = useState(false);
+  async function savePdf() {
+    const bridge = desktop();
+    if (!bridge?.monthlyPdf) {
+      printMonth(true);
+      return;
+    }
+    flushSync(() => {
+      setSaving(true);
+      setDepartment(true);
+    });
+    try {
+      const bytes = await bridge.monthlyPdf();
+      download("CTQA-Department-" + month + ".pdf", new Uint8Array(bytes), "application/pdf");
+    } catch {
+      toast.error("PDF could not be prepared. Stay on Monthly and try Print department summary.");
+    } finally {
+      setSaving(false);
+      setDepartment(false);
+    }
+  }
   const printMonth = (all: boolean) => {
     flushSync(() => setDepartment(all));
     try {
@@ -127,28 +160,28 @@ function Monthly() {
     : selectedUnit
       ? [selectedUnit]
       : [];
+  const reviewed = new Set(history.map((entry) => entry.id));
   const summary = printUnits.map((physical) => {
     const s = scannerById(physical.model!);
-    const daysExpected = scheduledDates(month, today, schedule.days, physical);
+
     const mine = reportsForUnit(allReports, config, physical.id, true).filter(
-      (r) => r.scanner === s.id && r.date.startsWith(month),
+      (r) => r.scanner === s.id && r.date.startsWith(month) && r.date <= today,
     );
-    const days = new Set(
-      mine.filter((r) => r.type === "Daily" && daysExpected.has(r.date)).map((r) => r.date),
-    ).size;
+    const row = periodSummary(mine, physical, month, today, schedule.days);
     return {
       s,
       physical,
-      daysExpected,
-      days,
-      cov: monthlyCoverage(mine, s.id, month),
-      waiting: mine.filter((report) => report.needsReview).length,
-      alerts: mine.flatMap((report) => {
-        const alert = reportAlert(report);
-        return alert && alert !== "review"
-          ? [`${report.date} (${report.type}, ${QA_ALERTS[alert].label})`]
-          : [];
-      }),
+      daysExpected: row.expected,
+      days: row.received,
+      cov: row.cov,
+      waiting: row.waiting,
+      alerts: row.alerts.map(
+        (report) =>
+          report.date + " (" + report.type + ", " + QA_ALERTS[reportAlert(report)!].label + ")",
+      ),
+      missingDates: row.missing,
+      repeat: recurringIssues(mine),
+      reviewedCount: mine.filter((r) => reviewed.has(r.id)).length,
     };
   });
   const monthName = new Date(month + "-01T00:00:00Z").toLocaleDateString("en-US", {
@@ -159,13 +192,18 @@ function Monthly() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <section className="hidden print:block">
+      <section className="qa-management hidden print:block">
+        <div className="flex justify-between border-t-4 border-teal-700 py-3 text-xs font-bold uppercase tracking-widest">
+          <span>CT QA Manager · Quality assurance</span>
+          <span>Prepared {today}</span>
+        </div>
         <h1 className="mb-4 text-2xl font-semibold">CT QA monthly summary · {monthName}</h1>
         {department && (
           <p className="mb-4">
             Department · {summary.length} active confirmed scanners · through{" "}
-            {month === currentMonth ? today : "month end"} · Current schedules apply. Check Review
-            for unmatched reports and import issues.
+            {month === currentMonth ? today : "month end"} · Uses saved schedules through the
+            reporting date. Daily counts include flagged reports. Check Review for unmatched reports
+            and import issues. Current import issues across all dates · {failedImports.length}.
           </p>
         )}
         {department && (
@@ -176,53 +214,78 @@ function Monthly() {
                 <th>Scanner</th>
                 <th>Daily days received / scheduled</th>
                 <th>Monthly tests recorded</th>
+                <th>Flagged reports</th>
                 <th>Reports awaiting review</th>
               </tr>
             </thead>
             <tbody>
-              {summary.map(({ physical, daysExpected, days, cov, waiting }) => (
+              {summary.map(({ physical, daysExpected, days, cov, waiting, alerts }) => (
                 <tr key={physical.id} className="border-b break-inside-avoid">
                   <th className="py-2">{unitDisplayName(physical, config.units)}</th>
                   <td>{daysExpected.size ? days + " / " + daysExpected.size : "None scheduled"}</td>
                   <td>
                     {cov.done} / {MONTHLY_CHECKLIST.length}
                   </td>
+                  <td>{alerts.length}</td>
                   <td>{waiting}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        {summary.map(({ s, physical, daysExpected, days, cov, alerts }) => (
-          <div key={physical.id} className="mb-6 break-inside-avoid border-b pb-4">
-            <h2 className="text-lg font-semibold">
-              {unitDisplayName(physical, config.units)} · {physical.id} · {s.model}
-            </h2>
-            <p>
-              Daily reports received: {days} of {daysExpected.size} scheduled days
-            </p>
-            <p>
-              Monthly tests with results: {cov.done} of {MONTHLY_CHECKLIST.length}
-              {cov.missing.length
-                ? ` (no result found: ${cov.missing.map((c) => c.label).join(", ")})`
-                : ""}
-            </p>
-            <p>
-              Latest Monthly tests printed OK: {cov.passed} of {MONTHLY_CHECKLIST.length}
-            </p>
-            {cov.items
-              .filter(({ current }) => current && monthlyResultAlert(current.status))
-              .map(
-                ({ metric, label, current }) =>
-                  current && (
-                    <p key={metric}>
-                      {label} · {MONTHLY_RESULTS[current.status].label} · {current.report.date}
-                    </p>
-                  ),
-              )}
-            <p>Report exception history: {alerts.length === 0 ? "none" : alerts.join(", ")}</p>
-          </div>
-        ))}
+        {summary.map(
+          ({
+            s,
+            physical,
+            daysExpected,
+            days,
+            cov,
+            alerts,
+            repeat,
+            missingDates,
+            reviewedCount,
+            waiting,
+          }) => (
+            <div key={physical.id} className="mb-6 border-b pb-4">
+              <h2 className="text-lg font-semibold">
+                {unitDisplayName(physical, config.units)} · {physical.id} · {s.model}
+              </h2>
+              <p>
+                Daily reports received: {days} of {daysExpected.size} scheduled days
+              </p>
+              <p>
+                Monthly tests with results: {cov.done} of {MONTHLY_CHECKLIST.length}
+                {cov.missing.length
+                  ? ` (no result found: ${cov.missing.map((c) => c.label).join(", ")})`
+                  : ""}
+              </p>
+              <p>
+                Latest Monthly tests printed OK: {cov.passed} of {MONTHLY_CHECKLIST.length}
+              </p>
+              {cov.items
+                .filter(({ current }) => current && monthlyResultAlert(current.status))
+                .map(
+                  ({ metric, label, current }) =>
+                    current && (
+                      <p key={metric}>
+                        {label} · {MONTHLY_RESULTS[current.status].label} · {current.report.date}
+                      </p>
+                    ),
+                )}
+              <p>Missing scheduled Daily dates · {missingDates.join(", ") || "None"}</p>
+              <p>
+                Reports with recorded filing or acknowledgment activity · {reviewedCount} · Awaiting
+                review · {waiting}
+              </p>
+              {repeat.map((g) => (
+                <p key={g.label}>
+                  Repeated flag · {g.label} · {g.count} reports
+                </p>
+              ))}
+              <p>Report exception history: {alerts.length === 0 ? "none" : alerts.join(", ")}</p>
+            </div>
+          ),
+        )}
         <p className="text-sm">
           Filing is not clinical sign-off. Review with the department physicist.
         </p>
@@ -235,20 +298,32 @@ function Monthly() {
         />
         <PageHeader eyebrow={`Due day ${schedule.dueDay}`} title="Monthly checklist">
           <button
-            disabled={!selectedUnit}
+            disabled={saving || !selectedUnit}
             onClick={() => printMonth(false)}
             className="no-print rounded-md border px-4 py-2 text-sm hover:bg-muted"
           >
             Print monthly summary
           </button>
           <button
-            disabled={!config.units.some((u) => !u.retired && u.model && !u.provisional)}
+            disabled={saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)}
             onClick={() => printMonth(true)}
             className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
           >
             Print department summary
           </button>
+          <button
+            disabled={saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)}
+            onClick={() => void savePdf()}
+            className="rounded-md border px-4 py-2 text-sm hover:bg-muted disabled:opacity-50"
+          >
+            {saving
+              ? "Preparing PDF…"
+              : desktop()?.monthlyPdf
+                ? "Download department PDF"
+                : "Save department PDF via Print"}
+          </button>
           <select
+            disabled={saving}
             value={month}
             onChange={(e) => {
               const next = e.target.value;
@@ -257,7 +332,7 @@ function Monthly() {
             className="h-10 rounded-md border bg-card px-3"
             aria-label="Month"
           >
-            {months.map((m) => (
+            {availableMonths.map((m) => (
               <option key={m} value={m}>
                 {new Date(m + "-01T00:00:00Z").toLocaleDateString("en-US", {
                   month: "long",
@@ -268,6 +343,15 @@ function Monthly() {
             ))}
           </select>
         </PageHeader>
+        {selectedUnit && (
+          <AnnualSummary
+            reports={reports}
+            unit={selectedUnit}
+            today={today}
+            month={month}
+            days={schedule.days}
+          />
+        )}
         {!selectedUnit ? (
           <p
             role="status"

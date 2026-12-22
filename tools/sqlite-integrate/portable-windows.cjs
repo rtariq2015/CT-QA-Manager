@@ -252,6 +252,23 @@ async function exercise() {
       const scan = await evaluate("JSON.parse(localStorage.getItem('qa-scan-history')).at(-1)");
       assert.equal(scan.duplicateReads, 1);
       assert.equal(scan.queuedForReview, 0);
+      await evaluate("location.hash='#/monthly'");
+      await until("document.body.innerText.includes('Download department PDF')");
+      await evaluate(`(() => {
+        const original = URL.createObjectURL;
+        URL.createObjectURL = function(blob) {
+          if(blob.type !== 'application/pdf') return original.call(URL,blob);
+          URL.createObjectURL = original;
+          blob.slice(0,5).text().then(header=>document.body.dataset.pdfCheck=header+String(blob.size>1000));
+          return original.call(URL,blob);
+        };
+        document.addEventListener('click',event=>{
+          if(event.target.download?.endsWith('.pdf'))event.preventDefault();
+        },true);
+        [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Download department PDF').click();
+      })()`);
+      await until("document.body.dataset.pdfCheck==='%PDF-true'");
+      console.log("PASS department PDF from packaged Monthly view");
       await evaluate("location.hash='#/settings'");
       const add =
         "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Add scanner')";

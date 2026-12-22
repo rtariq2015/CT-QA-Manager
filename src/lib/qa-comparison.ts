@@ -1,4 +1,10 @@
-import { addDays, trendEvidence, type TrendCohort, type TrendPoint } from "./qa-data";
+import {
+  addDays,
+  trendEvidence,
+  type TrendWindow,
+  type TrendCohort,
+  type TrendPoint,
+} from "./qa-data";
 
 // Reference dates and baselines belong to each scanner. Compare only raw readings.
 function method(p: TrendPoint) {
@@ -21,7 +27,7 @@ function method(p: TrendPoint) {
   ]);
 }
 
-export function comparison(a: TrendCohort, b: TrendCohort, days: number) {
+export function comparison(a: TrendCohort, b: TrendCohort, days: TrendWindow) {
   if (
     !a.comparable ||
     !b.comparable ||
@@ -32,8 +38,8 @@ export function comparison(a: TrendCohort, b: TrendCohort, days: number) {
     return;
   const first = a.points[0];
   if (!first || !b.points.length || method(first) !== method(b.points[0]!)) return;
-  const end = a.points.at(-1)!.r.date;
-  const start = addDays(end, -days);
+  const end = typeof days === "number" ? a.points.at(-1)!.r.date : days.end;
+  const start = typeof days === "number" ? addDays(end, 1 - days) : days.start;
   const series = [a, b].map((c) => c.points.filter((p) => p.r.date >= start && p.r.date <= end));
   if (!series.every((points, i) => trendEvidence(i ? b : a, points).sufficient)) return;
   const [left, right] = series as [TrendPoint[], TrendPoint[]];

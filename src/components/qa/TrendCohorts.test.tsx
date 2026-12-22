@@ -470,7 +470,7 @@ it("limits ranges using the selected cohort dates and keeps a scanner chosen", a
       },
     ],
   });
-  fireEvent.click(screen.getByRole("button", { name: "3 months" }));
+  fireEvent.click(screen.getByRole("button", { name: "90 days" }));
   expect(screen.getByText("4 readings from 4 reports")).toBeInTheDocument();
   chooseScanner(f.b.id);
   expect(screen.getByRole("table")).toHaveTextContent(f.other[0]!.id);
@@ -504,7 +504,7 @@ it("compares separate scanners on shared scales without pooling readings", async
   fireEvent.click(screen.getByText("Compare scanners"));
   fireEvent.change(screen.getByLabelText("Second scanner"), { target: { value: f.b.id } });
   expect(screen.getAllByRole("figure")).toHaveLength(2);
-  expect(screen.getByText(/Shared dates/)).toBeVisible();
+  expect(screen.getByText(/Comparison window/)).toBeVisible();
   expect(screen.getByText("4 readings from 4 reports")).toBeVisible();
 });
 it("does not compare scanners with different printed limits", async () => {
@@ -516,4 +516,14 @@ it("does not compare scanners with different printed limits", async () => {
   fireEvent.change(screen.getByLabelText("Second scanner"), { target: { value: f.b.id } });
   expect(screen.getByText(/No matching series/)).toBeVisible();
   expect(screen.queryByRole("figure")).toBeNull();
+});
+it("restricts readings to custom dates and clears a reversed range", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-02" } });
+  fireEvent.change(screen.getByLabelText("Through"), { target: { value: "2026-11-03" } });
+  expect(screen.getByText("2 readings from 2 reports")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-04" } });
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText(/Choose both dates/)).toBeVisible();
 });

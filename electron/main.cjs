@@ -719,6 +719,20 @@ function savedBackupDestination() {
   return null;
 }
 
+handleAppMessage("ctqa:monthlyPdf", async (event) => {
+  const requester = captureRequester(event);
+  const url = event.senderFrame.url;
+  if (new URL(url).hash.slice(1).split("?")[0] !== "/monthly") throw new Error("Open Monthly first.");
+  const pdf = await event.sender.printToPDF({
+    pageSize: "Letter", printBackground: true,
+    displayHeaderFooter: true, headerTemplate: "<span></span>",
+    footerTemplate: '<div style="width:100%;text-align:center;font-size:9px;color:#475569">CT QA Manager &nbsp; · &nbsp; Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+    margins: { top: 0.45, bottom: 0.65, left: 0.48, right: 0.48 }
+  });
+  requester.check();
+  if (event.senderFrame.url !== url) throw new Error("Page changed during export.");
+  return pdf;
+});
 handleAppMessage("ctqa:programSpace", async () => {
   const { bavail, bsize } = await fs.promises.statfs(programRoot());
   const bytes = bavail * bsize;

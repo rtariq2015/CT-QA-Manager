@@ -466,3 +466,45 @@ describe("monthlyWaiting", () => {
     ).toEqual([]);
   });
 });
+
+it("uses inclusive range boundaries and only flags sustained within-limit movement", async () => {
+  const { driftWatch } = await import("./qa-data");
+  const rows = [5, 6, 7, 8].map((v, i) => rep("2026-11-0" + (i + 1), v));
+  const cohort = trendCohorts(rows, "physical-a", "flash", "noise")[0]!;
+  expect(trendRange(cohort, 3)).toHaveLength(3);
+  expect(trendRange(cohort, { start: "2026-11-02", end: "2026-11-03" })).toHaveLength(2);
+  expect(driftWatch(cohort, cohort.points)).toMatchObject({
+    direction: "rising",
+    values: [5, 6, 7, 8],
+  });
+  expect(driftWatch(cohort, cohort.points.slice(1))).toBeUndefined();
+  const outside = cohort.points.map((p, i) => (i === 3 ? { ...p, m: m(11) } : p));
+  expect(driftWatch(cohort, outside)).toBeUndefined();
+  expect(rows.every((r) => r.printedStatus === "NOT OK")).toBe(true);
+});
+it("counts distinct flagged reports per physical scanner and respects daily schedules", async () => {
+  const { yearSummary } = await import("./qa-management");
+  const section = { label: "Noise", status: "NOT OK" as const, page: 1 };
+  const rows = [1, 2, 3].map((i) =>
+    rep("2026-11-0" + i, 5, { printedSections: [section, section] }),
+  );
+  rows.push(
+    rep("2026-11-04", 5, {
+      identity: { ...rows[0]!.identity!, unitId: "other" },
+      printedSections: [section],
+    }),
+  );
+  const unit = {
+    id: "physical-a",
+    name: "Test",
+    archiveRoot: "Unit-original",
+    model: "flash" as const,
+    dailyPlan: { mode: "every" as const, excluded: ["2026-11-02"] },
+  };
+  const result = yearSummary(rows, unit, "2026", "2026-11-04", "every");
+  expect(result.months).toHaveLength(11);
+  expect(result.months.at(-1)).toMatchObject({ received: 2, missing: ["2026-11-04"] });
+  expect(result.issues).toEqual([
+    { label: "Daily · Noise · NOT OK", count: 3, latest: "2026-11-03" },
+  ]);
+});

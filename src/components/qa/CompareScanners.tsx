@@ -1,12 +1,18 @@
 import { scannerColors } from "@/lib/qa-scanner-colors";
 import { useMemo, useState } from "react";
 import { useQa } from "@/lib/qa-store";
-import { isOutOfLimit, trendCohorts, type TrendCohort } from "@/lib/qa-data";
+import { isOutOfLimit, trendCohorts, type TrendWindow, type TrendCohort } from "@/lib/qa-data";
 import { reportsForUnit } from "@/lib/qa-unit-views";
 import { comparison } from "@/lib/qa-comparison";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 
-export function CompareScanners({ selected, range }: { selected: TrendCohort; range: number }) {
+export function CompareScanners({
+  selected,
+  range,
+}: {
+  selected: TrendCohort;
+  range: TrendWindow;
+}) {
   const { config, reports } = useQa();
   const [peer, setPeer] = useState("");
   const options = config.units.filter(
@@ -57,7 +63,7 @@ export function CompareScanners({ selected, range }: { selected: TrendCohort; ra
       {pair && target && source && (
         <>
           <p className="my-3">
-            Shared dates · {pair.start} – {pair.end} · Vertical scale {pair.low} to {pair.high}{" "}
+            Comparison window · {pair.start} – {pair.end} · Vertical scale {pair.low} to {pair.high}{" "}
             {pair.left[0]!.m.unit}. Dashed lines mark printed limits. References are shown
             separately.
           </p>

@@ -171,6 +171,7 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   }>;
   openLibrary(): Promise<{ ok: boolean; path: string; error?: string }>;
   recoverLibrary?(): Promise<{ target: string; backup: string; reports: number } | null>;
+  monthlyPdf?(): Promise<Uint8Array>;
   programSpace?(): Promise<number | null>;
   backupDestination(): Promise<string | null>;
   chooseBackupDestination(): Promise<string | null>;

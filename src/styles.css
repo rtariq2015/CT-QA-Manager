@@ -196,3 +196,12 @@
 .app-bar:has(+ main [data-today]) > div:has(> ul:only-child):not(:has(li:not([data-access="reachable"]))) {
   display: none;
 }
+
+@media print {
+  .qa-management { color: #172e38; font: 10pt/1.5 Arial, sans-serif; overflow-wrap: anywhere; }
+  .qa-management h2 { color: #115e59; break-after: avoid; margin-bottom: 5pt; }
+  .qa-management th, .qa-management td { padding: 5pt; vertical-align: top; }
+  .qa-management thead { background: #daf3ef; display: table-header-group; }
+  .qa-management tbody tr:nth-child(even) { background: #f0f7f7; }
+  .qa-management p { orphans: 3; widows: 3; }
+}

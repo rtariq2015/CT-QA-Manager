@@ -1,3 +1,4 @@
+import { driftWatch } from "@/lib/qa-data";
 import { CompareScanners } from "@/components/qa/CompareScanners";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit, defaultUnit } from "@/lib/qa-unit-views";
@@ -58,9 +59,12 @@ export const Route = createFileRoute("/trends")({
 });
 
 const RANGES = [
-  { l: "3 months", d: 90 },
+  { l: "7 days", d: 7 },
+  { l: "30 days", d: 30 },
+  { l: "90 days", d: 90 },
   { l: "1 year", d: 365 },
   { l: "2 years", d: 730 },
+  { l: "Custom", d: 0 },
 ];
 
 function Trends() {
@@ -76,6 +80,8 @@ function Trends() {
   const metric = search.metric ?? "noise";
   const linked = useLocation({ select: ({ state }) => state });
   const [range, setRange] = useState(365);
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
   const [picked, setPicked] = useState<{
     reportId: string;
     page: number;
@@ -110,7 +116,10 @@ function Trends() {
       : fromHistory.length === 1
         ? fromHistory[0]
         : undefined;
-  const points = selected ? trendRange(selected, range) : [];
+  const valid = range > 0 || Boolean(start && end && start <= end);
+  const windowRange = useMemo(() => range || { start, end }, [range, start, end]);
+  const points = selected && valid ? trendRange(selected, windowRange) : [];
+  const watch = selected ? driftWatch(selected, points) : undefined;
   const evidence = selected ? trendEvidence(selected, points) : undefined;
   const chartPoints = points.map((p) => ({ ...p.m, date: p.r.date }));
   const pickedPoint =
@@ -139,7 +148,7 @@ function Trends() {
     previous && last && previous.m.unit === last.unit ? last.value - previous.m.value : undefined;
   const out = points.filter((p) => isOutOfLimit(p.m));
   const [limited, setLimited] = useState<string>();
-  const tableScope = JSON.stringify([scope, selected?.id, selected?.episode, range]);
+  const tableScope = JSON.stringify([scope, selected?.id, selected?.episode, windowRange]);
   const onlyOut = limited === tableScope && out.length > 0;
   const choose = (next: TrendSearch) => {
     setChoice(undefined);
@@ -160,7 +169,7 @@ function Trends() {
         }}
       />
       <PageHeader eyebrow={`Trends · ${info.frequency}`} title={info.label}>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {RANGES.map((x) => (
             <Button
               variant="outline"
@@ -180,6 +189,41 @@ function Trends() {
           ))}
         </div>
       </PageHeader>
+      {range === 0 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+          <label>
+            From{" "}
+            <input
+              type="date"
+              className="rounded border bg-card p-2"
+              value={start}
+              onChange={(e) => {
+                setStart(e.target.value);
+                setPicked(null);
+              }}
+            />
+          </label>
+          <label>
+            Through{" "}
+            <input
+              type="date"
+              className="rounded border bg-card p-2"
+              value={end}
+              onChange={(e) => {
+                setEnd(e.target.value);
+                setPicked(null);
+              }}
+            />
+          </label>
+          {!valid && (
+            <span role="status">Choose both dates with the start on or before the end.</span>
+          )}
+        </div>
+      ) : (
+        <p className="mb-3 text-xs text-muted-foreground">
+          Ranges end on the latest reading in the selected series.
+        </p>
+      )}
 
       <section className="min-w-0 space-y-4">
         <div className="grid gap-2 sm:grid-cols-[minmax(8rem,1fr)_minmax(10rem,2fr)]">
@@ -228,7 +272,10 @@ function Trends() {
                 : "Choose a scanner to see its trends."}
           </p>
         )}
-        {selected && (
+        {selected && valid && !points.length && (
+          <p role="status">No readings in this date range.</p>
+        )}
+        {selected && points.length > 0 && (
           <>
             <div className="rounded-lg border bg-muted/40 p-3 text-sm">
               <p className="font-semibold">{selected.label}</p>
@@ -259,7 +306,24 @@ function Trends() {
                 ). Check printed limits and the original reports before interpreting a change.
               </p>
             )}
-            <CompareScanners key={tableScope} selected={selected} range={range} />
+            {watch && (
+              <div className="rounded-lg border border-warn/60 bg-card p-3 text-sm">
+                <strong>Trend watch · {watch.direction}</strong>
+                <p>
+                  Four consecutive comparable reports moved toward the{" "}
+                  {watch.direction === "rising" ? "upper" : "lower"} printed limit of {watch.limit}{" "}
+                  {watch.unit}.
+                </p>
+                <p className="font-mono">
+                  {watch.values.join(" → ")} {watch.unit}
+                </p>
+                <p>
+                  All four readings are within their printed limits. This pattern does not change
+                  the report results.
+                </p>
+              </div>
+            )}
+            <CompareScanners key={tableScope} selected={selected} range={windowRange} />
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
               <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />
