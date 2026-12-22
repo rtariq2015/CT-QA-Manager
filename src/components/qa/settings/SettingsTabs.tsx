@@ -147,9 +147,9 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
           <section className="mb-4 rounded-lg border bg-card p-4">
             <h2 className="mb-1 font-medium">Windows updates</h2>
             <p className="mb-3 text-sm text-muted-foreground">
-              Keep 5.9.15 closed and backed up. Extract the full 6.0 ZIP into a new folder.
-              Under Backup &amp; recovery, choose Migrate or restore a copy. Keep the converted
-              QA Library and QA State together in a fresh, unopened copy of the program.
+              Keep 5.9.15 closed and backed up. Extract the full 6.0 ZIP into a new folder. Under
+              Backup &amp; recovery, choose Migrate or restore a copy. Keep the converted QA Library
+              and QA State together in a fresh, unopened copy of the program.
             </p>
             <Button variant="outline" asChild>
               <a
