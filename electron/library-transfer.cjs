@@ -234,9 +234,14 @@ async function inspect(root, schema, meta, kind) {
     if (entry.previous === undefined) chain.delete(entry.id);
     else chain.set(entry.id, entry.previous);
   }
+  // Operator decisions are saved before the PDF. A failed first import can
+  // leave a pending, content-scoped v2 decision. Preserve it in settings only.
+  // Unit and model are validated above. Completed records still require PDFs.
+  for (const id of Object.keys(config.assignments)) {
+    requireValid(ids.has(id) || /^report-v2-[a-f0-9]{64}$/.test(id), "DANGLING");
+  }
   for (const id of [
     ...Object.keys(filings),
-    ...Object.keys(config.assignments),
     ...meta.entries.flatMap((e) => e.report.contentVariantOf ?? []),
   ])
     requireValid(ids.has(id), "DANGLING");

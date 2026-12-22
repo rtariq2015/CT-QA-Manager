@@ -32,15 +32,17 @@ app
     } else if (phase === "read") {
       if (process.env.CTQA_FIXTURE) return 4;
       const saved = store.connection(source);
-      if (saved.status !== "saved" || saved.root !== root) return 5;
+      if (saved.status !== "saved") return 105;
+      if (saved.root !== root) return 106;
+      fs.writeFileSync(path.join(dir, "decrypted"), "ok");
       const result = await createNetUse(execFile)(root, saved.login);
-      if (result !== "ok") return result.nativeCode || 6;
+      if (result !== "ok") return 10000 + (result.nativeCode || 0);
       if (fs.readFileSync(path.join(root, "fixture.txt"), "utf8").trim() !== id) return 7;
       store.forget(source);
     } else if (phase !== "forgotten" || store.connection(source).login) return 8;
     return 0;
   })
   .then(
-    (code) => app.exit(code),
+    (code) => (code ? app.exit(code) : app.quit()),
     () => app.exit(9),
   );

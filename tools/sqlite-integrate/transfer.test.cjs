@@ -20,7 +20,7 @@ const manifest = (root) =>
     .sort()
     .filter((n) => fs.lstatSync(path.join(root, n)).isFile())
     .map((n) => [n, hash(fs.readFileSync(path.join(root, n)))]);
-async function fixture(t, sources = []) {
+async function fixture(t, sources = [], pending, filed = false) {
   const schema = await import("../../electron/unit-schema.mjs");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ctqa-transfer-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -32,7 +32,15 @@ async function fixture(t, sources = []) {
   const config = schema.validateConfig({
     ...seed.snapshot.config,
     sources,
-    assignments: {},
+    assignments: pending
+      ? {
+          [pending]: {
+            basis: "operator",
+            unitId: seed.snapshot.config.units[0].id,
+            model: seed.snapshot.config.units[0].model,
+          },
+        }
+      : {},
     identifierMappings: [],
   });
   const native = schema.toSettingsJson(config);
@@ -47,7 +55,10 @@ async function fixture(t, sources = []) {
   );
   const values = {
     "qa-settings": JSON.stringify(config),
-    "qa-filings": JSON.stringify({ [report.id]: "Other" }),
+    "qa-filings": JSON.stringify({
+      [report.id]: "Other",
+      ...(filed ? { [pending]: "Monthly" } : {}),
+    }),
     "qa-filing-history-v1": JSON.stringify({
       version: 1,
       coverage: "available-since-upgrade",
@@ -279,5 +290,39 @@ test("first launch detects an incomplete or damaged copy, then accepts the compl
     assert.deepEqual(store.state.read().values, f.doc.values);
   } finally {
     store.close();
+  }
+});
+
+test("interrupted scanner choice survives backup and restore without inventing a PDF", async (t) => {
+  const pending = "report-v2-" + hash("synthetic pending decision");
+  const { source, dest, schema, open, doc } = await fixture(t, [], pending);
+  const converted = await recover(source, dest, schema);
+  const store = open(converted.target);
+  let copy;
+  try {
+    copy = await backup(converted.target, dest, schema, store);
+  } finally {
+    store.close();
+  }
+  const restored = await recover(copy, dest, schema);
+  assert.equal(restored.reports, 1);
+  const check = open(restored.target);
+  try {
+    assert.deepEqual(check.state.read().values, doc.values);
+    assert.equal(
+      schema.fromSettingsJson(check.native.read()).assignments[pending].basis,
+      "operator",
+    );
+  } finally {
+    check.close();
+  }
+});
+test("a completed filing without a PDF or an arbitrary missing report ID still blocks transfer", async (t) => {
+  for (const [pending, filed] of [
+    ["report-v2-" + hash("missing"), true],
+    ["invalid-id", false],
+  ]) {
+    const { source, dest, schema } = await fixture(t, [], pending, filed);
+    await assert.rejects(backup(source, dest, schema), /DANGLING/);
   }
 });

@@ -147,8 +147,9 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
           <section className="mb-4 rounded-lg border bg-card p-4">
             <h2 className="mb-1 font-medium">Windows updates</h2>
             <p className="mb-3 text-sm text-muted-foreground">
-              Close the app, extract the smaller Update ZIP, then open Apply-Update.cmd and select
-              the program folder.
+              Keep 5.9.15 closed and backed up. Extract the full 6.0 ZIP into a new folder.
+              Under Backup &amp; recovery, choose Migrate or restore a copy. Keep the converted
+              QA Library and QA State together in a fresh, unopened copy of the program.
             </p>
             <Button variant="outline" asChild>
               <a
@@ -164,8 +165,9 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
       </TabsContent>
       <TabsContent value="advanced">
         <p className="mt-3 text-sm text-muted-foreground">
-          Windows saves Settings.json next to the program. Copy that file beside the executable
-          before launching, or import it here. Passwords stay encrypted on this PC.
+          Use Import Settings.json here to load an exported settings file. Keep it outside the
+          program folder. For reports and filing history, use Backup &amp; recovery. Saved passwords
+          stay encrypted on this PC.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="outline" onClick={exportJson}>
