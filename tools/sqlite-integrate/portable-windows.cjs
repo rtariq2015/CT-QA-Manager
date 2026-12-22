@@ -139,10 +139,21 @@ function verify() {
     }
     if (!filed) {
       const occurrences = rows.get(ref.files[0].id).occurrences;
-      assert.deepEqual(occurrences.map((o) => o.relativePath).sort(), [
-        "Duplicate_Test.pdf.pdf",
-        "Synthetic-QA.pdf",
-      ]);
+      // A verified letter change creates a new binding revision. Keep evidence
+      // of both paths under the same report, exactly once per file per revision.
+      const moved = param === "refreshed" && path.dirname(ref.samples) !== base;
+      const revisions = moved ? [1, 2] : [1];
+      assert.equal(occurrences.length, revisions.length * 2);
+      for (const o of occurrences) {
+        assert.equal(o.sourceId, seed.snapshot.config.sources[0].id);
+        assert.equal(o.unitId, ref.units[0].id);
+      }
+      for (const revision of revisions) {
+        assert.deepEqual(
+          occurrences.filter((o) => o.bindingRevision === revision).map((o) => o.relativePath).sort(),
+          ["Duplicate_Test.pdf.pdf", "Synthetic-QA.pdf"],
+        );
+      }
       console.log(
         "Verified both renamed source files retained under the single original report ID",
       );
