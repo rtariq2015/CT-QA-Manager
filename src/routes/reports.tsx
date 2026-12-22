@@ -1,6 +1,6 @@
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
-import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
+import { defaultUnit, modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { pdfReadErrorCode } from "@/lib/qa-read-error";
 import { filingLabel, reportReviewLane } from "@/lib/qa-triage";
 import { startScan } from "@/lib/qa-scan-log";
@@ -8,6 +8,9 @@ import { tidyFileName } from "@/lib/qa-library";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import {
   AlertCircle,
+  Check,
+  CircleHelp,
+  Minus,
   CalendarDays,
   List,
   Search,
@@ -85,15 +88,25 @@ const ROW = 52;
 
 function Reports() {
   const { reports: allReports, today, config, settingsReady } = useQa();
-  const unit = Route.useSearch().unit;
-  const reports = reportsForUnit(allReports, config, unit);
+  const requested = Route.useSearch().unit;
   const [importUnit, setImportUnit] = useState("");
   const { scanner: model, type, date, month, result: resultFilter, view } = Route.useSearch();
-  const scanner = modelFilter(unit, model);
-  const showCalendar =
-    (view ?? (date || type || resultFilter || !unit ? "list" : "calendar")) === "calendar";
   const navigate = Route.useNavigate();
   const linkedId = useLocation({ select: ({ state }) => state.qaReportId });
+  // A calendar always belongs to one physical scanner. Keep links to filtered lists intact.
+  const calendarUnit = defaultUnit(requested, config);
+  const showCalendar =
+    (view === "calendar" && requested !== "legacy") ||
+    (!view &&
+      !date &&
+      !type &&
+      !resultFilter &&
+      !linkedId &&
+      requested !== "legacy" &&
+      !!calendarUnit);
+  const unit = showCalendar ? calendarUnit : requested;
+  const scanner = modelFilter(unit, model);
+  const reports = reportsForUnit(allReports, config, unit);
   const linkedPage = useLocation({ select: ({ state }) => state.qaReportPage });
   const [openedId, setOpenedId] = useState<string>();
   const reportId = openedId ?? linkedId;
@@ -159,16 +172,18 @@ function Reports() {
 
   const rows = useMemo(
     () =>
-      reports.filter(
-        (r) =>
-          (!scanner || r.scanner === scanner) &&
-          (!type || r.type === type) &&
-          (!date || r.date === date) &&
-          (!month || r.date.startsWith(month)) &&
-          matchesResult(r, resultFilter) &&
-          (!dq || searchText(r).includes(dq)),
-      ),
-    [reports, scanner, type, date, month, dq, resultFilter],
+      showCalendar
+        ? []
+        : reports.filter(
+            (r) =>
+              (!scanner || r.scanner === scanner) &&
+              (!type || r.type === type) &&
+              (!date || r.date === date) &&
+              (!month || r.date.startsWith(month)) &&
+              matchesResult(r, resultFilter) &&
+              (!dq || searchText(r).includes(dq)),
+          ),
+    [showCalendar, reports, scanner, type, date, month, dq, resultFilter],
   );
 
   const box = useRef<HTMLDivElement>(null);
@@ -220,7 +235,12 @@ function Reports() {
           box.current?.scrollTo(0, 0);
           setOpenedId(undefined);
           void navigate({
-            search: (current) => ({ ...current, unit, scanner: undefined }),
+            search: (current) => ({
+              ...current,
+              unit,
+              scanner: undefined,
+              view: !unit || unit === "legacy" ? "list" : current.view,
+            }),
             state: {},
           });
         }}
@@ -260,7 +280,7 @@ function Reports() {
               setQ(e.target.value);
               setScrollTop(0);
               box.current?.scrollTo(0, 0);
-              if (showCalendar && e.target.value.trim()) setFilters({ view: "list" });
+              if (showCalendar && e.target.value.trim()) setFilters({ view: "list", unit });
             }}
             placeholder="Search name, date, test, or result…"
             className="h-11 w-full rounded-md border bg-card pl-9 pr-3 outline-none focus:ring-2 focus:ring-ring"
@@ -272,7 +292,8 @@ function Reports() {
             size="sm"
             variant={showCalendar ? "secondary" : "ghost"}
             aria-pressed={showCalendar}
-            onClick={() => setFilters({ view: "calendar" })}
+            disabled={!calendarUnit || calendarUnit === "legacy"}
+            onClick={() => setFilters({ view: "calendar", unit: calendarUnit, scanner: undefined })}
           >
             <CalendarDays />
             Calendar
@@ -281,7 +302,7 @@ function Reports() {
             size="sm"
             variant={showCalendar ? "ghost" : "secondary"}
             aria-pressed={!showCalendar}
-            onClick={() => setFilters({ view: "list" })}
+            onClick={() => setFilters({ view: "list", unit })}
           >
             <List />
             List
@@ -296,6 +317,7 @@ function Reports() {
             </p>
           )}
           <Calendar
+            key={unit}
             reports={unit && unit !== "legacy" ? reports : []}
             scanner={config.units.find((u) => u.id === unit)?.model ?? scanner ?? "flash"}
             month={month ?? date?.slice(0, 7) ?? today.slice(0, 7)}
@@ -457,12 +479,20 @@ const monthLabel = (month: string) =>
     timeZone: "UTC",
   });
 
+const dailySymbols = { ok: Check, bad: X, warn: CircleHelp, miss: Minus, muted: null };
+const dailyKey = [
+  ["ok", "Daily OK", "The report says OK."],
+  ["bad", "Daily flagged", "NOT OK or outside printed limits."],
+  ["warn", "Daily needs review", "Check the original PDF."],
+  ["miss", "Daily missing", "No Daily report for a scheduled day."],
+] as const;
+
 const dayTone = {
   ok: "border-ok/40 bg-ok/15 hover:bg-ok/25",
   bad: "border-destructive/50 bg-destructive/15 hover:bg-destructive/25",
   warn: "border-warn/50 bg-warn/15 hover:bg-warn/25",
   miss: "border-dashed border-warn",
-  muted: "border-transparent text-muted-foreground/50",
+  muted: "border-transparent text-muted-foreground",
 };
 
 function matchesResult(report: Report, filter: ReportSearch["result"]) {
@@ -606,9 +636,12 @@ function Calendar({
           const future = d > today;
           const expected = !future && d >= firstSeen && isScheduledQaDay(d, schedule.days);
           const state = latestDaily?.result.tone ?? (expected ? "miss" : "muted");
+          const DailyIcon = dailySymbols[state];
           const dailyLabel = latestDaily
             ? `Latest Daily · ${latestDaily.result.label}`
-            : "No Daily report";
+            : expected
+              ? "Scheduled Daily missing"
+              : "No Daily report";
           const otherLabel =
             otherAlert && alert
               ? `Other report alert · ${otherAlert.report.type} · ${alert.label}`
@@ -639,19 +672,20 @@ function Calendar({
                 d === today && "font-bold",
               )}
             >
+              {DailyIcon && <DailyIcon aria-hidden className="absolute left-1 top-1 size-4" />}
               {Number(d.slice(8))}
               {alert && (
                 <AlertCircle
                   className={cn(
-                    "absolute right-1 top-1 size-3",
+                    "absolute right-1 top-1 size-4",
                     alert.tone === "bad" ? "text-destructive" : "text-warn",
                   )}
                   aria-hidden
                 />
               )}
               <span className="absolute bottom-1 flex gap-1" aria-hidden>
-                {monthly && <span className="size-1.5 rounded-full bg-primary" />}
-                {other && <span className="size-1.5 rounded-full border border-current" />}
+                {monthly && <span className="size-2.5 rounded-full bg-primary" />}
+                {other && <span className="size-2.5 rounded-full border-2 border-current" />}
               </span>
             </Button>
           );
@@ -714,40 +748,56 @@ function Calendar({
           </div>
         )}
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs text-muted-foreground">
-        <ul className="flex flex-wrap gap-x-4 gap-y-2" aria-label="Calendar legend">
-          <li className="flex items-center gap-1.5">
-            <span className={cn("size-3 rounded-sm border", dayTone.ok)} aria-hidden />
-            Daily OK
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span className={cn("size-3 rounded-sm border", dayTone.bad)} aria-hidden />
-            Daily flagged
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span className={cn("size-3 rounded-sm border", dayTone.warn)} aria-hidden />
-            Daily needs review
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span className={cn("size-3 rounded-sm border", dayTone.miss)} aria-hidden />
-            Daily missing
-          </li>
-          <li className="flex items-center gap-1.5">
-            <AlertCircle className="size-3 text-destructive" aria-hidden />
-            Alert on another report
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span className="size-1.5 rounded-full bg-primary" aria-hidden />
-            Monthly report
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span className="size-1.5 rounded-full border border-current" aria-hidden />
-            Other report
-          </li>
-        </ul>
-        <p>
-          Daily reports received on {got} of {counted.length} scheduled days
+      <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-foreground">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-base font-semibold">Calendar key</h3>
+          <p>
+            Daily reports received on{" "}
+            <strong>
+              {got} of {counted.length}
+            </strong>{" "}
+            scheduled days
+          </p>
+        </div>
+        <p className="mt-1">
+          Select a date to see its reports. The color and top-left symbol show the latest Daily
+          result.
         </p>
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Calendar legend">
+          {dailyKey.map(([tone, label, detail]) => {
+            const Icon = dailySymbols[tone];
+            return (
+              <li key={tone} className="flex items-start gap-2 rounded-md border bg-card p-2">
+                <span
+                  className={cn(
+                    "grid size-8 shrink-0 place-items-center rounded-md border-2",
+                    dayTone[tone],
+                  )}
+                >
+                  <Icon aria-hidden className="size-5" />
+                </span>
+                <div>
+                  <strong className="block">{label}</strong>
+                  {detail}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 font-medium">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="size-5 text-destructive" aria-hidden />
+            Alert on another report
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="size-3 rounded-full bg-primary" aria-hidden />
+            Monthly report
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="size-3 rounded-full border-2 border-current" aria-hidden />
+            Other report
+          </span>
+        </div>
       </div>
     </section>
   );

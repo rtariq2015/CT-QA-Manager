@@ -284,7 +284,8 @@ it("J/K navigate only the focused Review; unrelated keys and outside focus remai
   const h = await mount(),
     area = region(),
     first = current();
-  focus(area);
+  fireEvent.click(screen.getByRole("button", { name: "Use keyboard shortcuts" }));
+  expect(area).toHaveFocus();
   expect((await key(area, "j")).event.defaultPrevented).toBe(true);
   expect(current()).not.toBe(first);
   expect((await key(area, "k")).event.defaultPrevented).toBe(true);

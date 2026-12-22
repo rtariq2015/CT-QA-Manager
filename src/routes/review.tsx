@@ -424,6 +424,13 @@ function Review() {
         {scannerPicker}
         <PageHeader eyebrow="Review" title="Import issues" />
         <div className="mb-4">{selection}</div>
+        <aside aria-label="Import help" className="mb-4 rounded-lg border bg-muted/40 p-3 text-sm">
+          <h2 className="font-semibold">Check why a file could not be imported</h2>
+          Choose a file and read the message under its name. Check the original PDF and scanner
+          folder. After correcting a folder issue, go to <strong>Folders → Refresh now</strong>.
+          Marking an issue reviewed only clears the warning. It does not repair the file. Filing
+          shortcuts are off here.
+        </aside>
         <FailedImports failures={failedImports} />
       </div>
     );
@@ -495,6 +502,64 @@ function Review() {
         {selection}
         {filter}
       </div>
+      <aside
+        aria-label="Review help"
+        className="mb-4 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm leading-relaxed"
+      >
+        <h2 className="font-semibold">
+          {active === "exceptions"
+            ? "Check the flagged result"
+            : "Choose where to file this report"}
+        </h2>
+        <p>
+          Select a report in the queue and compare it with the original PDF.{" "}
+          {current.autoFiled ? (
+            <>
+              If the category is correct, click <strong>Acknowledge</strong> after review. Otherwise
+              use <strong>Change filing</strong>.
+            </>
+          ) : (
+            <>
+              Click <strong>File as</strong> and choose Daily, Monthly or Other. If unsure, leave it
+              in the queue and ask your QA lead.
+            </>
+          )}{" "}
+          {active === "exceptions" && "Follow your site’s procedure for flagged results. "}
+          Filing keeps the printed result unchanged.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => reviewRegion.current?.focus({ preventScroll: true })}
+          >
+            Use keyboard shortcuts
+          </Button>
+          <span>
+            <Kbd>J</Kbd> Next
+          </span>
+          <span>
+            <Kbd>K</Kbd> Previous
+          </span>
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <strong>File immediately</strong>
+            {CHOICES.map(({ type, key }) => (
+              <span key={type}>
+                <Kbd>{key}</Kbd> {type}
+              </span>
+            ))}
+          </span>
+          {lastFiling && (
+            <span>
+              <Kbd>Z</Kbd> {lastFiling.batchId ? "Undo last group" : "Undo last filing"}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-muted-foreground">
+          Click Use keyboard shortcuts, then press one letter. Click it again after using a menu,
+          button or PDF.
+        </p>
+      </aside>
       <div className="grid items-start gap-3 min-[900px]:grid-cols-[minmax(9.5rem,11rem)_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)]">
         <section className="hidden overflow-hidden rounded-lg border bg-card min-[900px]:sticky min-[900px]:top-20 min-[900px]:block">
           <h2 className="border-b px-3 py-2 text-sm font-semibold">

@@ -8,6 +8,13 @@ import { parseSiemensPages } from "@/lib/qa-parser";
 import { trendCohorts, trendWarnings, type Report } from "@/lib/qa-data";
 import { pauseImports } from "@/lib/qa-import-gate";
 import { _reset } from "@/lib/qa-logger";
+const scannerButtons = () => within(screen.getByRole("group", { name: "Scanner" }));
+const chooseScanner = (id: string) =>
+  fireEvent.click(
+    scannerButtons()
+      .getAllByRole<HTMLButtonElement>("button")
+      .find((b) => b.value === id)!,
+  );
 const router = vi.hoisted(() => ({
   search: {} as { unit?: string; scanner?: string; metric?: string },
   state: {} as { qaTrendCohort?: string; qaTrendEpisode?: string; qaTrendContext?: string },
@@ -222,7 +229,7 @@ it("charts four real parsed report acquisitions, exposes raw exceptions and pres
     lower: 0,
     upper: 10,
   });
-  expect(screen.getByRole("combobox", { name: "Scanner" })).toHaveValue(f.a.id);
+  expect(scannerButtons().getByRole("button", { pressed: true })).toHaveValue(f.a.id);
   fireEvent.click(within(table).getByRole("button", { name: `Open ${f.raw[0]!.id} reading 1` }));
   fireEvent.click(screen.getByRole("button", { name: "View PDF" }));
   expect(document.querySelector("iframe")).toBeInTheDocument();
@@ -280,7 +287,7 @@ it("Today warning navigates to the exact derived episode and physical scanner", 
   );
   await screen.findByText("4 readings from 4 reports");
   expect(pick().value).toBe(JSON.stringify([warning.cohort, warning.episode]));
-  expect(screen.getByRole("combobox", { name: "Scanner" })).toHaveValue(f.a.id);
+  expect(scannerButtons().getByRole("button", { pressed: true })).toHaveValue(f.a.id);
   expect(screen.getByRole("table")).not.toHaveTextContent(f.other[0]!.id);
 });
 it.each(["Other", "Monthly"] as const)(
@@ -353,9 +360,7 @@ it("removes a displayed source when the existing assignment UI moves the report 
   expect(f.qa.config.units.find((u) => u.id === f.a.id)?.archiveRoot).toBe(f.a.archiveRoot);
   expect(f.qa.config.units.find((u) => u.id === f.b.id)?.archiveRoot).toBe(f.b.archiveRoot);
   expect(localStorage.getItem("qa-filings")).toBe(f.stored);
-  fireEvent.change(screen.getByRole("combobox", { name: "Scanner" }), {
-    target: { value: f.b.id },
-  });
+  chooseScanner(f.b.id);
   expect(screen.getByRole("table", { name: "Original trend readings" })).toHaveTextContent(
     original.id,
   );
@@ -420,9 +425,7 @@ it("honors a new exact history link after a manual selection and hides stale sou
   expect(document.querySelector("iframe")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: `Open ${f.raw[0]!.id} reading 1` }));
   // The same report preview component may retain its explicit PDF view, but it must never cross scopes.
-  fireEvent.change(screen.getByRole("combobox", { name: "Scanner" }), {
-    target: { value: f.b.id },
-  });
+  chooseScanner(f.b.id);
   expect(document.querySelector("iframe")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: `Open ${f.raw[0]!.id} reading 1` })).toBeNull();
   expect(localStorage.getItem("qa-filings")).toBe(f.stored);
@@ -460,16 +463,11 @@ it("limits ranges using the selected cohort dates and keeps a scanner chosen", a
   });
   fireEvent.click(screen.getByRole("button", { name: "3 months" }));
   expect(screen.getByText("4 readings from 4 reports")).toBeInTheDocument();
-  const switchUnit = (value: string) =>
-    fireEvent.change(screen.getByRole("combobox", { name: "Scanner" }), {
-      target: { value },
-    });
-  switchUnit(f.b.id);
+  chooseScanner(f.b.id);
   expect(screen.getByRole("table")).toHaveTextContent(f.other[0]!.id);
   expect(screen.getByRole("table")).not.toHaveTextContent(f.raw[0]!.id);
   // A chosen scanner cannot be cleared back to "no scanner".
-  const choice = screen.getByRole<HTMLSelectElement>("combobox", { name: "Scanner" });
-  expect([...choice.options].map((o) => o.value)).not.toContain("");
+  expect(scannerButtons().queryByRole("button", { name: "All scanners" })).toBeNull();
 });
 it("does not show a Today four-report warning for only two reports with routine/reference pairs", async () => {
   const f = await mount({

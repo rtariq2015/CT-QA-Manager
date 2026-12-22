@@ -107,7 +107,9 @@ it("shows a checklist for the chosen or first scanner, and its links keep that s
   state.search = {};
   render(<Component />);
   const first = state.config.units[0]!.id;
-  expect(screen.getByRole("combobox", { name: "Scanner" })).toHaveValue(first);
+  expect(
+    screen.getByRole("group", { name: "Scanner" }).querySelector("[aria-pressed=true]"),
+  ).toHaveValue(first);
   for (const href of screen.getAllByRole("link").map((link) => link.getAttribute("href")!))
     expect(href).toContain(`"unit":"${first}"`);
   cleanup();

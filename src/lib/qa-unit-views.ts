@@ -57,11 +57,17 @@ export function reportsForUnit(
   if (!unit) return requireUnit ? none : reports;
   if (unit === "legacy" ? requireUnit : !config.units?.some((u) => u.id === unit)) return none;
   let known = scoped.get(reports);
-  if (known?.config !== config) scoped.set(reports, (known = { config, units: new Map() }));
-  let list = known.units.get(unit);
-  if (!list) {
-    const scope = unit === "legacy" ? undefined : unit;
-    known.units.set(unit, (list = reports.filter((r) => unitScope(r, config) === scope)));
+  if (known?.config !== config) {
+    // Resolve each physical identity once for the entire set of scanner tabs.
+    const units = new Map<string, Report[]>();
+    for (const report of reports) {
+      const key = unitScope(report, config) ?? "legacy";
+      const group = units.get(key);
+      if (group) group.push(report);
+      else units.set(key, [report]);
+    }
+    known = { config, units };
+    scoped.set(reports, known);
   }
-  return list;
+  return known.units.get(unit) ?? none;
 }

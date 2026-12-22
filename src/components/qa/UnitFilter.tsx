@@ -14,40 +14,44 @@ export function UnitFilter({
   counts?: Record<string, number>;
 }) {
   const { config } = useQa();
-  const count = (id: string) => (counts ? ` (${counts[id] ?? 0})` : "");
-  const total = Object.values(counts ?? {}).reduce((sum, value) => sum + value, 0);
+  const total = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
   const invalid = value && value !== "legacy" && !config.units.some((u) => u.id === value);
-  return (
-    <label className="mb-3 inline-flex max-w-full flex-wrap items-center gap-2 text-sm">
-      Scanner
-      <select
-        aria-label="Scanner"
-        className="h-10 min-w-0 max-w-full rounded border bg-card px-2"
-        value={value ?? ""}
-        onChange={(e) => onChange(e.target.value || undefined)}
+  function choice(id: string, label: string, title?: string) {
+    const selected = (value ?? "") === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        value={id}
+        aria-pressed={selected}
+        title={title}
+        onClick={() => {
+          if (!selected) onChange(id || undefined);
+        }}
+        className={`inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+          selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"
+        }`}
       >
-        {(!required || !value) && (
-          <option value="">
-            {required ? "Choose a scanner" : "All scanners"}
-            {counts ? ` (${total})` : ""}
-          </option>
+        <span className="break-words min-w-0">{label}</span>
+        {counts && (
+          <span className="rounded bg-foreground/10 px-1.5 text-xs tabular-nums">
+            {id ? (counts[id] ?? 0) : total}
+          </span>
         )}
-        {required && value === "legacy" && (
-          <option value="legacy" disabled>
-            Choose a scanner for this view
-          </option>
-        )}
-        {!required && <option value="legacy">Not matched to a scanner{count("legacy")}</option>}
-        {invalid && <option value={value}>Unknown scanner — no results</option>}
-        {config.units.map((u) => (
-          <option key={u.id} value={u.id}>
-            {unitDisplayName(u, config.units)} ·{" "}
-            {SCANNERS.find((model) => model.id === u.model)?.name ?? "unknown model"}
-            {u.retired ? " · retired" : ""}
-            {count(u.id)}
-          </option>
-        ))}
-      </select>
-    </label>
+      </button>
+    );
+  }
+  return (
+    <div role="group" aria-label="Scanner" className="mb-3 flex flex-wrap items-center gap-1.5">
+      {!required && choice("", "All scanners")}
+      {config.units.map((u) => {
+        const label = unitDisplayName(u, config.units) + (u.retired ? " · retired" : "");
+        const model = SCANNERS.find((model) => model.id === u.model)?.name ?? "unknown model";
+        return choice(u.id, label, label + " · " + model);
+      })}
+      {!required && choice("legacy", "Unmatched", "Not matched to a scanner")}
+      {invalid && <span>Unknown scanner — no results</span>}
+      {required && (!value || value === "legacy") && <span>Choose a scanner</span>}
+    </div>
   );
 }

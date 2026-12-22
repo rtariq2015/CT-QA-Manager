@@ -56,7 +56,7 @@ function Folders() {
     () => (source === "local" ? reports.filter((r) => r.source === "uploaded") : reports),
     [reports, source],
   );
-  const tree = useMemo(() => buildTree(shown), [shown]);
+  const tree = useMemo(() => (view === "tree" ? buildTree(shown) : null), [shown, view]);
   const localCount = reports.filter((r) => r.source === "uploaded" && r.originalUrl).length;
 
   const { busy, setBusy, openFolder, inputEl } = useFolderReader(() => setSource("local"));
@@ -102,7 +102,10 @@ function Folders() {
     <div className="mx-auto max-w-5xl">
       <UnitFilter
         value={unit}
-        onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
+        onChange={(unit) => {
+          setSource("all");
+          void navigate({ search: (current) => ({ ...current, unit }) });
+        }}
       />
       <PageHeader eyebrow="Folders" title="Report library">
         <div className="flex flex-wrap gap-2">
@@ -199,8 +202,12 @@ function Folders() {
           </Button>
         )}
       </div>
-      {view === "folders" ? (
-        <FolderExplorer reports={shown} />
+      {!tree ? (
+        <FolderExplorer
+          key={JSON.stringify([unit, source])}
+          reports={shown}
+          openScanner={!!unit && unit !== "legacy"}
+        />
       ) : (
         <div className="rounded-lg border bg-card p-2">
           {tree.children.size === 0 ? (

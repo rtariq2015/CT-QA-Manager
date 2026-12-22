@@ -139,8 +139,8 @@ function createCatalog(libraryRoot, persistence = () => null) {
     loadedBytes.set(`${key}.json`, Buffer.from(JSON.stringify(entry)));
   }
 
-  const verifiedPdf=record=>{
-    const file=localPdf(record);if(!file)return false;
+  const verifiedPdf = (record, file = localPdf(record)) => {
+    if (!file) return false;
     try {
       return createHash("sha256").update(fs.readFileSync(file)).digest("hex") === record.digest;
     } catch {
@@ -172,8 +172,11 @@ function createCatalog(libraryRoot, persistence = () => null) {
       }
       if (typeof item.digest !== "string" || !validKey.test(item.digest))
         reason ??= "archive-digest-unavailable";
-      else if (!localPdf(item)) reason ??= "archive-unavailable";
-      else if (!verifiedPdf(item)) reason ??= "archive-content-unverified";
+      else {
+        const file = localPdf(item);
+        if (!file) reason ??= "archive-unavailable";
+        else if (!verifiedPdf(item, file)) reason ??= "archive-content-unverified";
+      }
     }
     return reason ? { state: "unverified", reason, reportIds } : { state: "verified", reportIds };
   }
@@ -220,8 +223,9 @@ function createCatalog(libraryRoot, persistence = () => null) {
       }
       if (typeof item.digest !== "string" || !validKey.test(item.digest))
         return refuse("archive-digest-unavailable");
-      if (!localPdf(item)) return refuse("archive-unavailable");
-      if (!verifiedPdf(item)) return refuse("archive-content-unverified");
+      const file = localPdf(item);
+      if (!file) return refuse("archive-unavailable");
+      if (!verifiedPdf(item, file)) return refuse("archive-content-unverified");
       if (item.digest !== digest) return refuse("source-differs");
     }
     for (const item of matches) {
