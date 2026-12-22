@@ -133,7 +133,7 @@ export function buildTree(reports: Report[]): TreeNode {
   return root;
 }
 
-const csvCell = (v: string | number) => {
+export const csvCell = (v: string | number) => {
   const raw = String(v);
   const s = typeof v === "string" && /^[\s\p{Cc}\p{Cf}]*[=+\-@]/u.test(raw) ? "'" + raw : raw;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

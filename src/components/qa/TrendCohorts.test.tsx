@@ -527,3 +527,54 @@ it("restricts readings to custom dates and clears a reversed range", async () =>
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText(/Choose both dates/)).toBeVisible();
 });
+
+it("shows both tubes at once, counts each report once and opens exact details", async () => {
+  await mount({
+    change: (rs) =>
+      rs.map((r) => ({
+        ...r,
+        measurements: [...r.measurements, { ...r.measurements[0]!, tube: "B" as const }],
+      })),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  expect(screen.getByText("4 reports in range · 8 readings · 2 groups")).toBeVisible();
+  expect(screen.getByText("4 NOT OK")).toBeVisible();
+  expect(document.querySelectorAll("article polyline")).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: /Details ·/ })[1]!);
+  expect(screen.getByText("4 readings from 4 reports")).toBeVisible();
+});
+it("leaves all dots visible when duplicate timestamps prevent a line", async () => {
+  await mount({
+    change: (rs) =>
+      Array.from({ length: 121 }, (_, i) => ({
+        ...rs[0]!,
+        id: "synth" + i,
+        date: new Date(Date.UTC(2026, 0, 1 + Math.max(0, i - 1))).toISOString().slice(0, 10),
+      })),
+  });
+  expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(121);
+  expect(document.querySelectorAll('circle[r="2"]')).toHaveLength(121);
+});
+it("exports every group even before showing more charts", async () => {
+  const lib = await import("@/lib/qa-library");
+  const save = vi.spyOn(lib, "download").mockImplementation(() => {});
+  await mount({
+    change: (rs) =>
+      Array.from({ length: 8 }, (_, i) => ({
+        ...rs[0]!,
+        id: "example" + i,
+        extractionIncomplete: true,
+        fileName: "=test.pdf",
+      })),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  fireEvent.click(screen.getByText("All history"));
+  expect(document.querySelectorAll("article")).toHaveLength(6);
+  fireEvent.click(screen.getByText("Export readings CSV"));
+  const csv = String(save.mock.calls[0]![1]);
+  expect(csv.split("\r\n")).toHaveLength(9);
+  expect(csv).toContain("'=test.pdf");
+  fireEvent.click(screen.getByText("Save charts"));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(String(save.mock.calls[1]![1]).match(/<article/g)).toHaveLength(8);
+});
