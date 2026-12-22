@@ -46,6 +46,13 @@ jobs:
           path: electron-release/CT QA Manager-win32-x64/
           if-no-files-found: error
           retention-days: 3
+      - name: Preserve offline updater before tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctqa-candidate-update
+          path: electron-release/CT QA Manager Update/
+          if-no-files-found: error
+          retention-days: 3
       - name: Populated Windows app and removable filesystem tests
         if: "${{ !cancelled() && steps.package.outcome == 'success' }}"
         shell: pwsh

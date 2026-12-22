@@ -5,6 +5,45 @@ $base = Join-Path $env:RUNNER_TEMP ("ctqa-portable-" + [guid]::NewGuid())
 New-Item -Type Directory -Path $base | Out-Null
 $template = Join-Path $base 'seed'
 Copy-Item -LiteralPath (Join-Path $PWD 'electron-release/CT QA Manager-win32-x64') -Destination $template -Recurse
+function Test-Update($Folder) {
+  $updater = Join-Path $PWD 'electron-release/CT QA Manager Update/Update-CT-QA-Manager.exe'
+  $meta = Join-Path $Folder 'resources/app/package.json'
+  $exe = Join-Path $Folder 'CT QA Manager.exe'
+  $original = Get-FileHash -LiteralPath $exe
+  $db = Join-Path $Folder 'QA State/ctqa.sqlite'
+  $before = (Get-FileHash -LiteralPath $db).Hash
+  $old = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
+  $newVersion = $old.version
+  $old.version = '6.0.2'
+  $old | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $meta
+  $previous = (Get-FileHash -LiteralPath $meta).Hash
+  if ($Folder -like '*CT QA local') {
+    $handle = [IO.File]::OpenRead($exe)
+    try {
+      & $updater $Folder
+      if (!$LASTEXITCODE) {throw 'Updater accepted locked launcher'}
+    } finally { $handle.Dispose() }
+    if ((Get-FileHash -LiteralPath $meta).Hash -ne $previous) {throw 'Locked install changed'}
+    $payload = Join-Path (Split-Path $updater) 'resources/app/package.json'
+    $saved = [IO.File]::ReadAllBytes($payload)
+    try {
+      Add-Content -LiteralPath $payload -Value ' '
+      & $updater $Folder
+      if (!$LASTEXITCODE) {throw 'Updater accepted modified payload'}
+    } finally { [IO.File]::WriteAllBytes($payload,$saved) }
+    if ((Get-FileHash -LiteralPath $meta).Hash -ne $previous) {throw 'Damaged payload changed installation'}
+  }
+  & $updater $Folder
+  if ($LASTEXITCODE -or (Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json).version -ne $newVersion) {throw 'Upgrade failed'}
+  $backup = @(Get-ChildItem -LiteralPath $Folder -Directory -Filter 'Program backup *' | Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName 'launcher.bin')})
+  if ($backup.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $backup[0].FullName 'launcher.bin')).Hash -ne $original.Hash -or
+      (Get-FileHash -LiteralPath (Join-Path $backup[0].FullName 'app/package.json')).Hash -ne $previous) {throw 'Backup mismatch'}
+  & $updater $Folder
+  if (!$LASTEXITCODE) {throw 'Updater accepted same version'}
+  $global:LASTEXITCODE = 0
+  if ((Get-FileHash -LiteralPath $db).Hash -ne $before) {throw 'Database changed during update'}
+  Write-Host 'PASS offline update, backup, same version refusal and preserved database'
+}
 function Invoke-Check($Mode,$Folder,$Value) {
   node tools/sqlite-integrate/portable-windows.cjs $Mode $base $Folder $Value
   if ($LASTEXITCODE -ne 0) { throw "Check failed: $Mode" }
@@ -50,6 +89,7 @@ function Test-FileSystem($Format) {
     if ($volume.FileSystem -ne $Format -or !$volume.DriveLetter) {throw 'Filesystem mismatch'}
     $folder = "$($volume.DriveLetter):\CT QA portable"
     Copy-Item -LiteralPath $template -Destination $folder -Recurse
+    Test-Update $folder
     Invoke-Check 'verify' $folder 'filed'
     Open-Populated $folder 'undo'
     Dismount-DiskImage -ImagePath $image
@@ -72,6 +112,7 @@ foreach ($format in @('NTFS','FAT32','exFAT')) {
       $local = Join-Path $base 'CT QA local'
       if ((Get-Volume -DriveLetter ($local.Substring(0,1))).FileSystem -ne 'NTFS') {throw 'NTFS baseline unavailable'}
       Copy-Item -LiteralPath $template -Destination $local -Recurse
+      Test-Update $local
       Invoke-Check 'verify' $local 'filed'
       Open-Populated $local 'undo'
       Open-Populated $local 'reopen'

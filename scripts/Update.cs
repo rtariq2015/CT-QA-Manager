@@ -1,0 +1,139 @@
+// Offline updater for the unpacked Windows application. No elevation, downloads,
+// credentials or database access. Only install files named by the build.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+internal static class Update {
+    const string Launcher = "CT QA Manager.exe";
+    const string App = @"resources\app";
+    static readonly string Source = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly Dictionary<string,string> Hashes = new Dictionary<string,string>();
+
+    static void CheckPath(string path) {
+        for (var current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current)) {
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linked files or folders cannot be updated. Select the original folder.");
+        }
+    }
+
+    static void Verify(string file, string expected) {
+        CheckPath(file);
+        using (var stream = File.OpenRead(file))
+        using (var hash = SHA256.Create()) {
+            var actual = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "");
+            if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("File verification failed: " + file + ". Check the extracted ZIP and installed runtime.");
+        }
+    }
+
+    static Version ReadVersion(string folder) {
+        var file = Path.Combine(folder, App, "package.json");
+        CheckPath(file);
+        var meta = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
+        if ((string)meta["productName"] != "CT QA Manager" || (string)meta["main"] != "electron/main.cjs")
+            throw new IOException("Choose an unpacked CT QA Manager installation.");
+        return new Version((string)meta["version"]);
+    }
+
+    static void RequireClosed() {
+        foreach (var process in Process.GetProcessesByName("CT QA Manager"))
+            using (process) {
+                if (!process.HasExited) throw new IOException("Close all CT QA Manager windows and wait for exit first.");
+            }
+    }
+
+    static void Install(string root, bool interactive) {
+        CheckPath(root);
+        var drive = new DriveInfo(Path.GetPathRoot(root));
+        if (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable)
+            throw new IOException("Choose a local or USB installation.");
+        if (Source.StartsWith(root + @"\", StringComparison.OrdinalIgnoreCase) ||
+            (root + @"\").StartsWith(Source, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Extract the update separately, outside the installed folder.");
+        var exe = Path.Combine(root, Launcher);
+        var app = Path.Combine(root, App);
+        CheckPath(exe);
+        CheckPath(Path.Combine(app, "electron", "main.cjs"));
+        var old = ReadVersion(root);
+        var next = ReadVersion(Source);
+        if (old.Major != 6 || old.Minor != 0 || old.Build < 0 || old.Revision != -1 || old >= next)
+            throw new IOException("Choose an earlier 6.0.x release. Installed version: " + old);
+        RequireClosed();
+        if (interactive && MessageBox.Show("Update " + old + " to " + next + " here?\n\n" + root +
+            "\n\nKeep the drive connected. Old program files will be backed up. Reports and settings stay in place.",
+            "CT QA Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+        using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("manifest"))) {
+            string line;
+            while ((line = reader.ReadLine()) != null) Hashes.Add(line.Substring(65), line.Substring(0,64));
+        }
+        foreach (var required in new [] { Launcher, @"resources\app\package.json", @"resources\app\electron\main.cjs",
+                @"resources\app\electron\preload.cjs", @"resources\app\electron\NetworkLogin.exe", @"resources\app\dist\client\index.html" })
+            if (!Hashes.ContainsKey(required)) throw new IOException("Incomplete update manifest.");
+        var backup = Path.Combine(root, "Program backup " + old + " " + Guid.NewGuid().ToString("N").Substring(0,12));
+        var stage = Path.Combine(backup, "staged");
+        if (Directory.Exists(backup)) throw new IOException("Backup folder already exists.");
+        Console.WriteLine("Checking runtime and staging files. Please wait...");
+        Console.WriteLine("Backup location: " + backup);
+        Directory.CreateDirectory(stage);
+        var stagedExe = Path.Combine(stage, "launcher.bin");
+        var stagedApp = Path.Combine(stage, App);
+        foreach (var pair in Hashes) {
+            if (pair.Key == Launcher || pair.Key.StartsWith(App + @"\", StringComparison.Ordinal)) {
+                var name = pair.Key == Launcher ? "launcher.bin" : pair.Key;
+                var file = Path.Combine(Source, name);
+                CheckPath(file);
+                var target = Path.Combine(stage, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target);
+                Verify(target, pair.Value);
+            } else Verify(Path.Combine(root, pair.Key), pair.Value);
+        }
+        if (ReadVersion(stage) != next || ReadVersion(root) != old) throw new IOException("Version changed during update.");
+        RequireClosed();
+        var previous = Path.Combine(backup, "launcher.bin");
+        var previousApp = Path.Combine(backup, "app");
+        // Take the launcher out of service first. Never overwrite an existing path.
+        File.Move(exe, previous);
+        try {
+            RequireClosed();
+            Directory.Move(app, previousApp);
+            try {
+                Directory.Move(stagedApp, app);
+                try { File.Move(stagedExe, exe); }
+                catch { Directory.Move(app, stagedApp); throw; }
+            } catch { Directory.Move(previousApp, app); throw; }
+        } catch {
+            if (Directory.Exists(app) && !Directory.Exists(previousApp)) File.Move(previous, exe);
+            throw;
+        }
+        Console.WriteLine("Updated to " + next + ". Open your usual shortcut or " + exe);
+    }
+
+    [STAThread]
+    static int Main(string[] args) {
+        try {
+            if (args.Length == 1) Install(Path.GetFullPath(args[0]).TrimEnd('\\'), false);
+            else using (var picker = new OpenFileDialog()) {
+                picker.Title = "Select your existing CT QA Manager.exe on this PC or USB";
+                picker.Filter = "CT QA Manager|CT QA Manager.exe";
+                picker.RestoreDirectory = true;
+                if (picker.ShowDialog() != DialogResult.OK) return 0;
+                if (!Path.GetFileName(picker.FileName).Equals(Launcher, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Choose CT QA Manager.exe.");
+                Install(Path.GetDirectoryName(picker.FileName), true);
+            }
+            return 0;
+        } catch (Exception error) {
+            Console.Error.WriteLine(error.Message);
+            Console.Error.WriteLine("Keep the installation and any backup folder intact. Do not delete QA State or QA Library.");
+            return 1;
+        }
+    }
+}

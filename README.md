@@ -16,6 +16,15 @@
 
 To read PDFs once without adding a scanner, use **Folders → Import from folder**.
 
+## Update an existing 6.0.x Windows or USB installation
+
+1. Finish any scan and close CT QA Manager. Keep a separate backup of your library.
+2. Download **CT-QA-Manager-Update-x64.zip** from the desired release and extract it outside your program folder.
+3. Run **Apply-Update.cmd**, select the existing **CT QA Manager.exe** and confirm the version and location. Keep the drive connected until it finishes.
+4. Open the same shortcut and check the version in the sidebar. Confirm your scanners and saved reports.
+
+The offline updater checks the installed runtime, stages verified code, and keeps the old launcher and app in a **Program backup** folder. This is a program backup only. QA State, QA Library, settings and Windows logins stay in place. If interrupted, keep the entire folder and backup intact for recovery. For a fresh installation use **CT-QA-Manager-Windows-x64.zip** separately.
+
 ## Upgrade from 5.9.15 to 6.0
 
 Keep the old program intact. Version 6 stores the catalog, settings and filing history in SQLite. Use the full Windows ZIP in a new folder. Do not apply an in-place update.

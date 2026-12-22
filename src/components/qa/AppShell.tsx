@@ -1,3 +1,4 @@
+import { version } from "../../../package.json";
 import { scannerSearch } from "@/lib/qa-unit-views";
 import { Link, Outlet } from "@tanstack/react-router";
 import { Activity, CalendarCheck, ClipboardCheck, FileStack, LayoutDashboard, Moon, Sun, FolderTree, Download, Settings, HelpCircle, Keyboard, MoreHorizontal, ScrollText } from "lucide-react";
@@ -98,7 +99,11 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-        <p className="mt-auto p-5 text-xs leading-relaxed text-sidebar-foreground/70">QA PDFs are processed locally.</p>
+        <p className="mt-auto p-5 text-xs leading-relaxed text-sidebar-foreground/70">
+          QA PDFs are processed locally.
+          <br />
+          Version {version}
+        </p>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
