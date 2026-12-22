@@ -1,3 +1,4 @@
+import { DailyPlan } from "./DailyPlan";
 import { scannerColors } from "@/lib/qa-scanner-colors";
 import { ScannerColorPicker } from "./ScannerColorPicker";
 import { useEffect, useRef, useState } from "react";
@@ -137,6 +138,13 @@ export function ScannerEditor({
             </select>
           </label>
         </div>
+        <DailyPlan
+          key={"plan-" + unit.id}
+          unit={unit}
+          onChange={(dailyPlan) =>
+            set({ units: cfg.units.map((u) => (u.id === unit.id ? { ...u, dailyPlan } : u)) })
+          }
+        />
         <ScannerColorPicker
           key={unit.id}
           unit={unit}

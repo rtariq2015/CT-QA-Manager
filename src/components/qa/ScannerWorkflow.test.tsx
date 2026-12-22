@@ -175,6 +175,9 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
   expect(readFileSync(join(f.folders.second, "sentinel.txt"))).toEqual(sentinel);
   fireEvent.click(card(old.id).getByRole("button", { name: "Edit Old Xcite" }));
   change(card(old.id).getByLabelText("Scanner name"), "Renamed old Xcite");
+  change(card(old.id).getByLabelText("Expected days"), "weekdays");
+  change(card(old.id).getByLabelText("Holiday or day off"), "2026-12-25");
+  fireEvent.click(card(old.id).getByRole("button", { name: "Exclude date" }));
   fireEvent.click(card(old.id).getByRole("button", { name: "Pink" }));
   expect(within(screen.getByTestId("today")).queryByText("Renamed old Xcite")).toBeNull();
   await save();
@@ -197,6 +200,7 @@ it("one Save adds a same-model scanner and existing folder; rename/removal updat
     name: "Renamed old Xcite",
     retired: true,
     color: swatches.Pink,
+    dailyPlan: { mode: "weekdays", excluded: ["2026-12-25"] },
   });
   expect(f.qa.config.sources.some((item) => item.unitId === old.id)).toBe(false);
   expect(within(screen.getByTestId("today")).queryByText("Renamed old Xcite")).toBeNull();

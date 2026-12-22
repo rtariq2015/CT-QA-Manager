@@ -1,3 +1,4 @@
+import { RefreshResult } from "@/components/qa/RefreshResult";
 import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
@@ -136,6 +137,7 @@ function Folders() {
           </Button>
         </div>
       </PageHeader>
+      <RefreshResult />
       {inputEl}
       {bridge && (
         <p className="mb-4 text-sm text-muted-foreground">

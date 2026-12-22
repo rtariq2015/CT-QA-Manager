@@ -1,3 +1,4 @@
+import { dailyDue } from "@/lib/qa-daily-plan";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { defaultUnit, modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
@@ -25,7 +26,6 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   SCANNERS,
   isOutOfLimit,
-  isScheduledQaDay,
   type Report,
   type ReportType,
   type ScannerId,
@@ -318,6 +318,7 @@ function Reports() {
           )}
           <Calendar
             key={unit}
+            physical={config.units.find((u) => u.id === unit)}
             reports={unit && unit !== "legacy" ? reports : []}
             scanner={config.units.find((u) => u.id === unit)?.model ?? scanner ?? "flash"}
             month={month ?? date?.slice(0, 7) ?? today.slice(0, 7)}
@@ -505,6 +506,7 @@ function matchesResult(report: Report, filter: ReportSearch["result"]) {
 }
 
 function Calendar({
+  physical,
   reports,
   scanner,
   month,
@@ -514,6 +516,7 @@ function Calendar({
   reports: Report[];
   scanner: ScannerId;
   month: string;
+  physical: import("@/lib/qa-settings").ScannerUnit | undefined;
   onMonth: (month: string) => void;
   onReport: (report: Report) => void;
 }) {
@@ -593,7 +596,7 @@ function Calendar({
     ? [dayDaily, ...dayReports.filter((report) => report !== dayDaily)]
     : dayReports;
   const counted = cells.filter(
-    (d): d is string => !!d && d <= today && d >= firstSeen && isScheduledQaDay(d, schedule.days),
+    (d): d is string => !!d && d <= today && d >= firstSeen && dailyDue(d, schedule.days, physical),
   );
   const dates = cells.filter((date): date is string => !!date);
   const alerts = dates.filter((date) => byDate.get(date)?.some((r) => reportAlert(r))).length;
@@ -658,7 +661,7 @@ function Calendar({
           const { latestDaily, otherAlert } = calendarDayResults(rs);
           const alert = otherAlert && QA_ALERTS[otherAlert.alert];
           const future = d > today;
-          const expected = !future && d >= firstSeen && isScheduledQaDay(d, schedule.days);
+          const expected = !future && d >= firstSeen && dailyDue(d, schedule.days, physical);
           const state = latestDaily?.result.tone ?? (expected ? "miss" : "muted");
           const DailyIcon = dailySymbols[state];
           const dailyLabel = latestDaily

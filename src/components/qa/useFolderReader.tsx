@@ -1,3 +1,4 @@
+import { refreshTotals, finishRefresh, type RefreshTotals } from "@/lib/qa-refresh-summary";
 import { reconnectEvent } from "./settings/connection";
 import { createFolderRetries } from "@/lib/qa-folder-retries";
 import {
@@ -145,6 +146,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     configuredFolder?: number,
     source?: Source,
     beforeDecision?: () => Promise<void>,
+    session?: { totals: RefreshTotals; known: Set<string> },
   ) {
     const binding = bindingFor(source);
     const scan = startScan(kind, sourceReadMs, configuredFolder);
@@ -177,6 +179,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           throw new Error("Source scan discarded during settings recovery");
         scan.recordSourceBatch(batch.readMs, batch.unchanged);
         unchanged += batch.unchanged;
+        if (session) session.totals.unchanged += batch.unchanged;
         const issues: FolderIssue[] =
           batch.issues ??
           batch.unreadableFiles.map((name) => ({
@@ -250,6 +253,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                   `${file.name}: saved earlier, but not clearly from ${source?.name ?? "this folder's scanner"}, so it stays unassigned`,
                 );
               unchanged++;
+              if (session) session.totals.unchanged++;
               scan.recordSourceBatch(0, 1);
               progress();
               continue;
@@ -278,6 +282,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
                   : "Identification cancelled. Remaining files were not read.",
               );
               return true;
+            }
+            if (session) {
+              if (session.known.has(result.report.id)) session.totals.reused++;
+              else {
+                session.known.add(result.report.id);
+                session.totals.added++;
+              }
             }
             scan.recordRead(result);
             ok++;
@@ -316,6 +327,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       scan.finish(total, { code: "folder-batch-failed" });
       throw error;
     } finally {
+      if (session) session.totals.issues += bad + skipped + unidentified + unsaved;
       setConnection({ state: "ready" });
       setBusy(null);
     }
@@ -422,10 +434,15 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     } catch {
       return;
     }
+    const totals = refreshTotals();
+    const known = new Set((latestReports?.() ?? []).map((r) => r.id));
     scanning.current = true;
     try {
       for (const [index, s] of cfg.sources.entries()) {
-        if (localStorage.getItem(SETTINGS_KEY) !== saved) break;
+        if (localStorage.getItem(SETTINGS_KEY) !== saved) {
+          totals.partial = true;
+          break;
+        }
         if (
           (targets && !targets.has(s.id!)) ||
           s.enabled === false ||
@@ -434,11 +451,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         )
           continue;
         setBusy(`Connecting ${s.name}…`);
+        totals.folders++;
         const connectionStart = performance.now();
         const kind = kindOf(s);
         try {
           const res = await d.startFolderScan({ ...s, kind });
           if (localStorage.getItem(SETTINGS_KEY) !== saved) {
+            totals.partial = true;
             if (res.ok) await d.endFolderScan(res.id);
             break;
           }
@@ -446,6 +465,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           if (res.ok) retries.current!.recover(s.id!);
           const sourceReadMs = Math.round(performance.now() - connectionStart);
           if (res.ok && cfg.units.find((u) => u.id === s.unitId)?.provisional) {
+            totals.issues++;
             // Nothing from this folder can be filed yet, so say it once instead of once per PDF.
             await d.endFolderScan(res.id);
             startScan(kind, sourceReadMs, index + 1).finish(0, { code: "scanner-unconfirmed" });
@@ -455,6 +475,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
             continue;
           }
           if (!res.ok) {
+            totals.issues++;
             const issue = res.diagnostic;
             retries.current!.fail(s, issue.code);
             startScan(kind, sourceReadMs, index + 1).finish(0, issue);
@@ -484,12 +505,18 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               index + 1,
               s,
               end,
+              { totals, known },
             );
-            if (stopped) break;
+            if (stopped) {
+              totals.partial = true;
+              break;
+            }
           } finally {
             await end();
           }
         } catch {
+          totals.issues++;
+          totals.partial = true;
           if (localStorage.getItem(SETTINGS_KEY) === saved) recordFolderCheck(s, false);
           const message = s.portableFolderId
             ? `Scan interrupted for ${s.name}. Check the drive connection, then select the PDF folder again in Settings.`
@@ -499,11 +526,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         }
       }
       if (!targets)
-        await refreshStoredFailures().catch(() =>
-          log("warning", "folder", "Could not check the stored unreadable PDFs again"),
-        );
+        await refreshStoredFailures().catch(() => {
+          totals.issues++;
+          log("warning", "folder", "Could not check the stored unreadable PDFs again");
+        });
     } finally {
       scanning.current = false;
+      if (totals.folders) finishRefresh(totals, Boolean(targets));
       setBusy(null);
       if (reconnectPending.current || retryTargets.current.size) {
         if (reconnectPending.current) fullRescan.current = true;

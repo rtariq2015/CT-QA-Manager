@@ -1,3 +1,7 @@
+import { dailyDue } from "@/lib/qa-daily-plan";
+import { desktop } from "@/lib/qa-desktop";
+import { RefreshResult } from "@/components/qa/RefreshResult";
+import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { scannerColors, scanColor } from "@/lib/qa-scanner-colors";
 import { lastRefresh } from "@/lib/qa-activity";
 import { StorageSummary } from "@/components/qa/StorageSummary";
@@ -5,7 +9,7 @@ import { countByUnit } from "@/lib/qa-unit-views";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, ArrowRight, CalendarDays, ChevronRight, History } from "lucide-react";
 import { useMemo } from "react";
-import { MONTHLY_CHECKLIST, isScheduledQaDay, trendWarnings } from "@/lib/qa-data";
+import { MONTHLY_CHECKLIST, trendWarnings } from "@/lib/qa-data";
 import { monthlyCoverage } from "@/lib/qa-monthly-status";
 import { QA_ALERTS, reportAlert, strongestReportAlert } from "@/lib/qa-report-status";
 import { activeConfiguredScanners } from "@/lib/qa-settings";
@@ -36,7 +40,7 @@ export const Route = createFileRoute("/")({
 });
 
 const scannerColumns =
-  "grid grid-cols-2 items-center gap-3 md:grid-cols-[minmax(7rem,1fr)_minmax(6rem,.9fr)_minmax(10rem,1.5fr)_minmax(6.5rem,.9fr)]";
+  "grid grid-cols-2 items-center gap-3 md:grid-cols-[minmax(9rem,1.5fr)_minmax(5rem,.8fr)_minmax(8rem,1.15fr)_minmax(6.5rem,.9fr)]";
 
 function Today() {
   const {
@@ -58,7 +62,7 @@ function Today() {
     [sources, config.units],
   );
   const month = today.slice(0, 7);
-  const dailyExpected = isScheduledQaDay(today, schedule.days);
+
   const byUnit = useMemo(() => {
     const index = new Map<string, typeof reports>();
     for (const report of reports) {
@@ -97,6 +101,11 @@ function Today() {
   );
   const scanners = summaries.map((summary, index) => ({
     ...summary,
+    dailyExpected: dailyDue(
+      today,
+      schedule.days,
+      config.units.find((u) => u.id === summary.unitId),
+    ),
     access: scannerConnection(
       groups[index]!,
       connection,
@@ -117,7 +126,8 @@ function Today() {
   const assigned = scanners.filter(({ results }) => results).length;
   const recorded = scanners.reduce((total, row) => total + (row.results?.monthly.done ?? 0), 0);
   const expected = assigned * MONTHLY_CHECKLIST.length;
-  const received = scanners.filter(({ results }) => results?.daily.length).length;
+  const scheduled = scanners.filter((s) => s.results && s.dailyExpected);
+  const received = scheduled.filter(({ results }) => results?.daily.length).length;
   const filing = pending.filter((report) => reportReviewLane(report) === "filing").length;
   const exceptions = pending.length - filing;
   const importIssues = failedImports.length;
@@ -131,27 +141,13 @@ function Today() {
   }, [pending, failedImports, config]);
   const reviewCount = pending.length + importIssues;
   const unassigned = reports.filter((report) => report.identity?.state !== "assigned").length;
-  const attention = scanners.flatMap(({ access, results, name, unitId }, index) => {
-    const reasons = [
-      access.state === "failed" && "check folder",
-      results?.issue && "Daily alert",
-      results?.monthlyFlags && "Monthly alert",
-      access.state === "reachable" &&
-        results &&
-        dailyExpected &&
-        !results.daily.length &&
-        "Daily missing",
-      unitId && waitingByUnit[unitId] && "review waiting",
-    ].filter(Boolean);
-    return reasons.length ? [{ index, label: name + " · " + reasons.join(", ") }] : [];
-  });
   const dueIn = schedule.dueDay - Number(today.slice(8));
   const monthlyIncomplete = scanners.some(
     ({ results }) => results && results.monthly.done < MONTHLY_CHECKLIST.length,
   );
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-6xl" data-today>
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -160,80 +156,80 @@ function Today() {
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">Today</h1>
         </div>
-        {reviewCount > 0 && (
-          <Button asChild>
-            <Link to="/review">
-              Open Review <ArrowRight />
-            </Link>
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {desktop() && (
+            <Button
+              variant="outline"
+              onClick={requestFolderRefresh}
+              disabled={
+                !settingsReady ||
+                !!startupError ||
+                reloadRequired ||
+                connection.state === "reading" ||
+                !sources.some((s) => s.enabled !== false && s.path.trim())
+              }
+            >
+              Refresh all
+            </Button>
+          )}
+          {reviewCount > 0 && (
+            <Button asChild>
+              <Link to="/review">
+                Open Review <ArrowRight />
+              </Link>
+            </Button>
+          )}
+        </div>
       </header>
-      {expected > 0 && (
-        <section aria-label="Manager overview" className="mb-4 grid gap-2 sm:grid-cols-3">
+      {assigned > 0 && (
+        <section
+          aria-label="Manager overview"
+          className="mb-4 grid grid-cols-3 divide-x rounded-xl border bg-card"
+        >
           <Link
-            to="/monthly"
-            search={{ month }}
-            className="rounded-lg border bg-card p-4 hover:border-primary"
+            to="/reports"
+            search={{ view: "calendar", month }}
+            className="rounded-l-xl p-3 hover:bg-muted sm:px-5"
           >
-            <h2 className="text-sm font-medium text-muted-foreground">
-              Monthly checklist · {month}
-            </h2>
+            <h2 className="text-sm font-medium">Daily QA</h2>
             <strong className="text-2xl tabular-nums">
-              {Math.floor((100 * recorded) / expected)}%
+              {received} / {scheduled.length}
             </strong>
-            <p className="text-sm">
-              {recorded} of {expected} tests recorded across {assigned}{" "}
-              {assigned === 1 ? "scanner" : "scanners"}
-            </p>
-            <progress
-              aria-label="Recorded monthly tests"
-              max={expected}
-              value={recorded}
-              className="mt-2 h-2 w-full accent-primary"
-            />
-          </Link>
-          <Link
-            to="/monthly"
-            search={{ month }}
-            className="rounded-lg border bg-card p-4 hover:border-primary"
-          >
-            <h2 className="text-sm font-medium text-muted-foreground">Monthly tests remaining</h2>
-            <strong className="text-2xl tabular-nums">{expected - recorded}</strong>
-            <p className="text-sm">
-              Open the checklist to find missing tests. Recorded tests can include exceptions.
+            <p className="text-xs text-muted-foreground">
+              {scheduled.length ? "Scheduled reports received" : "None scheduled today"}
+              {scheduled.length > 0 && (
+                <progress
+                  aria-label="Scheduled daily reports received"
+                  max={scheduled.length}
+                  value={received}
+                  className="block h-1.5 mt-1.5 w-full accent-primary"
+                />
+              )}
             </p>
           </Link>
-          <Link to="/review" className="rounded-lg border bg-card p-4 hover:border-primary">
-            <h2 className="text-sm font-medium text-muted-foreground">Review tasks</h2>
+          <Link to="/monthly" search={{ month }} className="p-3 hover:bg-muted sm:px-5">
+            <h2 className="text-sm font-medium">Monthly QA</h2>
+            <strong className="text-2xl tabular-nums">
+              {recorded} / {expected}
+            </strong>
+            <p className="text-xs text-muted-foreground">
+              Tests recorded · {expected - recorded} remaining
+              <progress
+                aria-label="Recorded monthly tests"
+                max={expected}
+                value={recorded}
+                className="block h-1.5 mt-1.5 w-full accent-primary"
+              />
+            </p>
+          </Link>
+          <Link to="/review" className="rounded-r-xl p-3 hover:bg-muted sm:px-5">
+            <h2 className="text-sm font-medium">Needs review</h2>
             <strong className="text-2xl tabular-nums">{reviewCount}</strong>
-            <p className="text-sm">
-              {exceptions} exceptions · {filing} filing decisions · {importIssues} import issues
-            </p>
+            <p className="text-xs text-muted-foreground">{exceptions} QA exceptions</p>
           </Link>
         </section>
       )}
-      <StorageSummary />
-      {attention.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
-          <strong>Needs attention</strong>
-          {attention.map(({ label, index }) => (
-            <button
-              type="button"
-              key={index}
-              onClick={() =>
-                document
-                  .getElementById("status-" + index)
-                  ?.querySelector("a")
-                  ?.focus()
-              }
-              className="rounded border bg-card px-2 py-1 underline underline-offset-2"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
+      <RefreshResult />
       <section
         className="overflow-hidden rounded-xl border bg-card"
         aria-labelledby="scanner-status-heading"
@@ -243,15 +239,13 @@ function Today() {
             <h2 id="scanner-status-heading" className="text-lg font-semibold">
               Scanner status
             </h2>
-            <p className="text-sm text-muted-foreground">
-              {assigned > 0
-                ? dailyExpected
-                  ? `${received} of ${assigned} Daily reports received`
-                  : "Daily QA is not scheduled today"
-                : scanners.length
+            {!assigned && (
+              <p className="text-sm text-muted-foreground">
+                {scanners.length
                   ? "Confirm each physical scanner model to see its QA results."
                   : "Add a physical scanner in Settings to track its QA reports."}
-            </p>
+              </p>
+            )}
           </div>
           {assigned > 0 ? (
             <Link to="/monthly" search={{ month }} className="text-sm text-primary hover:underline">
@@ -281,7 +275,7 @@ function Today() {
           </div>
         )}
         <ul className="divide-y">
-          {scanners.map(({ name, unitId, results, access }, index) => {
+          {scanners.map(({ name, unitId, results, access, dailyExpected }, index) => {
             const waiting = unitId && waitingByUnit[unitId];
             const refreshed = lastRefresh(groups[index]!.folders);
             const actions = (
@@ -457,20 +451,15 @@ function Today() {
         </p>
       )}
       {reviewCount > 0 && (
-        <section className="mt-5 rounded-xl border bg-card" aria-labelledby="review-queue-heading">
-          <h2 id="review-queue-heading" className="px-4 pt-4 text-lg font-semibold sm:px-5">
-            Review queue{" "}
-            <span className="text-sm font-normal text-muted-foreground">
-              · {reviewCount} waiting
-            </span>
-          </h2>
-          <div className="grid gap-2 p-4 sm:grid-cols-3 sm:px-5">
+        <section className="mt-3" aria-label="Review queue">
+          <div className="grid gap-2 sm:grid-cols-3">
             <ReviewLink lane="exceptions" label="QA exceptions" count={exceptions} />
             <ReviewLink lane="filing" label="Filing decisions" count={filing} />
             <ReviewLink lane="failed" label="Import issues" count={importIssues} />
           </div>
         </section>
       )}
+      <StorageSummary />
       {trends.length > 0 && (
         <details className="mt-5 rounded-xl border bg-card px-4 py-3 text-sm sm:px-5">
           <summary className="cursor-pointer font-medium">Trend warnings ({trends.length})</summary>

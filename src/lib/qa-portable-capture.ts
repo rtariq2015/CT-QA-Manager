@@ -417,6 +417,7 @@ export async function capturePortableSnapshot(
               type: h.type,
               at: h.at,
               ...(h.previous === undefined ? {} : { previous: h.previous }),
+              ...(h.note === undefined ? {} : { note: h.note }),
               ...(h.batchId === undefined ? {} : { batchId: h.batchId }),
             })),
           },

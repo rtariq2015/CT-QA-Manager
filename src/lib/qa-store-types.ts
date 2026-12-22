@@ -52,7 +52,7 @@ export interface Store {
   /** Drops stored unreadable PDFs that have since been read and saved. */
   refreshStoredFailures: () => Promise<void>;
   markFailedImportReviewed: (failure: FailedImport) => Promise<void>;
-  file: (id: string, type: ReportType, acknowledged?: boolean) => Promise<boolean>;
+  file: (id: string, type: ReportType, acknowledged?: boolean, note?: string) => Promise<boolean>;
   catalogReadyForScan: boolean;
   fileMatching: (
     ids: string[],

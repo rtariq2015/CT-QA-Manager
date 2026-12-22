@@ -188,3 +188,11 @@
   main { padding: 0 !important; }
   body { background: white; }
 }
+
+/* Today already shows each successful connection beside the scanner name. */
+.app-bar:has(+ main [data-today]) [data-access="reachable"] {
+  display: none;
+}
+.app-bar:has(+ main [data-today]) > div:has(> ul:only-child):not(:has(li:not([data-access="reachable"]))) {
+  display: none;
+}

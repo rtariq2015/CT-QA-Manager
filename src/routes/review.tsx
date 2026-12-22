@@ -267,6 +267,8 @@ function Review() {
     }
   };
 
+  const [notes, setNotes] = useState(new Map<string, string>());
+  const draftNote = current ? (notes.get(current.id) ?? "") : "";
   const doFile = async (type: ReportType, acknowledged = false) => {
     if (!current || active === "failed") return;
     if (filingBusy) {
@@ -276,10 +278,21 @@ function Review() {
     const idx = scoped.indexOf(current);
     const next = scoped[idx + 1] ?? scoped[idx - 1];
     try {
-      if (!(await (acknowledged ? file(current.id, type, true) : file(current.id, type)))) {
+      if (
+        !(await (draftNote.trim()
+          ? file(current.id, type, acknowledged, draftNote.trim())
+          : acknowledged
+            ? file(current.id, type, true)
+            : file(current.id, type)))
+      ) {
         wait();
         return;
       }
+      setNotes((old) => {
+        const map = new Map(old);
+        map.delete(current.id);
+        return map;
+      });
       setCurrentId(next?.id);
       toast.success(acknowledged ? "Report acknowledged" : `Filed as ${type}`, {
         description: current.fileName,
@@ -693,12 +706,46 @@ function Review() {
                   </DropdownMenuContent>
                 </DropdownMenu>
                 {matching.length > 1 && (
-                  <Button variant="outline" size="sm" disabled={filingBusy} onClick={showMatches}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={filingBusy || notes.size > 0}
+                    onClick={showMatches}
+                  >
                     Review {matching.length} matching reports
                   </Button>
                 )}
               </div>
             </div>
+            <label className="block space-y-1 text-sm font-medium">
+              Review note (optional)
+              <input
+                type="text"
+                maxLength={300}
+                value={draftNote}
+                disabled={filingBusy}
+                placeholder="Follow-up taken or next step"
+                className="block w-full rounded-md border bg-background px-3 py-2 font-normal"
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setNotes((old) => {
+                    const map = new Map(old);
+                    if (text.trim()) map.set(current.id, text);
+                    else map.delete(current.id);
+                    return map;
+                  });
+                }}
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              File or acknowledge this report to save the note in filing history. Undo removes both.
+              Drafts clear when you leave Review. Omit patient details and passwords.
+            </p>
+            {notes.size > 0 && (
+              <p role="status" className="text-xs">
+                Finish or clear {notes.size} draft note(s) before group filing.
+              </p>
+            )}
             {repeat && (
               <p className="text-xs text-muted-foreground" role="note">
                 A later run of the same test passed on {repeat.date} at {repeat.time.slice(0, 5)}.

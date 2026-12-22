@@ -1,3 +1,4 @@
+import { lastRefreshResult } from "@/lib/qa-refresh-summary";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
@@ -88,6 +89,7 @@ it("caller reports an accessible but unverifiable root with the native refusal t
     expect(state.imported).not.toHaveBeenCalled();
     expect(state.failed).not.toHaveBeenCalled();
     expect(getScanHistory().at(-1)?.sourceError?.code).toBe("source-unsafe");
+    expect(lastRefreshResult()).toMatchObject({ folders: 1, issues: 1, added: 0, reused: 0 });
     expect(state.toastError).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(/could not be verified/i),
     );
@@ -203,6 +205,7 @@ it.each(["source-unsafe", "archive-integrity"])(
       );
       const summary = getScanHistory().at(-1)!;
       expect(summary.failed).toBe(1);
+      expect(lastRefreshResult()).toMatchObject({ folders: 1, issues: 1, unchanged: 0 });
       expect(summary.unchanged ?? 0).toBe(0);
       expect(summary.readErrors[code]).toBe(1);
       expect(endFolderScan).toHaveBeenCalledExactlyOnceWith("synthetic-lease");

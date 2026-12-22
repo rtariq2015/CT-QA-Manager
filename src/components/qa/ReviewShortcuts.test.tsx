@@ -551,3 +551,22 @@ it("searches retained decisions and identifies new acknowledgments", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Recent actions" }));
   expect(screen.getByText(/acknowledged as Daily/)).toBeVisible();
 });
+
+it("keeps a follow-up note with just its reviewed report and removes it on undo", async () => {
+  const h = await mount(),
+    id = current();
+  const field = screen.getByLabelText("Review note (optional)");
+  focus(field);
+  await key(field, "d");
+  expect(h.qa.history).toHaveLength(0);
+  fireEvent.change(field, { target: { value: "Synthetic follow-up" } });
+  focus(region());
+  await key(region(), "d");
+  expect(h.qa.history[0]).toMatchObject({ id, note: "Synthetic follow-up" });
+  expect(localStorage.getItem("qa-filing-history-v1")).toContain("Synthetic follow-up");
+  expect(screen.getByLabelText("Review note (optional)")).toHaveValue("");
+  focus(region());
+  await key(region(), "z");
+  expect(h.qa.history).toHaveLength(0);
+  expect(h.qa.reports.find((r) => r.id === id)?.printedStatus).toBe("NOT OK");
+});

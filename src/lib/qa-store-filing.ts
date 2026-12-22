@@ -113,7 +113,7 @@ export function useFilingActions(
   blocked: () => boolean,
 ) {
   const file = useCallback(
-    async (id: string, type: ReportType, acknowledged = false) => {
+    async (id: string, type: ReportType, acknowledged = false, note?: string) => {
       if (qaCommitInProgress()) return false;
       return withQaWriteAdmission(async (admission) => {
         const report = currentReports().find((r) => r.id === id);
@@ -122,7 +122,7 @@ export function useFilingActions(
         const previous = Object.hasOwn(before, id) ? before[id] : undefined;
         if (
           !(await writeFilings({ ...before, [id]: type }, admission, [
-            { id, type, previous, at: Date.now() },
+            { id, type, previous, at: Date.now(), ...(note?.trim() ? { note: note.trim() } : {}) },
             ...currentHistory.current,
           ]))
         )

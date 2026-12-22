@@ -39,7 +39,8 @@ function HistoryRows() {
         label:
           (h.previous ? h.previous + " → " : "Filed as ") +
           h.type +
-          (h.batchId ? " · Group " + h.batchId : ""),
+          (h.batchId ? " · Group " + h.batchId : "") +
+          (h.note ? " · Note: " + h.note : ""),
         detail: report
           ? [
               unitLabel(report, config),

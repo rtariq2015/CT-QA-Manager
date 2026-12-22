@@ -134,6 +134,9 @@ function Trends() {
       });
   };
   const last = points.at(-1)?.m;
+  const previous = evidence?.sufficient ? evidence.samples.at(-2) : undefined;
+  const change =
+    previous && last && previous.m.unit === last.unit ? last.value - previous.m.value : undefined;
   const out = points.filter((p) => isOutOfLimit(p.m));
   const [limited, setLimited] = useState<string>();
   const tableScope = JSON.stringify([scope, selected?.id, selected?.episode, range]);
@@ -246,6 +249,16 @@ function Trends() {
                   : "Not enough comparable reports to show a direction. At least 4 are needed."}
               </p>
             </div>
+            {change !== undefined && previous && last && (
+              <p className="rounded-lg bg-muted/60 px-4 py-3 text-sm">
+                <strong>Since the previous comparable report</strong> · {previous.r.date}{" "}
+                {previous.r.time.slice(0, 5)} · {previous.m.value} → {last.value} {last.unit} (
+                {change === 0
+                  ? "unchanged"
+                  : (change > 0 ? "+" : "") + Number(change.toPrecision(5))}
+                ). Check printed limits and the original reports before interpreting a change.
+              </p>
+            )}
             <CompareScanners key={tableScope} selected={selected} range={range} />
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />

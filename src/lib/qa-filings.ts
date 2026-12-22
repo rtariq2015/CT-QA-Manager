@@ -9,6 +9,7 @@ export interface Filing {
   previous: ReportType | undefined;
   at: number;
   batchId?: number;
+  note?: string;
 }
 export function parseFilingHistory(text: string | null): Filing[] {
   if (text === null) return [];
@@ -29,7 +30,9 @@ export function parseFilingHistory(text: string | null): Filing[] {
       !e ||
       typeof e !== "object" ||
       Array.isArray(e) ||
-      Object.keys(e).some((k) => !["id", "type", "previous", "at", "batchId"].includes(k)) ||
+      Object.keys(e).some(
+        (k) => !["id", "type", "previous", "at", "batchId", "note"].includes(k),
+      ) ||
       typeof e["id"] !== "string" ||
       !e["id"].length ||
       e["id"].length > 4096 ||
@@ -38,6 +41,11 @@ export function parseFilingHistory(text: string | null): Filing[] {
       (e["previous"] !== undefined &&
         (typeof e["previous"] !== "string" ||
           !["Daily", "Monthly", "Other"].includes(e["previous"]))) ||
+      (e["note"] !== undefined &&
+        (typeof e["note"] !== "string" ||
+          !e["note"].trim() ||
+          e["note"].length > 300 ||
+          Array.from(e["note"]).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) ||
       !Number.isSafeInteger(e["at"]) ||
       (e["at"] as number) < 0 ||
       (e["batchId"] !== undefined &&
@@ -49,6 +57,7 @@ export function parseFilingHistory(text: string | null): Filing[] {
       type: e["type"] as ReportType,
       previous: e["previous"] as ReportType | undefined,
       at: e["at"] as number,
+      ...(typeof e["note"] === "string" ? { note: e["note"] } : {}),
       ...(e["batchId"] === undefined ? {} : { batchId: e["batchId"] as number }),
     };
   });

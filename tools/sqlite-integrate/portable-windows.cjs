@@ -24,7 +24,11 @@ async function prepare() {
   const config = schema.validateConfig({
     ...seed.snapshot.config,
     units: seed.snapshot.config.units.map((u, i) =>
-      i === 0 ? { ...u, color: "#2468ac" } : i === 1 ? { ...u, color: "#ed820a" } : u,
+      i === 0
+        ? { ...u, color: "#2468ac", dailyPlan: { mode: "weekdays", excluded: ["2026-12-25"] } }
+        : i === 1
+          ? { ...u, color: "#ed820a" }
+          : u,
     ),
     sync: "30",
     sources: [{ ...seed.snapshot.config.sources[0], path: samples }],
@@ -79,7 +83,7 @@ async function prepare() {
     "qa-filing-history-v1": JSON.stringify({
       version: 1,
       coverage: "available-since-upgrade",
-      entries: [{ id, type: "Monthly", at: 1 }],
+      entries: [{ id, type: "Monthly", at: 1, note: "Synthetic follow-up" }],
     }),
   };
   createQaState({ programRoot: old, schema, nativeText: () => native }).bootstrap({
@@ -127,6 +131,11 @@ function verify() {
       JSON.parse(doc.values["qa-filings"]),
       filed ? { [ref.files[0].id]: "Monthly" } : {},
     );
+    if (filed)
+      assert.equal(
+        JSON.parse(doc.values["qa-filing-history-v1"]).entries[0].note,
+        "Synthetic follow-up",
+      );
     assert.equal(JSON.parse(doc.values["qa-filing-history-v1"]).entries.length, filed ? 1 : 0);
     const rows = new Map(
       db
@@ -153,7 +162,10 @@ function verify() {
       }
       for (const revision of revisions) {
         assert.deepEqual(
-          occurrences.filter((o) => o.bindingRevision === revision).map((o) => o.relativePath).sort(),
+          occurrences
+            .filter((o) => o.bindingRevision === revision)
+            .map((o) => o.relativePath)
+            .sort(),
           ["Duplicate_Test.pdf.pdf", "Synthetic-QA.pdf"],
         );
       }

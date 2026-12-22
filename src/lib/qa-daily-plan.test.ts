@@ -1,0 +1,43 @@
+import { expect, it } from "vitest";
+import { newUnit } from "./qa-identity";
+import { normalizeConfig, DEFAULT, parseSettingsJson, buildSettingsJson } from "./qa-settings";
+import { scheduledDates, dailyDue } from "./qa-daily-plan";
+import { newestFirst, type Report } from "./qa-data";
+import { insertReport } from "./qa-report-insert";
+it("keeps per-scanner exclusions across save and rejects invalid dates", () => {
+  const unit = {
+    ...newUnit("Synthetic", "drive"),
+    dailyPlan: { mode: "weekends" as const, excluded: ["2026-12-06"] },
+  };
+  const cfg = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [unit],
+    assignments: {},
+    identifierMappings: [],
+    sources: [],
+  });
+  const saved = parseSettingsJson(buildSettingsJson(cfg)).units[0]!;
+  expect([...scheduledDates("2026-12", "2026-12-09", "every", saved)]).toEqual(["2026-12-05"]);
+  expect(dailyDue("2026-12-06", "every")).toBe(true);
+  expect(
+    dailyDue("2026-12-05", "every", { ...unit, dailyPlan: { mode: "off", excluded: [] } }),
+  ).toBe(false);
+  expect(() =>
+    normalizeConfig({
+      ...cfg,
+      units: [{ ...unit, dailyPlan: { mode: "every", excluded: ["2026-02-30"] } }],
+    }),
+  ).toThrow(/schedule/);
+});
+it("preserves stable order for repeat IDs, ties and initially unordered reports", () => {
+  const row = (i: number) =>
+    ({ id: String(i % 43), date: "2026-12-01", time: "0" + (i % 7) + ":00" }) as Report;
+  let rows = [row(1), row(4), row(2)];
+  for (let i = 3; i < 200; i++) {
+    const report = row(i);
+    const expected = [...rows.filter((r) => r.id !== report.id), report].sort(newestFirst);
+    rows = insertReport(rows, report);
+    expect(rows).toEqual(expected);
+  }
+});

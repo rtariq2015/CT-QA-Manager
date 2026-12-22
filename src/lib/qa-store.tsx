@@ -1,3 +1,4 @@
+import { insertReport } from "./qa-report-insert";
 import {
   createContext,
   useCallback,
@@ -236,12 +237,10 @@ export function QaProvider({ children }: { children: ReactNode }) {
       const action = reused
         ? `reused existing report${filed.needsReview ? `; review still required: ${reviewReason(filed) ?? "needs a look"}` : `; filed as ${filed.type}`}`
         : filed.needsReview
-        ? `sent to Review: ${reviewReason(filed) ?? "needs a look"}`
-        : `${filed.autoFiled ? "auto-filed" : "filed"} as ${filed.type}`;
+          ? `sent to Review: ${reviewReason(filed) ?? "needs a look"}`
+          : `${filed.autoFiled ? "auto-filed" : "filed"} as ${filed.type}`;
       log(filed.needsReview ? "warning" : "info", "filing", `${report.fileName} ${action}`);
-      setLocalReports((reports) =>
-        [...reports.filter((r) => r.id !== report.id), report].sort(newestFirst),
-      );
+      setLocalReports((reports) => insertReport(reports, report));
       return filed;
     },
     [classifyReport, setLocalReports, reportsRef],
@@ -361,6 +360,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
               type: h.type,
               at: h.at,
               ...(h.previous === undefined ? {} : { previous: h.previous }),
+              ...(h.note === undefined ? {} : { note: h.note }),
               ...(h.batchId === undefined ? {} : { batchId: h.batchId }),
             })),
           }),

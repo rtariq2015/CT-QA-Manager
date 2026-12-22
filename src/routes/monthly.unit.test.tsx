@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { UnitConfig } from "@/lib/qa-settings";
 import type { Report } from "@/lib/qa-data";
 type MockRoute = { component: ComponentType };
-import { render, cleanup, screen } from "@testing-library/react";
+import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { newUnit } from "@/lib/qa-identity";
 import { DEFAULT, normalizeConfig } from "@/lib/qa-settings";
@@ -123,5 +123,40 @@ it("shows a checklist for the chosen or first scanner, and its links keep that s
   for (const href of links) {
     expect(href).toContain(`"unit":"${b.id}"`);
     expect(href).not.toContain('"scanner"');
+  }
+});
+
+it("prints active scanners with separate schedules and restores the selected summary", () => {
+  const a = newUnit("Alpha", "xcite"),
+    b = newUnit("Beta", "xcite");
+  state.config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 3,
+    units: [
+      a,
+      { ...b, dailyPlan: { mode: "off", excluded: [] } },
+      { ...newUnit("Past", "flash"), retired: true },
+    ],
+    sources: [],
+    assignments: {},
+    identifierMappings: [],
+  });
+  state.search = { unit: a.id };
+  state.reports = [];
+  const Component = (Route as unknown as MockRoute).component;
+  const { container } = render(<Component />);
+  const print = container.querySelector("section")!;
+  const spy = vi.spyOn(window, "print").mockImplementation(() => {
+    expect(print.querySelectorAll("h2")).toHaveLength(2);
+    expect(print.textContent).toContain("0 of 0 scheduled days");
+    expect(print.textContent).toContain("0 of 15 scheduled days");
+    expect(print.textContent).not.toContain("Past");
+  });
+  try {
+    fireEvent.click(screen.getByText("Print department summary"));
+    expect(spy).toHaveBeenCalledOnce();
+    expect(print.querySelectorAll("h2")).toHaveLength(1);
+  } finally {
+    spy.mockRestore();
   }
 });

@@ -716,11 +716,12 @@ export function parseSnapshotManifest(textValue) {
   list(m.history.entries, 10000);
   if (m.history.coverage === "unavailable") check(m.history.entries.length === 0);
   for (const h of m.history.entries) {
-    keys(h, ["id", "type", "at"], ["previous", "batchId"]);
+    keys(h, ["id", "type", "at"], ["previous", "batchId", "note"]);
     check(reports.has(h.id), "GRAPH_INVALID");
     enumeration(h.type, types);
     optional(h, "previous", (x) => enumeration(x, types));
     integer(h.at);
+    optional(h, "note", (x) => { text(x, 300); check(x.trim().length > 0); });
     optional(h, "batchId", (x) => integer(x, 1));
   }
   const active = new Map(),

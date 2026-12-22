@@ -22,6 +22,7 @@ export function ScannerLights() {
           <li
             key={group.unitId ?? group.folders[0]?.id}
             data-unit-id={group.unitId}
+            data-access={status.state}
             className="flex items-center gap-2 text-xs"
             title={`${group.name}: ${status.label} · ${status.at ? `last checked ${status.at}` : "not checked"}`}
           >

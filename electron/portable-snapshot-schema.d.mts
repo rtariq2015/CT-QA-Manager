@@ -87,6 +87,7 @@ export interface PortableSnapshotManifest {
       previous?: ReportType;
       at: number;
       batchId?: number;
+      note?: string;
     }[];
   };
   members: SnapshotMember[];

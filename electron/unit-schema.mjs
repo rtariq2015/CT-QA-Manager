@@ -446,7 +446,7 @@ export function validateConfig(raw) {
         "systemId",
         "provisional",
         "retired",
-        ...(raw.schemaVersion === 3 ? ["location", "archiveNaming", "color"] : []),
+        ...(raw.schemaVersion === 3 ? ["location", "archiveNaming", "color", "dailyPlan"] : []),
       ]) ||
       !validId(u.id, "unit") ||
       ids.has(u.id) ||
@@ -470,6 +470,25 @@ export function validateConfig(raw) {
         : u.archiveRoot !== archiveRootFor(u.id, u.archiveNaming))
     )
       fail("Unsafe or duplicate archive root");
+    if (u.dailyPlan !== undefined) {
+      const p = u.dailyPlan;
+      if (
+        !object(p) ||
+        Object.keys(p).some((k) => !["mode", "excluded"].includes(k)) ||
+        !["default", "every", "weekdays", "weekends", "off"].includes(p.mode) ||
+        !Array.isArray(p.excluded) ||
+        p.excluded.length > 366 ||
+        new Set(p.excluded).size !== p.excluded.length ||
+        p.excluded.some(
+          (day) =>
+            typeof day !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+            !Number.isFinite(Date.parse(day)) ||
+            new Date(day).toISOString().slice(0, 10) !== day,
+        )
+      )
+        fail("Invalid scanner schedule");
+    }
     if (u.color !== undefined) {
       if (
         typeof u.color !== "string" ||

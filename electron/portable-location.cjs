@@ -111,12 +111,19 @@ function createQaState({
                 !e.id.length ||
                 e.id.length > 4096 ||
                 Object.keys(e).some(
-                  (k) => !["id", "type", "previous", "at", "batchId"].includes(k),
+                  (k) => !["id", "type", "previous", "at", "batchId", "note"].includes(k),
                 ) ||
                 !["Daily", "Monthly", "Other"].includes(e.type) ||
                 (e.previous !== undefined && !["Daily", "Monthly", "Other"].includes(e.previous)) ||
                 !Number.isSafeInteger(e.at) ||
                 e.at < 0 ||
+                (e.note !== undefined &&
+                  (typeof e.note !== "string" ||
+                    !e.note.trim() ||
+                    e.note.length > 300 ||
+                    Array.from(e.note).some(
+                      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+                    ))) ||
                 (e.batchId !== undefined && (!Number.isSafeInteger(e.batchId) || e.batchId < 1))
               )
                 fail("QA_STATE_HISTORY");
