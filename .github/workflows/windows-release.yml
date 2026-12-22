@@ -153,7 +153,7 @@ jobs:
           $fourth = Open-And-Close $fresh (Join-Path $env:RUNNER_TEMP 'CTQA machine one') -StartEmpty
           if ($fourth -eq $third) { throw 'A replaced folder reused the deleted workspace identity.' }
           if (@(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'CTQA machine one/QA Profiles') -Filter '*.previous-*').Count -ne 1) { throw 'The deleted folder cache was not kept aside.' }
-      - name: Zip and upload the Windows folder
+      - name: Zip and upload the Windows program and offline update
         if: ${{ !inputs.diagnostics_only }}
         shell: pwsh
         run: |
@@ -163,7 +163,14 @@ jobs:
             throw "Windows package is incomplete."
           }
           Compress-Archive -LiteralPath $folder -DestinationPath $zip
-          # 6.0 requires a separate library conversion. Do not ship a 5.x in-place patch.
-          "$((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant())  $zip" | Set-Content -Encoding ascii SHA256SUMS.txt
-          gh release upload $env:RELEASE_TAG $zip SHA256SUMS.txt
+          $update = "electron-release/CT QA Manager Update"
+          $patch = "CT-QA-Manager-Update-x64.zip"
+          foreach ($file in @("Apply-Update.cmd", "Update-CT-QA-Manager.exe", "launcher.bin", "resources/app/package.json")) {
+            if (!(Test-Path -LiteralPath "$update/$file" -PathType Leaf)) { throw "Incomplete update package." }
+          }
+          Compress-Archive -LiteralPath $update -DestinationPath $patch
+          @($zip, $patch) | ForEach-Object {
+            "$((Get-FileHash -Algorithm SHA256 $_).Hash.ToLowerInvariant())  $_"
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+          gh release upload $env:RELEASE_TAG $zip $patch SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { throw "Upload failed." }
