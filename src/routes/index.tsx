@@ -113,6 +113,8 @@ function Today() {
     [groups, byUnit],
   );
   const assigned = scanners.filter(({ results }) => results).length;
+  const recorded = scanners.reduce((total, row) => total + (row.results?.monthly.done ?? 0), 0);
+  const expected = assigned * MONTHLY_CHECKLIST.length;
   const received = scanners.filter(({ results }) => results?.daily.length).length;
   const filing = pending.filter((report) => reportReviewLane(report) === "filing").length;
   const exceptions = pending.length - filing;
@@ -164,6 +166,50 @@ function Today() {
           </Button>
         )}
       </header>
+      {expected > 0 && (
+        <section aria-label="Manager overview" className="mb-4 grid gap-2 sm:grid-cols-3">
+          <Link
+            to="/monthly"
+            search={{ month }}
+            className="rounded-lg border bg-card p-4 hover:border-primary"
+          >
+            <h2 className="text-sm font-medium text-muted-foreground">
+              Monthly checklist · {month}
+            </h2>
+            <strong className="text-2xl tabular-nums">
+              {Math.floor((100 * recorded) / expected)}%
+            </strong>
+            <p className="text-sm">
+              {recorded} of {expected} tests recorded across {assigned}{" "}
+              {assigned === 1 ? "scanner" : "scanners"}
+            </p>
+            <progress
+              aria-label="Recorded monthly tests"
+              max={expected}
+              value={recorded}
+              className="mt-2 h-2 w-full accent-primary"
+            />
+          </Link>
+          <Link
+            to="/monthly"
+            search={{ month }}
+            className="rounded-lg border bg-card p-4 hover:border-primary"
+          >
+            <h2 className="text-sm font-medium text-muted-foreground">Monthly tests remaining</h2>
+            <strong className="text-2xl tabular-nums">{expected - recorded}</strong>
+            <p className="text-sm">
+              Open the checklist to find missing tests. Recorded tests can include exceptions.
+            </p>
+          </Link>
+          <Link to="/review" className="rounded-lg border bg-card p-4 hover:border-primary">
+            <h2 className="text-sm font-medium text-muted-foreground">Review tasks</h2>
+            <strong className="text-2xl tabular-nums">{reviewCount}</strong>
+            <p className="text-sm">
+              {exceptions} exceptions · {filing} filing decisions · {importIssues} import issues
+            </p>
+          </Link>
+        </section>
+      )}
       <StorageSummary />
       {attention.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
@@ -364,7 +410,8 @@ function Today() {
                       {monthly.passed}/{MONTHLY_CHECKLIST.length} OK
                     </span>
                     <span className="block text-xs text-muted-foreground">
-                      {monthly.done} recorded
+                      {monthly.done} recorded ·{" "}
+                      {Math.floor((100 * monthly.done) / MONTHLY_CHECKLIST.length)}%
                     </span>
                   </span>
                   {monthly.exceptions > 0 ? (
@@ -381,7 +428,7 @@ function Today() {
                     <span
                       className="block h-full rounded-full"
                       style={{
-                        width: `${(monthly.passed / MONTHLY_CHECKLIST.length) * 100}%`,
+                        width: `${(monthly.done / MONTHLY_CHECKLIST.length) * 100}%`,
                         background: scanColor[scanner],
                       }}
                     />

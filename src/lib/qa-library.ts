@@ -227,6 +227,39 @@ export function buildCsv(reports: Report[], config?: Config, inventory?: ExportI
 const esc = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
+// Offline, script-free charts. Printed results are independent of filing and PDF inclusion.
+function executiveSummary(reports: Report[]) {
+  const count = (status: string) => reports.filter((r) => r.printedStatus === status).length;
+  const ok = count("OK"),
+    failed = count("NOT OK"),
+    aborted = count("Aborted");
+  const bar = (label: string, total: number, color: string) =>
+    '<div class="bar"><span>' +
+    esc(label) +
+    '</span><div><i style="border-color:' +
+    color +
+    ";width:" +
+    (100 * total) / Math.max(reports.length, 1) +
+    '%"></i></div><b>' +
+    total +
+    "</b></div>";
+  const types = ["Daily", "Monthly", "Other"]
+    .map((type) => bar(type, reports.filter((r) => r.type === type).length, "#087b79"))
+    .join("");
+  return (
+    '<section><h2>Manager summary</h2><div class="charts"><div><h3>Filing categories</h3>' +
+    types +
+    "</div><div><h3>Printed results</h3>" +
+    bar("OK", ok, "#147357") +
+    bar("NOT OK", failed, "#ac2840") +
+    bar("Aborted", aborted, "#985300") +
+    bar("Unavailable", reports.length - ok - failed - aborted, "#546679") +
+    "</div></div><p>Incomplete extraction · " +
+    reports.filter((r) => r.extractionIncomplete).length +
+    " reports. Check the source PDFs. Counts cover this selection only.</p></section>"
+  );
+}
+
 export function buildSummaryHtml(
   reports: Report[],
   title: string,
@@ -242,7 +275,7 @@ export function buildSummaryHtml(
     .join("");
   const notOk = reports.filter((r) => r.printedStatus === "NOT OK").length;
   const included = inventory?.filter((i) => i.state === "included").length;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}</style></head><body><h1>${esc(title)}</h1><p>${reports.length} selected reports · ${notOk} with printed NOT OK. ${included === undefined ? "Metadata-only listing; PDF inclusion not checked." : `${included} PDFs included; ${reports.length - included} omitted.`} Filing labels are organisation only, not clinical sign-off. Structure checks are not clinical validation; absent stored digests cannot establish original byte identity.</p><table><thead><tr>${["Physical scanner", "Unit ID", "Identity state", "Model", "Date", "Original file", "Filing", "Printed result", "Report ID", "Export path", "PDF inclusion", "Reason", "Verification", "Incomplete extraction"].map((value) => `<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px;color:#18313e;overflow-wrap:anywhere}h1{font-size:22px}h2,h3{margin:6px 0}section{padding:14px;border:1px solid #a1b6bc;border-radius:8px;break-inside:avoid}.charts{display:grid;grid-template-columns:1fr 1fr;gap:32px}.bar{display:grid;grid-template-columns:108px 1fr 48px;gap:8px;align-items:center;margin:8px 0}.bar i{display:block;border-top:10px solid}.bar b{text-align:right}th{background:#e6f0f1}tr{break-inside:avoid}@page{size:landscape;margin:12mm}@media print{body{margin:0;font-size:10pt}table{table-layout:fixed;font-size:8pt}body th,body td{padding:3px}thead{display:table-header-group}}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}</style></head><body><h1>${esc(title)}</h1>${executiveSummary(reports)}<p>${reports.length} selected reports · ${notOk} with printed NOT OK. ${included === undefined ? "Metadata-only listing; PDF inclusion not checked." : `${included} PDFs included; ${reports.length - included} omitted.`} Filing labels are organisation only, not clinical sign-off. Structure checks are not clinical validation; absent stored digests cannot establish original byte identity.</p><table><thead><tr>${["Physical scanner", "Unit ID", "Identity state", "Model", "Date", "Original file", "Filing", "Printed result", "Report ID", "Export path", "PDF inclusion", "Reason", "Verification", "Incomplete extraction"].map((value) => `<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
 }
 
 export function download(name: string, data: BlobPart, type: string) {

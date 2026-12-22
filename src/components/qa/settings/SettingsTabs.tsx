@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Upload } from "lucide-react";
 import { toast } from "sonner";
+import { TroubleshootingGuide } from "./TroubleshootingGuide";
 import { DriveBackup } from "@/components/qa/DriveBackup";
 import { LiveLogView } from "@/components/qa/LiveLog";
 import { Button } from "@/components/ui/button";
@@ -229,6 +230,7 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
         </section>
       </TabsContent>
       <TabsContent value="troubleshooting">
+        <TroubleshootingGuide />
         <section className="rounded-lg border bg-card p-4">
           <h2 className="mb-1 font-medium">Problem report</h2>
           <p className="mb-3 text-sm text-muted-foreground">

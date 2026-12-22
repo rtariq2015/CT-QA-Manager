@@ -282,6 +282,9 @@ it("round-trips quotes/newlines/CR and escapes every summary metadata field", ()
   const rows = csvRows(buildCsv([report]));
   expect(rows[1]![rows[0]!.indexOf("Original file")]).toBe(report.fileName);
   const html = buildSummaryHtml([report], "<script>SYNTHETIC</script>");
+  expect(html).toContain("Manager summary");
+  expect(html).toContain("Printed results");
+  expect(html).toContain("Filing categories");
   expect(html).not.toContain("<img");
   expect(html).not.toContain("<script>");
   expect(html).toContain("&lt;img");

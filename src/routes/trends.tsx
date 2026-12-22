@@ -1,3 +1,4 @@
+import { CompareScanners } from "@/components/qa/CompareScanners";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit, defaultUnit } from "@/lib/qa-unit-views";
 import { Button } from "@/components/ui/button";
@@ -245,6 +246,7 @@ function Trends() {
                   : "Not enough comparable reports to show a direction. At least 4 are needed."}
               </p>
             </div>
+            <CompareScanners key={tableScope} selected={selected} range={range} />
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
               <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />

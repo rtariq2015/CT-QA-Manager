@@ -268,6 +268,10 @@ it("requires exact cohort selection for ambiguous old context links and never mi
 });
 it("Today warning navigates to the exact derived episode and physical scanner", async () => {
   const f = await mount({ today: true });
+  expect(screen.getByRole("progressbar", { name: "Recorded monthly tests" })).toHaveAttribute(
+    "max",
+    "16",
+  );
   const links = screen
     .getAllByRole("link")
     .filter((a) => a.textContent?.includes("across 4 distinct comparable reports"));
@@ -494,4 +498,22 @@ it("does not show a Today four-report warning for only two reports with routine/
   fireEvent.click(links[0]!);
   expect(router.links[0]?.search).toMatchObject({ unit: f.b.id });
   expect(trendCohorts(f.raw, f.a.id, "drive").flatMap((c) => c.points)).toHaveLength(4);
+});
+it("compares separate scanners on shared scales without pooling readings", async () => {
+  const f = await mount();
+  fireEvent.click(screen.getByText("Compare scanners"));
+  fireEvent.change(screen.getByLabelText("Second scanner"), { target: { value: f.b.id } });
+  expect(screen.getAllByRole("figure")).toHaveLength(2);
+  expect(screen.getByText(/Shared dates/)).toBeVisible();
+  expect(screen.getByText("4 readings from 4 reports")).toBeVisible();
+});
+it("does not compare scanners with different printed limits", async () => {
+  const f = await mount({
+    change: (rows) =>
+      rows.map((r) => ({ ...r, measurements: r.measurements.map((m) => ({ ...m, upper: 12 })) })),
+  });
+  fireEvent.click(screen.getByText("Compare scanners"));
+  fireEvent.change(screen.getByLabelText("Second scanner"), { target: { value: f.b.id } });
+  expect(screen.getByText(/No matching series/)).toBeVisible();
+  expect(screen.queryByRole("figure")).toBeNull();
 });

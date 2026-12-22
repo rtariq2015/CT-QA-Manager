@@ -1,4 +1,5 @@
 import { unitLabel } from "@/lib/qa-identity";
+import { FilingHistory } from "@/components/qa/FilingHistory";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { countByUnit, modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { FailedImports } from "@/components/qa/FailedImports";
@@ -273,7 +274,7 @@ function Review() {
     const idx = scoped.indexOf(current);
     const next = scoped[idx + 1] ?? scoped[idx - 1];
     try {
-      if (!(await file(current.id, type))) {
+      if (!(await (acknowledged ? file(current.id, type, true) : file(current.id, type)))) {
         wait();
         return;
       }
@@ -412,6 +413,7 @@ function Review() {
           Show all waiting items ({totalWaiting})
         </button>
       )}
+      <FilingHistory />
     </div>
   );
 

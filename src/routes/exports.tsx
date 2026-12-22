@@ -321,7 +321,7 @@ function Exports() {
         <ExportCard
           icon={<FileText />}
           title="Printable summary"
-          text="A page listing every report, ready to print for your binder. PDFs are not included."
+          text="Manager charts and a report inventory, ready to print for your binder. PDFs are not included."
           onClick={() => exportMetadata("html")}
           disabled={!list.length}
           label="Download summary"

@@ -113,7 +113,7 @@ export function useFilingActions(
   blocked: () => boolean,
 ) {
   const file = useCallback(
-    async (id: string, type: ReportType) => {
+    async (id: string, type: ReportType, acknowledged = false) => {
       if (qaCommitInProgress()) return false;
       return withQaWriteAdmission(async (admission) => {
         const report = currentReports().find((r) => r.id === id);
@@ -128,7 +128,11 @@ export function useFilingActions(
         )
           return false;
         qaCommit(admission, () => {
-          log("info", "filing", `${report.fileName} filed as ${type}`);
+          log(
+            "info",
+            "filing",
+            `${report.fileName} ${acknowledged ? "acknowledged as" : "filed as"} ${type}`,
+          );
         });
         return true;
       });

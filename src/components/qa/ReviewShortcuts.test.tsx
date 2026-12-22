@@ -535,3 +535,19 @@ it("shows month-specific counts and can return to the complete queue in one clic
   expect(screen.getByRole("button", { name: "QA exceptions (2)" })).toBeVisible();
   expect(qa.pending).toHaveLength(2);
 });
+it("searches retained decisions and identifies new acknowledgments", async () => {
+  const h = await mount();
+  const id = current();
+  await act(async () => {
+    await h.qa.file(id, "Daily", true);
+  });
+  fireEvent.click(screen.getByText("Filing and acknowledgment history"));
+  const input = await screen.findByLabelText("Search filing history");
+  fireEvent.change(input, { target: { value: "no such report" } });
+  expect(screen.getByText("0 matching entries")).toBeVisible();
+  fireEvent.change(input, { target: { value: id } });
+  expect(screen.getByText("Filed as Daily")).toBeVisible();
+  fireEvent.change(input, { target: { value: "acknowledged" } });
+  fireEvent.click(screen.getByRole("button", { name: "Recent actions" }));
+  expect(screen.getByText(/acknowledged as Daily/)).toBeVisible();
+});
