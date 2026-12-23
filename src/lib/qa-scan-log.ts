@@ -7,7 +7,9 @@ import { reviewReasonCode } from "./qa-triage";
 export const SCAN_HISTORY_KEY = "qa-scan-history";
 const HISTORY_LIMIT = 60;
 
+export type ScanTrigger = "startup" | "scheduled" | "recovery" | "manual" | "file-change";
 export interface ScanSummary {
+  trigger?: ScanTrigger;
   at: string;
   source: FolderKind | "selected-files" | "saved-catalog";
   configuredFolder?: number;
@@ -51,13 +53,14 @@ export function clearScanHistory() {
   try { localStorage.removeItem(SCAN_HISTORY_KEY); } catch { /* storage unavailable */ }
 }
 
-export function startScan(source: ScanSummary["source"], sourceReadMs = 0, configuredFolder?: number, unchanged = 0) {
+export function startScan(source: ScanSummary["source"], sourceReadMs = 0, configuredFolder?: number, unchanged = 0, trigger?: ScanTrigger) {
   const start = performance.now();
   const timings: number[] = [];
   const seenReports = new Set<string>();
   const reviewReports = new Set<string>();
   const filedReviewReports = new Set<string>();
   const summary: ScanSummary = {
+    ...(trigger ? { trigger } : {}),
     at: new Date().toISOString(), source, sourceReadMs, durationMs: 0, found: 0, read: 0,
     failed: 0, empty: 0, automaticallyFiled: {}, filedForReview: 0, cached: 0, duplicateReads: 0, queuedForReview: 0, printedNotOk: 0, saved: 0, archiveFailed: 0,
     readTimingMs: null, readErrors: {}, reviewReasons: {}, reportsByScanner: {},

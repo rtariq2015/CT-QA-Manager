@@ -4,7 +4,13 @@ import {
   type RefreshRow,
   type RefreshTotals,
 } from "@/lib/qa-refresh-summary";
-import { scannerRefreshEvent, connectionReason, reconnectEvent } from "./settings/connection";
+import { publishSchedule } from "@/lib/qa-refresh-clock";
+import {
+  folderRetryEvent,
+  scannerRefreshEvent,
+  connectionReason,
+  reconnectEvent,
+} from "./settings/connection";
 import { createFolderRetries } from "@/lib/qa-folder-retries";
 import {
   pendingIdentification,
@@ -16,7 +22,7 @@ import { unitDisplayName } from "@/lib/qa-unit-name";
 import { importsReady } from "@/lib/qa-import-gate";
 import { bindingIsCurrent, type ImportBinding } from "@/lib/qa-identity";
 import type { Source } from "@/lib/qa-settings";
-import { placeSavedReport } from "@/lib/qa-pdf";
+import { RepeatedEmptyPdf, placeSavedReport } from "@/lib/qa-pdf";
 import { PdfReadError, pdfReadErrorCode } from "@/lib/qa-read-error";
 import { useEffect, useRef, useState } from "react";
 import { desktop, type DesktopBridge, type FolderIssue } from "@/lib/qa-desktop";
@@ -30,7 +36,7 @@ import {
 import { toast } from "sonner";
 import { useQa } from "@/lib/qa-store";
 import { completedHere } from "@/lib/qa-activity";
-import { startScan } from "@/lib/qa-scan-log";
+import { startScan, type ScanTrigger } from "@/lib/qa-scan-log";
 import { log, markFolderOpened, recordFolderCheck, setConnection } from "@/lib/qa-logger";
 import { finishStartupCheck } from "@/lib/qa-startup-check";
 
@@ -121,6 +127,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   } = useQa();
   const [rescan, setRescan] = useState(false);
   const fullRescan = useRef(false);
+  const pendingTrigger = useRef<ScanTrigger>("manual");
   const identification = usePdfIdentification(
     autoConnect
       ? () => {
@@ -151,14 +158,15 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     configuredFolder?: number,
     source?: Source,
     beforeDecision?: () => Promise<void>,
-    session?: { totals: RefreshTotals; known: Set<string> },
+    session?: { totals: RefreshTotals; known: Set<string>; trigger: ScanTrigger },
   ) {
     const binding = bindingFor(source);
     let imported = false;
-    const scan = startScan(kind, sourceReadMs, configuredFolder);
+    const scan = startScan(kind, sourceReadMs, configuredFolder, 0, session?.trigger);
     let ok = 0,
       bad = 0,
       skipped = 0,
+      repeatedEmpty = 0,
       unidentified = 0,
       saved = 0,
       unsaved = 0,
@@ -324,6 +332,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               log("error", "file", `${relativePath}: printed by ${error.printed}, not read`);
             }
             scan.recordFailure(error);
+            if (error instanceof RepeatedEmptyPdf) repeatedEmpty++;
             if (pdfReadErrorCode(error) === "empty-pdf") skipped++;
             else bad++;
           }
@@ -335,7 +344,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       throw error;
     } finally {
       if (imported && source?.id && currentBinding(binding)) completedHere(source, true);
-      if (session) session.totals.issues += bad + skipped + unidentified + unsaved;
+      if (session) session.totals.issues += bad + skipped - repeatedEmpty + unidentified + unsaved;
       setConnection({ state: "ready" });
       setBusy(null);
     }
@@ -368,7 +377,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       );
     const message = `${ok} reports read${placed ? ` · ${placed} earlier reports connected to this scanner` : ""}${desktop() ? ` · ${saved} new PDFs saved to QA Library` : ""}${bad ? ` · ${bad} source issues require attention` : ""}${skipped ? ` · ${skipped} empty skipped` : ""}${unidentified ? ` · ${unidentified} not read: scanner not chosen` : ""}${unsaved ? ` · ${unsaved} copies could not be saved` : ""}`;
     if (bad || unsaved || unidentified) toast.warning(message);
-    else if (ok || !unchanged) toast.success(message);
+    else if (ok || (!unchanged && !repeatedEmpty)) toast.success(message);
     onDone?.();
     return false;
   }
@@ -390,6 +399,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   const retries = useRef<ReturnType<typeof createFolderRetries> | null>(null);
   if (!retries.current)
     retries.current = createFolderRetries((id) => {
+      if (!fullRescan.current && !retryTargets.current.size) pendingTrigger.current = "recovery";
       retryTargets.current.add(id);
       setRescan(true);
     });
@@ -421,15 +431,17 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         log("warning", "folder", "Local change detection unavailable. Scheduled checks continue.");
         return;
       }
+      if (!fullRescan.current && !retryTargets.current.size) pendingTrigger.current = "file-change";
       retryTargets.current.add(id);
       setRescan(true);
     });
   }, [autoConnect]);
-  async function connectAll(targets?: Set<string>) {
+  async function connectAll(targets?: Set<string>, trigger: ScanTrigger = "manual") {
     const d = desktop();
     if (!d || !catalogReadyForScan || !settingsReady) return;
     if (identification.hasPending()) return;
     if (scanning.current) {
+      if (!reconnectPending.current) pendingTrigger.current = trigger;
       if (targets) for (const id of targets) retryTargets.current.add(id);
       else reconnectPending.current = true;
       return;
@@ -447,7 +459,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     const known = new Set((latestReports?.() ?? []).map((r) => r.id));
     scanning.current = true;
     try {
-      for (const [index, s] of cfg.sources.entries()) {
+      const ordered = Array.from(cfg.sources.entries());
+      // Let local folders load first while Windows restores its network sessions.
+      if (trigger === "startup")
+        ordered.sort(
+          ([, a], [, b]) => Number(kindOf(a) === "network") - Number(kindOf(b) === "network"),
+        );
+      for (const [index, s] of ordered) {
         if (localStorage.getItem(SETTINGS_KEY) !== saved) {
           overall.partial = true;
           break;
@@ -459,7 +477,6 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           cfg.units.find((u) => u.id === s.unitId)?.retired
         )
           continue;
-        setBusy(`Connecting ${s.name}…`);
         const unit = cfg.units.find((u) => u.id === s.unitId);
         const key = unit?.id ?? s.id!;
         const totals = rows.get(key) ?? {
@@ -468,6 +485,15 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           reasons: new Set<string>(),
         };
         rows.set(key, totals);
+        if ((trigger === "scheduled" || trigger === "recovery") && retries.current!.blocked(s)) {
+          totals.partial = true;
+          totals.issues++;
+          totals.reasons.add(
+            "Automatic checks paused for this folder. Verify access in Settings, then retry.",
+          );
+          continue;
+        }
+        setBusy(`Connecting ${s.name}…`);
         totals.folders++;
         const connectionStart = performance.now();
         const kind = kindOf(s);
@@ -479,14 +505,20 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
             break;
           }
           recordFolderCheck(s, res.ok);
-          if (res.ok) retries.current!.recover(s.id!);
+          if (res.ok) {
+            if (retries.current!.pending(s.id!))
+              log("success", "folder", `Folder ${index + 1} reconnected. Checking PDFs now.`);
+            retries.current!.recover(s.id!);
+          }
           const sourceReadMs = Math.round(performance.now() - connectionStart);
           if (res.ok && cfg.units.find((u) => u.id === s.unitId)?.provisional) {
             totals.issues++;
             totals.reasons.add("Confirm the scanner model in Settings.");
             // Nothing from this folder can be filed yet, so say it once instead of once per PDF.
             await d.endFolderScan(res.id);
-            startScan(kind, sourceReadMs, index + 1).finish(0, { code: "scanner-unconfirmed" });
+            startScan(kind, sourceReadMs, index + 1, 0, trigger).finish(0, {
+              code: "scanner-unconfirmed",
+            });
             const message = `Confirm the model of ${s.name} in Settings. Its ${res.total} PDFs were not read.`;
             log("warning", "folder", message);
             toast.warning(message, { id: `unconfirmed-${s.id}` });
@@ -496,14 +528,19 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
             totals.issues++;
             const issue = res.diagnostic;
             totals.reasons.add(connectionReason(issue));
+            const repeated = retries.current!.pending(s.id!);
             retries.current!.fail(s, issue.code);
-            startScan(kind, sourceReadMs, index + 1).finish(0, issue);
+            if (kind === "network" && retries.current!.pending(s.id!)) {
+              totals.reasons.add("This folder will retry automatically and scan when available.");
+            }
+            startScan(kind, sourceReadMs, index + 1, 0, trigger).finish(0, issue);
             log(
               "error",
               "folder",
               `${res.error} (${issue.code}${issue.nativeCode === undefined ? "" : `, code ${issue.nativeCode}`})`,
             );
-            toast.error(res.error);
+            if (!repeated || trigger === "manual" || !retries.current!.pending(s.id!))
+              toast.error(connectionReason(issue));
             continue;
           }
           let ended = false;
@@ -524,7 +561,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               index + 1,
               s,
               end,
-              { totals, known },
+              { totals, known, trigger },
             );
             if (stopped) {
               totals.partial = true;
@@ -566,13 +603,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     }
   }
   useEffect(() => {
-    if (!autoConnect || !catalogReadyForScan) return;
+    if (!autoConnect || !catalogReadyForScan || !settingsReady) return;
     let active = true;
     const loadSettings = async () => {
       if (!active || initialConnection.current) return;
       initialConnection.current = true;
       try {
-        await connectAll();
+        await connectAll(undefined, "startup");
       } finally {
         finishStartupCheck();
       }
@@ -580,13 +617,17 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     let timer: number | undefined;
     const schedule = () => {
       window.clearInterval(timer);
+      publishSchedule();
       const saved = localStorage.getItem(SETTINGS_KEY);
       if (!saved || !desktop()) return;
       try {
         const { sync } = normalizeConfig(JSON.parse(saved));
+        publishSchedule(sync);
         if (sync !== "launch")
           timer = window.setInterval(
             () => {
+              publishSchedule(sync);
+              pendingTrigger.current = "scheduled";
               fullRescan.current = true;
               setRescan(true);
             },
@@ -603,20 +644,35 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     return () => {
       active = false;
       window.clearInterval(timer);
+      publishSchedule();
       window.removeEventListener("ctqa:settings", schedule);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoConnect, catalogReadyForScan]);
+  }, [autoConnect, catalogReadyForScan, settingsReady]);
 
   // Saving settings pauses reading for a moment. A request made meanwhile is kept, not lost.
   useEffect(() => {
     if (!autoConnect) return;
     const again = () => {
+      pendingTrigger.current = "manual";
       fullRescan.current = true;
       setRescan(true);
     };
     window.addEventListener(reconnectEvent, again);
+    const retry = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (
+        !id ||
+        !config.sources.some((s) => s.id === id && s.enabled !== false && hasFolderPath(s))
+      )
+        return;
+      pendingTrigger.current = "manual";
+      retryTargets.current.add(id);
+      setRescan(true);
+    };
+    window.addEventListener(folderRetryEvent, retry);
     const one = (event: Event) => {
+      pendingTrigger.current = "manual";
       const id = (event as CustomEvent<string>).detail;
       if (!id) return;
       for (const s of config.sources)
@@ -629,6 +685,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     window.addEventListener("online", online);
     return () => {
       window.removeEventListener(reconnectEvent, again);
+      window.removeEventListener(folderRetryEvent, retry);
       window.removeEventListener(scannerRefreshEvent, one);
       window.removeEventListener("online", online);
     };
@@ -640,7 +697,9 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     const targets = fullRescan.current ? undefined : new Set(retryTargets.current);
     retryTargets.current.clear();
     fullRescan.current = false;
-    void connectAll(targets).catch((error) => toast.error(String(error)));
+    const trigger = pendingTrigger.current;
+    pendingTrigger.current = "manual";
+    void connectAll(targets, trigger).catch((error) => toast.error(String(error)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rescan, catalogReadyForScan, settingsReady]);
 

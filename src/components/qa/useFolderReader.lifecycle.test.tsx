@@ -133,3 +133,67 @@ it("automatically retries only offline folders and resets after recovery without
     vi.useRealTimers();
   }
 });
+
+it("keeps retrying a temporary network outage, scans on recovery and isolates denied logins", async () => {
+  const { retryFolder } = await import("./settings/connection");
+  const { refreshSchedule } = await import("@/lib/qa-refresh-clock");
+  vi.useFakeTimers();
+  const u = newUnit("Synthetic", "drive");
+  const a = newSource(u, String.raw`\\synthetic\qa`, "network");
+  const b = newSource(u, String.raw`\\synthetic\denied`, "network");
+  const local = newSource(u, "/synthetic/reports");
+  state.config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 2,
+    units: [u],
+    sources: [a, b, local],
+    assignments: {},
+  });
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.config));
+  let ready = false;
+  const start = vi.fn(async (s: typeof a) => {
+    if (s.id === b.id || (s.id === a.id && !ready))
+      return {
+        ok: false,
+        error: "Synthetic",
+        diagnostic: { code: s.id === b.id ? "network-login-failed" : "folder-unavailable" },
+      };
+    return { ok: true, id: s.id, total: 0 };
+  });
+  const next = vi.fn(async (_id: string) => ({
+    files: [],
+    unreadableFiles: [],
+    unchanged: 0,
+    done: true,
+  }));
+  Object.assign(window, {
+    ctqaDesktop: { startFolderScan: start, nextFolderBatch: next, endFolderScan: vi.fn() },
+  });
+  try {
+    await act(async () => {
+      renderHook(() => useFolderReader(undefined, true));
+    });
+    expect(start.mock.calls[0]?.[0].id).toBe(local.id);
+    expect(refreshSchedule()?.interval).toBe("5");
+    expect(getScanHistory().at(-1)?.trigger).toBe("startup");
+    for (const delay of [30, 60, 120])
+      await act(async () => vi.advanceTimersByTimeAsync(delay * 1000));
+    expect(start.mock.calls.filter(([s]) => s.id === a.id)).toHaveLength(4);
+    expect(getScanHistory().at(-1)?.trigger).toBe("recovery");
+    ready = true;
+    await act(async () => vi.advanceTimersByTimeAsync(90000));
+    expect(next).toHaveBeenCalledWith(a.id);
+    expect(getScanHistory().at(-1)?.trigger).toBe("scheduled");
+    expect(start.mock.calls.filter(([s]) => s.id === b.id)).toHaveLength(1);
+    start.mockClear();
+    await act(async () => retryFolder(a.id!));
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: a.id }));
+    expect(getScanHistory().at(-1)?.trigger).toBe("manual");
+    start.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(211000));
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});

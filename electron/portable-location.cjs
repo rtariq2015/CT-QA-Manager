@@ -155,6 +155,7 @@ function createQaState({
               "at",
               "source",
               "configuredFolder",
+              "trigger",
               "durationMs",
               "sourceReadMs",
               "found",
@@ -185,6 +186,7 @@ function createQaState({
                   typeof e !== "object" ||
                   typeof e.at !== "string" ||
                   Object.keys(e).some((k) => !fields.includes(k)) ||
+                  (e.trigger !== undefined && !["startup", "scheduled", "recovery", "manual", "file-change"].includes(e.trigger)) ||
                   (e.duplicateReads !== undefined && (!Number.isSafeInteger(e.duplicateReads) || e.duplicateReads < 0)) ||
                   !["local", "network", "selected-files", "saved-catalog"].includes(e.source) ||
                   (e.sourceError &&

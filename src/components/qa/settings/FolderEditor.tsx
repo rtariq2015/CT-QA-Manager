@@ -4,7 +4,7 @@ import { useConnection } from "@/components/qa/LiveLog";
 import { Button } from "@/components/ui/button";
 import { folderCheck } from "@/lib/qa-logger";
 import { hasFolderPath, kindOf, type FolderKind, type Source } from "@/lib/qa-settings";
-import { loginKey, passwordKey } from "./connection";
+import { retryFolder, loginKey, passwordKey } from "./connection";
 import { inp } from "./styles";
 import type { SettingsEditor } from "./useSettingsEditor";
 
@@ -118,6 +118,15 @@ export function FolderEditor({
                     ? "Opened"
                     : "Not checked"}
           </p>
+          {check?.ok === false && kind === "network" && s.enabled !== false && (
+            <p className="mt-1 max-w-prose text-sm">
+              {mapped
+                ? "Open this drive in File Explorer. If it stays disconnected, ask IT to restore the mapping or confirm the shared folder path."
+                : "Check the shared folder in File Explorer and verify the approved login."}{" "}
+              Retry checks this folder and imports new reports. Windows drive mappings stay in
+              place.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -138,9 +147,9 @@ export function FolderEditor({
               <Button
                 variant="outline"
                 disabled={testing !== undefined}
-                onClick={() => void testConnection(s, i)}
+                onClick={() => s.id && retryFolder(s.id)}
               >
-                Retry folder
+                Retry folder and scan
               </Button>
             )}
         </div>

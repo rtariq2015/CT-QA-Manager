@@ -1,3 +1,4 @@
+import { RefreshClock } from "@/components/qa/RefreshClock";
 import { RefreshResult } from "@/components/qa/RefreshResult";
 import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { UnitFilter } from "@/components/qa/UnitFilter";
@@ -143,7 +144,8 @@ function Folders() {
         <p className="mb-4 text-sm text-muted-foreground">
           {config.sync === "launch"
             ? "Automatic refresh is off. In Settings → General → Check folders, select an interval and save."
-            : `Windows checks local folders for changes and scans all enabled folders every ${config.sync} minutes.`}
+            : `Windows checks local folders for changes and scans enabled folders every ${config.sync} minute${config.sync === "1" ? "" : "s"}. `}
+          {config.sync !== "launch" && <RefreshClock />}
         </p>
       )}
 

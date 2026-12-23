@@ -19,7 +19,7 @@ export function finishRefresh(totals: RefreshTotals, targeted: boolean, rows: Re
       totals[key] += row[key];
     totals.partial ||= row.partial;
   }
-  if (!totals.folders) return;
+  if (!totals.folders && !totals.issues) return;
   latest = { rows, ...totals, at: Date.now(), targeted };
   for (const fn of listeners) fn();
 }

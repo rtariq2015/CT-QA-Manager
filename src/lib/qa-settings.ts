@@ -80,7 +80,7 @@ export interface Config {
   sources: Source[];
   dueDay: number;
   days: "every" | "weekdays";
-  sync: "launch" | "15" | "30" | "60";
+  sync: "launch" | "1" | "5" | "10" | "15" | "30" | "60";
 }
 
 export interface UnitConfig extends Config {
@@ -103,12 +103,12 @@ export const DEFAULT: Config = {
   ],
   dueDay: 10,
   days: "every",
-  sync: "30",
+  sync: "5",
 };
 
 const KINDS: readonly string[] = ["local", "network"];
 const DAYS: readonly string[] = ["every", "weekdays"];
-const SYNC: readonly string[] = ["launch", "15", "30", "60"];
+const SYNC: readonly string[] = ["launch", "1", "5", "10", "15", "30", "60"];
 
 export const isLocalPath = (p: string) => /^[a-zA-Z]:[\\/]/.test(p.trim());
 export const hasFolderPath = (source: Source) =>

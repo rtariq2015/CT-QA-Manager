@@ -54,6 +54,13 @@ interface PreparedState {
   disposed: boolean;
   committing: boolean;
 }
+// Only deduplicate notifications for identical bytes in the same configured source.
+const emptySources = new Set<string>();
+export class RepeatedEmptyPdf extends PdfReadError {
+  constructor() {
+    super("empty-pdf", "Previously reported empty PDF");
+  }
+}
 const preparations = new WeakMap<PreparedPdf, PreparedState>();
 function payload(prepared: PreparedPdf) {
   const state = preparations.get(prepared);
@@ -83,16 +90,26 @@ export async function prepareQaPdf(
     let cached: boolean;
     let digest = "";
     const { addFailedImport } = actions;
+    let emptyKey: string | undefined;
     try {
       bytes = await file.arrayBuffer();
-      if (!bytes.byteLength) throw new PdfReadError("empty-pdf", "The file is empty");
-      digest = await sha256Hex(bytes);
+      digest = bytes.byteLength ? await sha256Hex(bytes) : "";
       gate.check();
+      if (bridge && binding.sourceId && sourceKey) {
+        emptyKey = JSON.stringify([binding.sourceId, binding.bindingRevision, sourceKey, digest]);
+        if (emptySources.has(emptyKey)) throw new RepeatedEmptyPdf();
+      }
+      if (!bytes.byteLength) throw new PdfReadError("empty-pdf", "The file is empty");
       ({ report: parsed, cached } = await readQaPdf(file, bytes, digest));
     } catch (error) {
       gate.check();
       const code = pdfReadErrorCode(error);
       if (code === "empty-pdf") {
+        if (error instanceof RepeatedEmptyPdf) throw error;
+        if (emptyKey) {
+          if (emptySources.size >= 1024) emptySources.delete(emptySources.values().next().value!);
+          emptySources.add(emptyKey);
+        }
         log("info", "file", `Skipped empty PDF ${file.name}`);
         throw error;
       }

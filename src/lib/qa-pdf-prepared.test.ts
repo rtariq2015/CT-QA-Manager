@@ -275,3 +275,29 @@ it("keeps failed native catalog saves out of the report list", async () => {
   expect(a.addReport).not.toHaveBeenCalled();
   discardPreparedPdf(prepared);
 });
+
+it("suppresses only repeated empty bytes and reads a newly populated PDF at the same source", async () => {
+  const u = newUnit("Synthetic", "xcite");
+  const source = newSource(u, "/synthetic");
+  const binding = { unitId: u.id, sourceId: source.id!, bindingRevision: 1 };
+  resumeImports(
+    normalizeConfig({
+      ...DEFAULT,
+      schemaVersion: 2,
+      units: [u],
+      sources: [source],
+      assignments: {},
+    }),
+  );
+  Object.assign(window, { ctqaDesktop: { listCatalog: async () => [] } });
+  const a = actions();
+  const empty = new File([], "same.pdf");
+  Object.defineProperty(empty, "arrayBuffer", { value: async () => new ArrayBuffer(0) });
+  await expect(prepareQaPdf(empty, a, "same", binding)).rejects.toThrow("The file is empty");
+  await expect(prepareQaPdf(empty, a, "same", binding)).rejects.toThrow(
+    "Previously reported empty PDF",
+  );
+  const changed = await prepareQaPdf(pdf().file, a, "same", binding);
+  expect(changed.report.scanner).toBe("xcite");
+  discardPreparedPdf(changed);
+});

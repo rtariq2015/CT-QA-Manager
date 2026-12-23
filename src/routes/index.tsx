@@ -1,3 +1,4 @@
+import { RefreshClock } from "@/components/qa/RefreshClock";
 import { folderCheck } from "@/lib/qa-logger";
 import { MissingReports } from "@/components/qa/MissingReports";
 import { dailyDue } from "@/lib/qa-daily-plan";
@@ -158,6 +159,9 @@ function Today() {
             {fmtDate(today)}
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">Today</h1>
+          {desktop() && sources.some((s) => s.enabled !== false && s.path.trim()) && (
+            <RefreshClock />
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {desktop() && (

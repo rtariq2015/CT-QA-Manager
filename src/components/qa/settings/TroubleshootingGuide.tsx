@@ -6,12 +6,12 @@ const topics = [
     "A folder will not connect",
     "Open the saved folder in Windows File Explorer. If it does not open, confirm the path and access with your IT team.",
     "Check the scanner name and model in Settings. For a drive letter already connected in Windows, choose Mapped Windows drive. For a shared folder, choose Network.",
-    "Select Connect & Save. Look for Connected, then check Folders for scan progress.",
+    "For a saved folder, select Retry folder and scan. After an edit, select Connect & Save. Windows drive mappings stay in place.",
   ],
   [
     "New reports are missing",
     "Check the scanner tab, report date and filters. Confirm the new PDF is inside the scanner’s input folder.",
-    "Choose Folders → Refresh now and wait for the scan to finish. For automatic scans, set Check folders in General and save.",
+    "Choose Folders → Refresh now and wait for the scan to finish. For automatic scans, set Settings → General → Check folders to Every 5 min and save. Keep the program open.",
     "Check Review → Import issues and Log → Problems only. If you see a duplicate, look for the existing report in Reports.",
   ],
   [

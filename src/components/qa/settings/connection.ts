@@ -32,6 +32,8 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     "source-unsafe": "The folder identity or containment could not be verified.",
     "folder-limit": "The folder exceeds the supported reading limits.",
   };
+  if (diagnostic?.code === "folder-unavailable" && diagnostic.nativeCode === -4094)
+    return "The system could not open this folder (system error -4094). Check the folder in File Explorer. The exact cause is unknown.";
   if (diagnostic?.nativeCode === 1222 || diagnostic?.nativeCode === 1201)
     return (
       "Windows reports a disconnected network or drive. Reconnect it, then choose Refresh all on Today (Windows error " +
@@ -67,6 +69,10 @@ export function thrownConnectionReason(error: unknown) {
   return "The connection check could not be completed. Settings and Windows access may need checking.";
 }
 
+export const folderRetryEvent = "ctqa:retry-folder";
+export function retryFolder(id: string) {
+  window.dispatchEvent(new CustomEvent(folderRetryEvent, { detail: id }));
+}
 export const scannerRefreshEvent = "ctqa:refresh-scanner";
 export function requestScannerRefresh(unitId: string) {
   window.dispatchEvent(new CustomEvent(scannerRefreshEvent, { detail: unitId }));

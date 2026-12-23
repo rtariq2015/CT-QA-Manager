@@ -1,3 +1,4 @@
+import { refreshSchedule } from "./qa-refresh-clock";
 // Detailed local activity and a separate structured support export.
 import { version } from "../../package.json";
 import { clearScanHistory, getScanHistory } from "./qa-scan-log";
@@ -201,6 +202,7 @@ export function exportDiagnostic(counts: {
       app,
       reports,
       waitingInReview,
+      schedule: refreshSchedule(),
       scans: getScanHistory(),
     },
     null,

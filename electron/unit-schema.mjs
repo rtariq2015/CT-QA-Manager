@@ -382,7 +382,7 @@ export function validateConfig(raw) {
     raw.dueDay > 28 ||
     !["every", "weekdays"].includes(raw.days) ||
     !["string", "number"].includes(typeof raw.sync) ||
-    !["launch", "15", "30", "60"].includes(String(raw.sync))
+    !["launch", "1", "5", "10", "15", "30", "60"].includes(String(raw.sync))
   )
     fail("Invalid QA schedule");
   if (raw.schemaVersion !== undefined && ![2, 3].includes(raw.schemaVersion))

@@ -113,6 +113,9 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
               onChange={(e) => set({ sync: e.target.value as Config["sync"] })}
             >
               <option value="launch">On launch only</option>
+              <option value="1">Every minute</option>
+              <option value="5">Every 5 min (recommended)</option>
+              <option value="10">Every 10 min</option>
               <option value="15">Every 15 min</option>
               <option value="30">Every 30 min</option>
               <option value="60">Every hour</option>

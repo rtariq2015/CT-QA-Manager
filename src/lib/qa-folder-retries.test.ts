@@ -78,3 +78,26 @@ it("uses a pending network attempt once when online without retrying local folde
   expect(ready.mock.calls.at(-1)).toEqual([source.id]);
   retries.dispose();
 });
+
+it("backs off for a mapped drive and cancels long recovery after sign-in failure", () => {
+  vi.useFakeTimers();
+  const ready = vi.fn(),
+    retries = createFolderRetries(ready);
+  const net = { ...source, kind: "network" as const, path: "Z:\\QA" };
+  for (const elapsed of [30, 60, 120, 300, 300]) {
+    ready.mockClear();
+    retries.fail(net, "folder-unavailable");
+    vi.advanceTimersByTime(elapsed * 1000 - 1);
+    expect(ready).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(ready).toHaveBeenCalledExactlyOnceWith(net.id);
+  }
+  retries.fail(net, "folder-unavailable");
+  retries.fail(net, "credential-conflict");
+  expect(retries.blocked(net)).toBe(true);
+  vi.advanceTimersByTime(600000);
+  expect(ready).toHaveBeenCalledTimes(1);
+  retries.recover(net.id);
+  expect(retries.blocked(net)).toBe(false);
+  retries.dispose();
+});
