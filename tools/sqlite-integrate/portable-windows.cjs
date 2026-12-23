@@ -253,6 +253,10 @@ async function exercise() {
       assert.equal(scan.duplicateReads, 1);
       assert.equal(scan.queuedForReview, 0);
       await evaluate("location.hash='#/monthly'");
+      const summaryMenu =
+        "[...document.querySelectorAll('summary')].find(s=>s.innerText.trim()==='Print or save a monthly summary')";
+      await until("Boolean(" + summaryMenu + ")");
+      await evaluate("(" + summaryMenu + ").click()");
       await until("document.body.innerText.includes('Download department PDF')");
       await evaluate(`(() => {
         // The download helper clicks a detached anchor. A document listener
