@@ -1,3 +1,4 @@
+import { MoreOptions } from "@/components/qa/MoreOptions";
 import { flushSync } from "react-dom";
 import { periodSummary, recurringIssues } from "@/lib/qa-management";
 import { AnnualSummary } from "@/components/qa/AnnualSummary";
@@ -297,31 +298,6 @@ function Monthly() {
           onChange={(unit) => void navigate({ search: (current) => ({ ...current, unit }) })}
         />
         <PageHeader eyebrow={`Due day ${schedule.dueDay}`} title="Monthly checklist">
-          <button
-            disabled={saving || !selectedUnit}
-            onClick={() => printMonth(false)}
-            className="no-print rounded-md border px-4 py-2 text-sm hover:bg-muted"
-          >
-            Print monthly summary
-          </button>
-          <button
-            disabled={saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)}
-            onClick={() => printMonth(true)}
-            className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
-          >
-            Print department summary
-          </button>
-          <button
-            disabled={saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)}
-            onClick={() => void savePdf()}
-            className="rounded-md border px-4 py-2 text-sm hover:bg-muted disabled:opacity-50"
-          >
-            {saving
-              ? "Preparing PDF…"
-              : desktop()?.monthlyPdf
-                ? "Download department PDF"
-                : "Save department PDF via Print"}
-          </button>
           <select
             disabled={saving}
             value={month}
@@ -343,6 +319,40 @@ function Monthly() {
             ))}
           </select>
         </PageHeader>
+        <MoreOptions title="Print or save a monthly summary">
+          <div className="flex flex-wrap gap-2">
+            {" "}
+            <button
+              disabled={saving || !selectedUnit}
+              onClick={() => printMonth(false)}
+              className="no-print rounded-md border px-4 py-2 text-sm hover:bg-muted"
+            >
+              Print monthly summary
+            </button>
+            <button
+              disabled={
+                saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)
+              }
+              onClick={() => printMonth(true)}
+              className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
+            >
+              Print department summary
+            </button>
+            <button
+              disabled={
+                saving || !config.units.some((u) => !u.retired && u.model && !u.provisional)
+              }
+              onClick={() => void savePdf()}
+              className="rounded-md border px-4 py-2 text-sm hover:bg-muted disabled:opacity-50"
+            >
+              {saving
+                ? "Preparing PDF…"
+                : desktop()?.monthlyPdf
+                  ? "Download department PDF"
+                  : "Save department PDF via Print"}
+            </button>
+          </div>
+        </MoreOptions>
         {selectedUnit && (
           <AnnualSummary
             reports={reports}

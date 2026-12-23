@@ -191,14 +191,14 @@ function Today() {
       {assigned > 0 && (
         <section
           aria-label="Manager overview"
-          className="mb-4 grid grid-cols-3 divide-x rounded-xl border bg-card"
+          className="mb-5 grid grid-cols-3 divide-x rounded-xl border bg-card shadow-sm"
         >
           <Link
             to="/reports"
             search={{ view: "calendar", month }}
             className="rounded-l-xl p-3 hover:bg-muted sm:px-5"
           >
-            <h2 className="text-sm font-medium">Daily QA</h2>
+            <h2 className="text-base font-semibold">Daily QA</h2>
             <strong className="text-2xl tabular-nums">
               {received} / {scheduled.length}
             </strong>
@@ -215,7 +215,7 @@ function Today() {
             </p>
           </Link>
           <Link to="/monthly" search={{ month }} className="p-3 hover:bg-muted sm:px-5">
-            <h2 className="text-sm font-medium">Monthly QA</h2>
+            <h2 className="text-base font-semibold">Monthly QA</h2>
             <strong className="text-2xl tabular-nums">
               {recorded} / {expected}
             </strong>
@@ -235,7 +235,7 @@ function Today() {
             </p>
           </Link>
           <Link to="/review" className="rounded-r-xl p-3 hover:bg-muted sm:px-5">
-            <h2 className="text-sm font-medium">Needs review</h2>
+            <h2 className="text-base font-semibold">Needs review</h2>
             <strong className="text-2xl tabular-nums">{reviewCount}</strong>
             <p className="text-xs text-muted-foreground">{exceptions} QA exceptions</p>
           </Link>
@@ -244,7 +244,7 @@ function Today() {
       {assigned > 0 && (
         <details
           onToggle={(e) => setShowChecklist(e.currentTarget.open)}
-          className="mb-4 rounded-lg border bg-card p-3 text-sm"
+          className="mb-4 rounded-lg border bg-card p-3 text-base"
         >
           <summary className="cursor-pointer font-semibold">
             Manager checklist &amp; scanner health

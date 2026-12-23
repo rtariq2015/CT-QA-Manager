@@ -11,6 +11,15 @@ describe("activity log", () => {
     expect(getLog()).toHaveLength(2000);
     expect(getLog()[0]?.message).toBe("line 5");
   });
+  it("includes activity totals without detailed log text in the single support file", () => {
+    log("error", "folder", "synthetic-private-folder");
+    log("warning", "folder", "synthetic-private-file.pdf");
+    const file = exportDiagnostic({ reports: 0, waitingInReview: 0, app: "desktop" });
+    expect(file).not.toContain("synthetic-private");
+    expect(JSON.parse(file).activity).toContainEqual({
+      area: "folder", entries: 2, errors: 1, warnings: 1,
+    });
+  });
   it("never stores a password", () => {
     log("info", "settings", "login password=Hosp1tal!");
     expect(getLog()[0]?.message).not.toContain("Hosp1tal");

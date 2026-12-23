@@ -59,10 +59,10 @@ function Help() {
   const monthly = METRICS.filter((m) => m.frequency === "Monthly");
   return (
     <div className="qa-page qa-guide">
-      <PageHeader eyebrow="CT QA Manager" title="Help & guide" />
+      <PageHeader title="Help & guide" />
       <section className="mb-6 rounded-lg border bg-card p-5">
         <h2 className="mb-2 text-lg font-semibold">Common tasks</h2>
-        <ul className="space-y-2 text-sm">
+        <ul className="grid gap-3 text-base">
           <li>
             <Link to="/folders" className="text-primary underline">
               Import QA PDFs
@@ -89,31 +89,36 @@ function Help() {
           </li>
         </ul>
       </section>
-      {[
-        ["Daily tests", daily],
-        ["Monthly / constancy tests", monthly],
-      ].map(([title, list]) => (
-        <section key={title as string} className="mb-6 rounded-lg border bg-card p-5">
-          <h2 className="mb-3 text-lg font-semibold">{title as string}</h2>
-          <dl className="divide-y">
-            {(list as typeof METRICS).map((m) => (
-              <div key={m.id} className="grid gap-1 py-2.5 sm:grid-cols-[minmax(9rem,40%)_1fr]">
-                <dt className="font-medium">
-                  {m.label}{" "}
-                  <span className="font-mono text-sm text-muted-foreground">{m.unit}</span>
-                </dt>
-                <dd className="text-muted-foreground">{m.note}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
       <section className="rounded-lg border bg-card p-5">
         <h2 className="mb-3 text-lg font-semibold">Common questions</h2>
         {FAQ.map(([q, a]) => (
           <details key={q} className="border-t py-3 first-of-type:border-t-0">
             <summary className="cursor-pointer font-medium">{q}</summary>
             <p className="mt-2 text-muted-foreground">{a}</p>
+          </details>
+        ))}
+      </section>
+      <section>
+        <h2 className="mb-3 text-lg font-semibold">Test reference</h2>
+        {[
+          ["Daily tests", daily],
+          ["Monthly / constancy tests", monthly],
+        ].map(([title, list]) => (
+          <details key={title as string} className="mb-3 rounded-xl border bg-card p-4">
+            <summary className="cursor-pointer text-base font-semibold text-primary">
+              {title as string} · definitions
+            </summary>
+            <dl className="divide-y">
+              {(list as typeof METRICS).map((m) => (
+                <div key={m.id} className="grid gap-1 py-2.5 sm:grid-cols-[minmax(9rem,40%)_1fr]">
+                  <dt className="font-medium">
+                    {m.label}{" "}
+                    <span className="font-mono text-sm text-muted-foreground">{m.unit}</span>
+                  </dt>
+                  <dd className="text-muted-foreground">{m.note}</dd>
+                </div>
+              ))}
+            </dl>
           </details>
         ))}
       </section>

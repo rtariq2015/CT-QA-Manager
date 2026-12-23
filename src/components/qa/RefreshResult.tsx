@@ -11,8 +11,7 @@ export function RefreshResult() {
           {new Date(result.at).toLocaleTimeString()}
         </strong>
         {" · "}
-        {result.folders} folders checked · {result.added} new reports · {result.reused} duplicates
-        reused · {result.unchanged} unchanged
+        {result.folders} folders checked · {result.added} new reports
         {result.partial || result.issues ? (
           <strong className="text-destructive">
             {" "}
@@ -27,6 +26,9 @@ export function RefreshResult() {
         <summary className="cursor-pointer font-medium text-primary">
           Refresh details by scanner
         </summary>
+        <p className="my-2">
+          {result.reused} duplicates reused · {result.unchanged} unchanged
+        </p>
         <ul className="divide-y">
           {result.rows.map((r, i) => (
             <li key={i} className="py-2">

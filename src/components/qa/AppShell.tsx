@@ -144,7 +144,7 @@ export function AppShell() {
       </span>
     );
   const linkCls =
-    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
+    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-base font-medium text-sidebar-foreground/95 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
   const active = { className: "bg-sidebar-accent !text-sidebar-accent-foreground font-medium" };
 
   return (
@@ -210,6 +210,7 @@ export function AppShell() {
             <button
               onClick={() => setLogOpen(true)}
               className="relative flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted"
+              title="Activity log"
               aria-label="Live activity log"
             >
               <ScrollText className="size-4" />
@@ -221,14 +222,15 @@ export function AppShell() {
             <button
               onClick={() => setKeys(true)}
               className="hidden items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted md:flex"
+              title="Keyboard shortcuts"
               aria-label="Keyboard shortcuts"
             >
               <Keyboard className="size-4" />
-              <span className="hidden lg:inline">Shortcuts</span>
             </button>
             <button
               onClick={toggleTheme}
               className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"
+              title="Switch light or dark mode"
               aria-label="Switch light or dark mode"
             >
               {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}

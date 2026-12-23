@@ -203,6 +203,16 @@ export function exportDiagnostic(counts: {
       reports,
       waitingInReview,
       schedule: refreshSchedule(),
+      // Restrict activity to fixed categories. Raw messages can include private paths.
+      activity: (["folder", "file", "filing", "settings", "app"] as const).map((area) => {
+        const rows = getLog().filter((entry) => entry?.area === area);
+        return {
+          area,
+          entries: rows.length,
+          errors: rows.filter((entry) => entry.level === "error").length,
+          warnings: rows.filter((entry) => entry.level === "warning").length,
+        };
+      }),
       scans: getScanHistory(),
     },
     null,

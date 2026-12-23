@@ -284,6 +284,9 @@ it("J/K navigate only the focused Review; unrelated keys and outside focus remai
   const h = await mount(),
     area = region(),
     first = current();
+  const shortcuts = screen.getByText("Keyboard shortcuts for Review");
+  expect(shortcuts.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(shortcuts);
   fireEvent.click(screen.getByRole("button", { name: "Use keyboard shortcuts" }));
   expect(area).toHaveFocus();
   expect((await key(area, "j")).event.defaultPrevented).toBe(true);
@@ -555,6 +558,7 @@ it("searches retained decisions and identifies new acknowledgments", async () =>
 it("keeps a follow-up note with just its reviewed report and removes it on undo", async () => {
   const h = await mount(),
     id = current();
+  fireEvent.click(screen.getByText("Add a review note"));
   const field = screen.getByLabelText("Review note (optional)");
   focus(field);
   await key(field, "d");

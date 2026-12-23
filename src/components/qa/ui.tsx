@@ -44,14 +44,16 @@ export function PageHeader({
   title,
   children,
 }: {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   children?: ReactNode;
 }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <p className="font-mono text-xs uppercase tracking-[0.18em] text-primary">{eyebrow}</p>
+        {eyebrow && eyebrow !== title && (
+          <p className="text-sm font-semibold text-primary">{eyebrow}</p>
+        )}
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">{title}</h1>
       </div>
       {children}

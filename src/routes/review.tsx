@@ -1,3 +1,4 @@
+import { MoreOptions } from "@/components/qa/MoreOptions";
 import { scannerColors } from "@/lib/qa-scanner-colors";
 import { unitLabel, unitScope } from "@/lib/qa-identity";
 import { FilingHistory } from "@/components/qa/FilingHistory";
@@ -435,7 +436,6 @@ function Review() {
           Show all waiting items ({totalWaiting})
         </button>
       )}
-      <FilingHistory />
     </div>
   );
 
@@ -456,6 +456,7 @@ function Review() {
           shortcuts are off here.
         </aside>
         <FailedImports failures={failedImports} />
+        <FilingHistory />
       </div>
     );
   }
@@ -481,7 +482,7 @@ function Review() {
           {selection}
           {filter}
         </div>
-        <p className="text-lg text-muted-foreground">
+        <p className="rounded-xl border bg-card p-5 text-base">
           {lane.length
             ? "Choose another scanner to continue reviewing."
             : active === "exceptions"
@@ -499,6 +500,7 @@ function Review() {
             {lastFiling.batchId ? "Undo last group" : "Undo last filing"}
           </Button>
         )}
+        <FilingHistory />
       </div>
     );
   }
@@ -528,7 +530,7 @@ function Review() {
       </div>
       <aside
         aria-label="Review help"
-        className="mb-4 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm leading-relaxed"
+        className="mb-4 rounded-xl border border-primary/30 bg-primary/5 px-4 pt-3 pb-1 text-base leading-relaxed"
       >
         <h2 className="font-semibold">
           {active === "exceptions"
@@ -536,7 +538,7 @@ function Review() {
             : "Choose where to file this report"}
         </h2>
         <p>
-          Select a report in the queue and compare it with the original PDF.{" "}
+          Compare the selected report with the original PDF.{" "}
           {current.autoFiled ? (
             <>
               If the category is correct, click <strong>Acknowledge</strong> after review. Otherwise
@@ -544,45 +546,47 @@ function Review() {
             </>
           ) : (
             <>
-              Click <strong>File as</strong> and choose Daily, Monthly or Other. If unsure, leave it
-              in the queue and ask your QA lead.
+              Choose <strong>File as</strong> and select Daily, Monthly or Other. If unsure, leave
+              it for your QA lead.
             </>
           )}{" "}
           {active === "exceptions" && "Follow your site’s procedure for flagged results. "}
           Filing keeps the printed result unchanged.
         </p>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => reviewRegion.current?.focus({ preventScroll: true })}
-          >
-            Use keyboard shortcuts
-          </Button>
-          <span>
-            <Kbd>J</Kbd> Next
-          </span>
-          <span>
-            <Kbd>K</Kbd> Previous
-          </span>
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <strong>File immediately</strong>
-            {CHOICES.map(({ type, key }) => (
-              <span key={type}>
-                <Kbd>{key}</Kbd> {type}
-              </span>
-            ))}
-          </span>
-          {lastFiling && (
+        <MoreOptions title="Keyboard shortcuts for Review">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => reviewRegion.current?.focus({ preventScroll: true })}
+            >
+              Use keyboard shortcuts
+            </Button>
             <span>
-              <Kbd>Z</Kbd> {lastFiling.batchId ? "Undo last group" : "Undo last filing"}
+              <Kbd>J</Kbd> Next
             </span>
-          )}
-        </div>
-        <p className="mt-1 text-muted-foreground">
-          Click Use keyboard shortcuts, then press one letter. Click it again after using a menu,
-          button or PDF.
-        </p>
+            <span>
+              <Kbd>K</Kbd> Previous
+            </span>
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <strong>File immediately</strong>
+              {CHOICES.map(({ type, key }) => (
+                <span key={type}>
+                  <Kbd>{key}</Kbd> {type}
+                </span>
+              ))}
+            </span>
+            {lastFiling && (
+              <span>
+                <Kbd>Z</Kbd> {lastFiling.batchId ? "Undo last group" : "Undo last filing"}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-muted-foreground">
+            Click Use keyboard shortcuts, then press one letter. Click it again after using a menu,
+            button or PDF.
+          </p>
+        </MoreOptions>
       </aside>
       <div className="grid items-start gap-3 min-[900px]:grid-cols-[minmax(9.5rem,11rem)_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)]">
         <section className="hidden overflow-hidden rounded-lg border bg-card min-[900px]:sticky min-[900px]:top-20 min-[900px]:block">
@@ -724,30 +728,35 @@ function Review() {
                 )}
               </div>
             </div>
-            <label className="block space-y-1 text-sm font-medium">
-              Review note (optional)
-              <input
-                type="text"
-                maxLength={300}
-                value={draftNote}
-                disabled={filingBusy}
-                placeholder="Follow-up taken or next step"
-                className="block w-full rounded-md border bg-background px-3 py-2 font-normal"
-                onChange={(e) => {
-                  const text = e.target.value;
-                  setNotes((old) => {
-                    const map = new Map(old);
-                    if (text.trim()) map.set(current.id, text);
-                    else map.delete(current.id);
-                    return map;
-                  });
-                }}
-              />
-            </label>
-            <p className="text-xs text-muted-foreground">
-              File or acknowledge this report to save the note in filing history. Undo removes both.
-              Drafts clear when you leave Review. Omit patient details and passwords.
-            </p>
+            <details key={current.id} open={!!draftNote} className="text-sm">
+              <summary className="cursor-pointer py-1 font-semibold text-primary">
+                Add a review note{draftNote && " · draft"}
+              </summary>
+              <label className="block space-y-1 text-sm font-medium">
+                <span className="sr-only">Review note (optional)</span>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={draftNote}
+                  disabled={filingBusy}
+                  placeholder="Follow-up taken or next step"
+                  className="block w-full rounded-md border bg-background px-3 py-2 font-normal"
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setNotes((old) => {
+                      const map = new Map(old);
+                      if (text.trim()) map.set(current.id, text);
+                      else map.delete(current.id);
+                      return map;
+                    });
+                  }}
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Filing or acknowledging saves your note. Undo removes it. Unsaved notes clear when
+                you leave Review. Omit patient details and passwords.
+              </p>
+            </details>
             {notes.size > 0 && (
               <p role="status" className="text-xs">
                 Finish or clear {notes.size} draft note(s) before group filing.
@@ -850,6 +859,7 @@ function Review() {
           </DialogContent>
         )}
       </Dialog>
+      <FilingHistory />
     </div>
   );
 }

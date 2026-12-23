@@ -10,20 +10,34 @@ export function ScannerLights() {
     sources = useConfiguredFolders();
   const scanners = activeConfiguredScanners(sources, qa.config.units);
   const paused = !qa.settingsReady || Boolean(qa.startupError) || qa.reloadRequired;
+  const rows = scanners.map((group) => ({
+    group,
+    status: scannerConnection(group, connection, paused),
+  }));
+  const allConnected =
+    rows.length > 1 &&
+    rows.every(
+      ({ group, status }) =>
+        status.state === "reachable" && group.folders.every((f) => f.enabled !== false),
+    );
   return (
     <ul
       className="flex flex-wrap items-center gap-x-4 gap-y-2"
       aria-label="Scanner folder connections"
       aria-description="Folder access only, not scanner model confirmation or QA results."
     >
-      {scanners.map((group) => {
-        const status = scannerConnection(group, connection, paused);
+      {allConnected && (
+        <li className="text-sm font-semibold text-ok">
+          Folder checks passed · {rows.length} scanners
+        </li>
+      )}
+      {rows.map(({ group, status }) => {
         return (
           <li
             key={group.unitId ?? group.folders[0]?.id}
             data-unit-id={group.unitId}
             data-access={status.state}
-            className="flex items-center gap-2 text-xs"
+            className={allConnected ? "sr-only" : "flex items-center gap-2 text-sm"}
             title={`${group.name}: ${status.label} · ${status.at ? `last checked ${status.at}` : "not checked"}`}
           >
             <span

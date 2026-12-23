@@ -60,11 +60,25 @@ function Settings() {
           </div>
         )}
       </div>
-      <p className="mb-3 text-sm">
-        {isDesktop
-          ? "Add a scanner and choose its report folder to detect the model, or select the model manually. Connect & Save checks access and saves your changes."
-          : "Add a scanner, detect its model from a QA PDF, then choose its report folders."}
-      </p>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-prose text-sm">
+          {isDesktop
+            ? "Choose a scanner folder. Connect & Save checks access and saves your changes."
+            : "Add a scanner, detect its model from a QA PDF, then choose its report folders."}
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            const tabs = document.getElementById("backup-recovery");
+            tabs
+              ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+              ?.focus({ preventScroll: true });
+            tabs?.scrollIntoView({ block: "start" });
+          }}
+        >
+          General settings, backup &amp; tools ↓
+        </Button>
+      </div>
       {!isDesktop && (
         <Link to="/folders" className="text-sm underline">
           Choose report folders for this browser session
@@ -92,7 +106,7 @@ function Settings() {
       {draftError && <p role="alert">{draftError}</p>}
       <fieldset disabled={saving || !qa.settingsReady} className="min-w-0">
         <section aria-label="Scanners" className="mb-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <h2 className="font-semibold">Scanners</h2>
             <div className="flex flex-wrap gap-2">
               {isDesktop && (

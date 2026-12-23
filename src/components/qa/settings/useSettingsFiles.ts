@@ -79,7 +79,7 @@ export function useSettingsFiles({
   };
   const problemReport = () =>
     downloadJson(
-      "CTQA-problem-report.json",
+      `CTQA-diagnostic-${new Date().toISOString().slice(0, 10)}.json`,
       exportDiagnostic({
         app: desktop() ? "desktop" : "web",
         reports: qa.reports.length,

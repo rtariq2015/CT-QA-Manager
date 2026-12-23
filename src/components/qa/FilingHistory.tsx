@@ -8,7 +8,7 @@ export function FilingHistory() {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="mb-4 w-full rounded-lg border bg-card text-sm"
+      className="mt-4 mb-4 w-full rounded-lg border bg-card text-sm"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary className="cursor-pointer px-4 py-3 font-semibold">

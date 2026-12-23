@@ -1,3 +1,4 @@
+import { MoreOptions } from "@/components/qa/MoreOptions";
 import { log } from "@/lib/qa-logger";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { modelFilter, unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
@@ -310,45 +311,47 @@ function Exports() {
           </p>
         )}
       </section>
-      <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+      <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-5">
         <div className="min-w-0 flex-1 basis-80">
-          <h2 className="font-semibold">Inspection package</h2>
+          <h2 className="text-lg font-semibold">Inspection package</h2>
           <p className="text-sm text-muted-foreground">
-            Includes the selected PDFs that pass verification, report list, summary, available
-            filing history without notes and PDF completeness by scanner and month. Check the
-            inventory for omissions.
+            One ZIP with verified PDFs, a report list, summary, filing history when available (notes
+            excluded) and a completeness check by scanner and month. Check the inventory for missing
+            files.
           </p>
         </div>
         <Button disabled={busy || reading || !list.length} onClick={() => void zip(true)}>
           Download inspection ZIP
         </Button>
       </section>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <ExportCard
-          icon={<Download />}
-          title="Full package (ZIP)"
-          text="Copies of the PDFs in scanner / year / month folders, plus the list and summary."
-          onClick={() => void zip()}
-          disabled={busy || reading || !list.length}
-          label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"}
-        />
-        <ExportCard
-          icon={<FileSpreadsheet />}
-          title="Report list (CSV)"
-          text="A spreadsheet of every report: scanner, date, filing and printed result. PDFs are not included."
-          onClick={() => exportMetadata("csv")}
-          disabled={!list.length}
-          label="Download CSV"
-        />
-        <ExportCard
-          icon={<FileText />}
-          title="Printable summary"
-          text="Manager charts and a report inventory, ready to print for your binder. PDFs are not included."
-          onClick={() => exportMetadata("html")}
-          disabled={!list.length}
-          label="Download summary"
-        />
-      </div>
+      <MoreOptions title="Other downloads · PDF folders, spreadsheet or printable summary">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <ExportCard
+            icon={<Download />}
+            title="Full package (ZIP)"
+            text="Copies of the PDFs in scanner / year / month folders, plus the list and summary."
+            onClick={() => void zip()}
+            disabled={busy || reading || !list.length}
+            label={reading ? "Wait, still reading PDFs…" : busy ? "Building…" : "Download ZIP"}
+          />
+          <ExportCard
+            icon={<FileSpreadsheet />}
+            title="Report list (CSV)"
+            text="A spreadsheet of every report: scanner, date, filing and printed result. PDFs are not included."
+            onClick={() => exportMetadata("csv")}
+            disabled={!list.length}
+            label="Download CSV"
+          />
+          <ExportCard
+            icon={<FileText />}
+            title="Printable summary"
+            text="Manager charts and a report inventory, ready to print for your binder. PDFs are not included."
+            onClick={() => exportMetadata("html")}
+            disabled={!list.length}
+            label="Download summary"
+          />
+        </div>
+      </MoreOptions>
       {receipt && (
         <p role="status" className="mt-3 rounded-lg border bg-muted/40 p-3 text-sm">
           {receipt}

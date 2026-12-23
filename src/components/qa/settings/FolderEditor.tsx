@@ -103,7 +103,7 @@ export function FolderEditor({
         <div className="min-w-0">
           <p className="break-all font-mono text-sm">{s.path || "Choose a folder"}</p>
           <p
-            className={`text-xs font-medium ${s.enabled === false ? "text-muted-foreground" : check?.ok === false ? "text-destructive" : check?.ok || opened ? "text-ok" : "text-warn"}`}
+            className={`text-sm font-semibold ${s.enabled === false ? "text-muted-foreground" : check?.ok === false ? "text-destructive" : check?.ok || opened ? "text-ok" : "text-warn"}`}
           >
             {s.portableFolderId ? "Follows program drive" : label} ·{" "}
             {s.enabled === false

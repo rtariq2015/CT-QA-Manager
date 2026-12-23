@@ -1,10 +1,11 @@
+import { MoreOptions } from "@/components/qa/MoreOptions";
 import { RefreshClock } from "@/components/qa/RefreshClock";
 import { RefreshResult } from "@/components/qa/RefreshResult";
 import { requestFolderRefresh } from "@/components/qa/settings/connection";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit } from "@/lib/qa-unit-views";
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronRight, Folder, FolderOpen, FolderInput, Download, Library } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, FolderInput, Download } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useConnection } from "@/components/qa/LiveLog";
@@ -116,22 +117,6 @@ function Folders() {
               Refresh now
             </Button>
           )}
-          {bridge && (
-            <Button
-              variant="outline"
-              onClick={() =>
-                void bridge.openLibrary().then(
-                  ({ ok, error }) => {
-                    if (!ok) toast.error(error ?? "The saved PDFs folder could not be opened");
-                  },
-                  () => toast.error("The saved PDFs folder could not be opened"),
-                )
-              }
-            >
-              <Library />
-              Open saved PDFs
-            </Button>
-          )}
           <Button onClick={openFolder} disabled={!!busy || reading}>
             <FolderOpen />
             Import from folder
@@ -144,33 +129,40 @@ function Folders() {
         <p className="mb-4 text-sm text-muted-foreground">
           {config.sync === "launch"
             ? "Automatic refresh is off. In Settings → General → Check folders, select an interval and save."
-            : `Windows checks local folders for changes and scans enabled folders every ${config.sync} minute${config.sync === "1" ? "" : "s"}. `}
+            : `Checks every ${config.sync} minute${config.sync === "1" ? "" : "s"}. `}
           {config.sync !== "launch" && <RefreshClock />}
         </p>
       )}
 
-      <div className="mb-5 grid gap-3 rounded-lg border bg-card p-4 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
-        <p className="text-muted-foreground">
-          Save an organized copy of the available PDFs. To choose a month or include a spreadsheet,{" "}
-          <button
-            className="font-medium text-primary underline"
-            onClick={() => void navigate({ to: "/exports", search: { unit } })}
-            disabled={!!busy}
+      <MoreOptions title="Save a copy or export reports">
+        <div className="grid gap-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
+          <p className="text-muted-foreground">
+            Save an organized copy of the available PDFs. To choose a month or include a
+            spreadsheet,{" "}
+            <button
+              className="font-medium text-primary underline"
+              onClick={() => void navigate({ to: "/exports", search: { unit } })}
+              disabled={!!busy}
+            >
+              open Exports
+            </button>
+            .
+          </p>
+          <Button
+            variant="outline"
+            onClick={saveOrganized}
+            disabled={!!busy || reading || !localCount}
           >
-            open Exports
-          </button>
-          .
+            {picker() ? <FolderInput /> : <Download />}
+            {reading ? "Wait, still reading PDFs…" : "Save organized copy"}
+          </Button>
+        </div>
+      </MoreOptions>
+      {busy && (
+        <p role="status" className="mb-3 text-sm">
+          {busy}
         </p>
-        <Button
-          variant="outline"
-          onClick={saveOrganized}
-          disabled={!!busy || reading || !localCount}
-        >
-          {picker() ? <FolderInput /> : <Download />}
-          {reading ? "Wait, still reading PDFs…" : "Save organized copy"}
-        </Button>
-        {busy && <p className="font-mono text-xs text-muted-foreground sm:col-span-2">{busy}</p>}
-      </div>
+      )}
 
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="ml-auto flex gap-1 rounded-md border p-0.5 order-last">

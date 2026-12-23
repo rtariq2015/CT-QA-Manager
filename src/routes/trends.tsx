@@ -230,7 +230,7 @@ function Trends() {
           )}
         </div>
       ) : (
-        <p className="mb-3 text-xs text-muted-foreground">
+        <p className="mb-3 text-sm text-muted-foreground">
           {range === -1
             ? "Showing all dated history."
             : overview
@@ -239,7 +239,7 @@ function Trends() {
         </p>
       )}
 
-      <div className="mb-4 flex gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         <Button
           variant={overview ? "default" : "outline"}
           onClick={() => choose({ metric: undefined })}

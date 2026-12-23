@@ -204,7 +204,17 @@ export function LiveLogView({ tall }: { tall?: boolean }) {
           {paused ? <Play /> : <Pause />}
           {paused ? "Resume scrolling" : "Pause scrolling"}
         </Button>
-        <Button size="sm" onClick={() => save(`CTQA-log-${day}.txt`, exportText(), "text/plain")}>
+        {!tall && (
+          <Button size="sm" onClick={diag}>
+            <Download />
+            Download support file
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => save(`CTQA-log-${day}.txt`, exportText(), "text/plain")}
+        >
           <Download />
           Download full log
         </Button>
@@ -218,10 +228,7 @@ export function LiveLogView({ tall }: { tall?: boolean }) {
             Download filtered log
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={diag}>
-          <Download />
-          Download diagnostic file
-        </Button>
+
         <Button
           size="sm"
           variant="ghost"
@@ -255,8 +262,7 @@ export function LiveLogView({ tall }: { tall?: boolean }) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Share the diagnostic file for scan totals, timings, and error codes. The detailed log can
-        contain file and folder names.
+        For help, share only the support file. Detailed logs can include file and folder names.
       </p>
     </div>
   );

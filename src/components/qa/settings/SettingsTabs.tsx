@@ -48,13 +48,14 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
           : "general"
       }
     >
-      <TabsList className="mb-4 flex h-auto flex-wrap">
+      <TabsList className="mb-4 flex h-auto max-w-full flex-wrap">
         <TabsTrigger value="general">General</TabsTrigger>
         <TabsTrigger value="backup">Backup &amp; recovery</TabsTrigger>
         <TabsTrigger value="advanced">Advanced</TabsTrigger>
         <TabsTrigger value="troubleshooting">Troubleshooting</TabsTrigger>
       </TabsList>
       <TabsContent value="general">
+        <h2 className="mb-2 font-semibold">Display and schedule</h2>
         {isDesktop && (
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
             <label className="flex items-center gap-3 font-medium">
@@ -121,14 +122,16 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
               <option value="60">Every hour</option>
             </select>
             <span className="mt-1 block text-xs text-muted-foreground">
-              Choose an interval to also check local folders when files change while the Windows app
-              is open.
+              Choose an interval for automatic checks while the app is open.
             </span>
           </label>
         </section>
-        <p className="mb-3 text-sm">
-          Appearance applies immediately, separately from the scanner settings draft.
-        </p>
+        <h2 className="mt-5 mb-2 font-semibold">
+          Appearance{" "}
+          <span className="text-sm font-normal text-muted-foreground">
+            · Changes apply immediately
+          </span>
+        </h2>
         <section className="space-y-3 rounded-lg border bg-card p-4">
           <label className="flex items-center justify-between gap-4">
             <span>
@@ -209,6 +212,7 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
         )}
       </TabsContent>
       <TabsContent value="advanced">
+        <h2 className="font-semibold">Transfer settings and set up USB access</h2>
         <p className="mt-3 text-sm text-muted-foreground">
           Use Import Settings.json here to load an exported settings file. Keep it outside the
           program folder. For reports and filing history, use Backup &amp; recovery. Saved passwords
@@ -272,18 +276,19 @@ export function SettingsTabs({ editor }: { editor: SettingsEditor }) {
       <TabsContent value="troubleshooting">
         <TroubleshootingGuide />
         <section className="rounded-lg border bg-card p-4">
-          <h2 className="mb-1 font-medium">Problem report</h2>
+          <h2 className="mb-1 font-medium">Get help with a problem</h2>
           <p className="mb-3 text-sm text-muted-foreground">
-            Download recent scan totals, timings, and error codes for troubleshooting. The export
-            omits PDF contents, filenames, and folder paths.
+            One file includes scan totals, timing, error codes and activity counts. It leaves out
+            PDFs, filenames, folder paths and detailed log messages.
           </p>
-          <Button variant="outline" onClick={problemReport}>
-            Download problem report
-          </Button>
+          <Button onClick={problemReport}>Download support file</Button>
         </section>
-        <section className="rounded-lg border bg-card p-4">
-          <LiveLogView tall />
-        </section>
+        <details className="rounded-lg border bg-card p-4">
+          <summary className="cursor-pointer font-semibold">Detailed activity log</summary>
+          <div className="mt-3">
+            <LiveLogView tall />
+          </div>
+        </details>
       </TabsContent>
     </Tabs>
   );

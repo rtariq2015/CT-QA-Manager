@@ -285,19 +285,21 @@ export function TrendOverview({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>{description}</strong>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!data.total} onClick={() => void save(false)}>
             Save charts
           </Button>
-          <Button disabled={!data.count} onClick={() => void save(true)}>
+          <Button variant="outline" disabled={!data.count} onClick={() => void save(true)}>
             Export readings CSV
           </Button>
         </div>
       </div>
       {error && <p role="alert">Export failed. Try a shorter date range.</p>}
       <p className="text-sm text-muted-foreground">
-        {reports.length} saved for this scanner · {data.outside} outside range · {data.undated}{" "}
-        without a valid date · {data.missing} in range without chartable readings
+        {reports.length} saved for this scanner
+        {data.outside > 0 && <> · {data.outside} outside range</>}
+        {data.undated > 0 && <> · {data.undated} without a valid date</>}
+        {data.missing > 0 && <> · {data.missing} in range without chartable readings</>}
       </p>
       {data.total > 0 && <Volume data={data} />}
       {data.count > 0 ? (

@@ -37,7 +37,7 @@ export function UnitFilter({
         onClick={() => {
           if (!selected) onChange(id || undefined);
         }}
-        className={`inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+        className={`inline-flex min-h-10 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
           selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"
         }`}
       >
@@ -50,7 +50,13 @@ export function UnitFilter({
         )}
         <span className="break-words min-w-0">{label}</span>
         {counts && (
-          <span className="rounded bg-foreground/10 px-1.5 text-xs tabular-nums">
+          <span
+            className={
+              (id ? counts[id] : total)
+                ? "rounded bg-foreground/10 px-1.5 text-xs tabular-nums"
+                : "sr-only"
+            }
+          >
             {id ? (counts[id] ?? 0) : total}
           </span>
         )}

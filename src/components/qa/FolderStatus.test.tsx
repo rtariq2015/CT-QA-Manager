@@ -139,3 +139,35 @@ it("ignores stale reachability for disabled folders and exposes an all-disabled 
     label: "All folders disabled",
   });
 });
+
+it("summarizes only successful folder checks and shows a newly failed scanner by name", async () => {
+  const first = newUnit("Room A", "flash"),
+    second = newUnit("Room B", "drive");
+  const a = newSource(first, "C:/A"),
+    b = newSource(second, "C:/B");
+  localStorage.setItem(
+    SETTINGS_KEY,
+    JSON.stringify(
+      normalizeConfig({
+        ...DEFAULT,
+        schemaVersion: 2,
+        units: [first, second],
+        assignments: {},
+        sources: [a, b],
+      }),
+    ),
+  );
+  render(
+    <QaProvider>
+      <ScannerLights />
+    </QaProvider>,
+  );
+  await screen.findByText("Room A");
+  act(() => recordFolderCheck(a, true));
+  expect(screen.queryByText(/Folder checks passed/)).toBeNull();
+  act(() => recordFolderCheck(b, true));
+  expect(await screen.findByText("Folder checks passed · 2 scanners")).toBeVisible();
+  act(() => recordFolderCheck(b, false));
+  expect(screen.queryByText(/Folder checks passed/)).toBeNull();
+  expect(screen.getByText("Room B").closest("li")).toHaveTextContent("Check failed");
+});

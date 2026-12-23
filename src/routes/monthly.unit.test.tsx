@@ -66,6 +66,7 @@ it.each(["first", "second", undefined, "legacy", "unit-invalid"])(
       expect(print.querySelectorAll("h2")).toHaveLength(1);
     } else {
       expect(print.textContent).not.toContain("Daily reports received");
+      fireEvent.click(screen.getByText("Print or save a monthly summary"));
       expect(getByRole("button", { name: "Print monthly summary" })).toBeDisabled();
     }
   },
@@ -153,6 +154,7 @@ it("prints active scanners with separate schedules and restores the selected sum
     expect(print.textContent).not.toContain("Past");
   });
   try {
+    fireEvent.click(screen.getByText("Print or save a monthly summary"));
     fireEvent.click(screen.getByText("Print department summary"));
     expect(spy).toHaveBeenCalledOnce();
     expect(print.querySelectorAll("h2")).toHaveLength(1);

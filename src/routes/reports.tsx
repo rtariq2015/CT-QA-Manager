@@ -213,8 +213,12 @@ function Reports() {
 
   return (
     <div className="qa-page">
-      <PageHeader eyebrow="QA library" title="Reports">
-        <Button onClick={() => picker.current?.click()} disabled={reading || !settingsReady}>
+      <PageHeader title="Reports">
+        <Button
+          variant="outline"
+          onClick={() => picker.current?.click()}
+          disabled={reading || !settingsReady}
+        >
           {reading ? <LoaderCircle className="animate-spin" /> : <FileUp />}
           {reading ? "Reading PDFs…" : "Open local PDFs"}
         </Button>
@@ -249,7 +253,7 @@ function Reports() {
         <summary className="cursor-pointer text-muted-foreground">Scanner for opened PDFs</summary>
         <select
           aria-label="Scanner for opened PDFs"
-          className="mt-2 h-9 rounded-md border bg-card px-2"
+          className="mt-2 h-10 max-w-full rounded-md border bg-card px-2"
           value={importUnit}
           onChange={(e) => setImportUnit(e.target.value)}
         >
@@ -313,7 +317,7 @@ function Reports() {
         <>
           {(!unit || unit === "legacy") && (
             <p className="mb-2 text-sm text-muted-foreground">
-              Choose a physical scanner above for its calendar.
+              Select a scanner above to see its calendar.
             </p>
           )}
           <Calendar

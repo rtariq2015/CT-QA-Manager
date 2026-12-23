@@ -106,6 +106,10 @@ it.each(["reject", "partial", "complete", "download-throw"])(
       });
     const Component = (ExportsRoute as unknown as MockRoute).component;
     render(<Component />);
+    const more = screen.getByText(/Other downloads/);
+    expect(more.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Download inspection ZIP" })).toBeVisible();
+    fireEvent.click(more);
     expect(screen.getByText("Printed NOT OK · 1")).toBeVisible();
     expect(screen.getByText("Daily · 1")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
@@ -135,6 +139,7 @@ it("Folders ZIP fallback consumes actual omission counts instead of selected len
   state.build.mockResolvedValue({ zip: new Uint8Array([1]), pdfs: 0, omitted: 1 });
   const Component = (FoldersRoute as unknown as MockRoute).component;
   render(<Component />);
+  fireEvent.click(screen.getByText("Save a copy or export reports"));
   fireEvent.click(screen.getByRole("button", { name: /Save organized copy/ }));
   await waitFor(() =>
     expect(state.warning).toHaveBeenCalledWith(
@@ -166,6 +171,10 @@ it.each([
       });
     const Component = (ExportsRoute as unknown as MockRoute).component;
     render(<Component />);
+    const more = screen.getByText(/Other downloads/);
+    expect(more.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Download inspection ZIP" })).toBeVisible();
+    fireEvent.click(more);
     const button = screen.getByRole("button", {
       name: format === "csv" ? "Download CSV" : "Download summary",
     });
