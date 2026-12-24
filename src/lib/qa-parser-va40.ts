@@ -5,6 +5,7 @@ import {
   wrappedExternalNote,
   wrappedPrefixNote,
   XCITE_MARKER_NOTE,
+  signedNumbers,
   distinctMeasurements,
   isReferenceTest,
   normalizeTestLabel,
@@ -268,7 +269,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     if (p.lines.some((l) => /Table of Contents/.test(l))) continue;
     const lines = p.lines
       .map((l) =>
-        l
+        signedNumbers(l)
           .replaceAll("\u00a0", " ")
           .replace(/S_t_a_t_u_s\S*/g, "")
           .replace(/\s+/g, " ")

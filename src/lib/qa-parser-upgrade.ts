@@ -1,6 +1,7 @@
 import type { Measurement, Report } from "./qa-data";
 import { hasUnassignedMonthlyReadings } from "./qa-monthly-status";
 import {
+  VB_LAYOUT_NOTE,
   wrappedPrefixNote,
   wrappedExternalNote,
   XCITE_MARKER_NOTE,
@@ -68,6 +69,13 @@ export function needsParserRefresh(report: Report, manuallyFiled = false) {
     report.scanner === "xcite" &&
     (!printedModels?.length || printedModels.every(({ model }) => model === "xcite")) &&
     !report.extractionNotes?.includes(XCITE_MARKER_NOTE)
+  )
+    return true;
+  if (
+    report.scanner !== "xcite" &&
+    printedModels?.some((e) => e.ruleId === "vb.header.model.v1") &&
+    printedModels.every(({ model }) => model === report.scanner) &&
+    !report.extractionNotes?.includes(VB_LAYOUT_NOTE)
   )
     return true;
   if (missesCommonVoltage(report) || missesXciteAddress(report) || missesMonthlyTables(report))
@@ -162,6 +170,24 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
   const covered = saved.measurements.every((m) =>
     parsed.measurements.some((p) => sameReading(m, p)),
   );
+  // Keep older evidence, but do not verify a report with competing values
+  // for the same printed measurement after re-extraction.
+  const changed =
+    !covered &&
+    kept.some((old) =>
+      parsed.measurements.some(
+        (m) =>
+          old.metric === m.metric &&
+          old.page === m.page &&
+          old.context === m.context &&
+          old.referenceTest === m.referenceTest &&
+          old.unit === m.unit &&
+          (old.value !== m.value ||
+            old.lower !== m.lower ||
+            old.upper !== m.upper ||
+            old.baseline !== m.baseline),
+      ),
+    );
   return {
     ...saved,
     needsReview: true,
@@ -175,12 +201,15 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
     measurements: distinctMeasurements([...kept, ...parsed.measurements]),
     // Only when the new reading finds every saved reading may it decide that nothing is missing.
     extractionIncomplete: Boolean(
-      (covered ? false : saved.extractionIncomplete) || parsed.extractionIncomplete,
+      changed || (covered ? false : saved.extractionIncomplete) || parsed.extractionIncomplete,
     ),
     extractionNotes: [
       ...(parsed.extractionNotes ?? []).filter(
         (note) => note !== XCITE_MARKER_NOTE && !RECHECK_NOTES.includes(note),
       ),
+      ...(changed
+        ? ["Saved and newly extracted readings differ. Compare with the original PDF."]
+        : []),
       ...RECHECK_NOTES,
       ...(saved.scanner === "xcite" ? [XCITE_MARKER_NOTE] : []),
     ],

@@ -1,3 +1,4 @@
+import { readingQuality } from "./qa-reading-quality";
 import { describe, afterEach, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -389,5 +390,94 @@ describe("X.cite layout variations through PDF.js", () => {
       [-0.5, -1, 1],
       [0.2, -2, 2],
     ]);
+  });
+});
+
+describe.each([
+  ["Definition Flash", "flash"],
+  ["Definition Edge", "edge"],
+  ["Drive", "drive"],
+] as const)("SOMATOM %s VB layouts through PDF.js", (product, scanner) => {
+  async function read(lines: string[]) {
+    resumeImports(normalizeConfig(DEFAULT));
+    const bytes = syntheticPdf([
+      "Product Name SOMATOM " + product,
+      "Software Version syngo CT VB30A_SP10",
+      "2026-07-02 01:00:00",
+      "Table of Contents",
+      ...lines,
+    ]);
+    const file = new File([bytes], "unrelated.pdf", { type: "application/pdf" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.slice().buffer });
+    const prepared = await prepareQaPdf(file, actions());
+    discardPreparedPdf(prepared);
+    expect(prepared.report.scanner).toBe(scanner);
+    return prepared.report;
+  }
+
+  it("recovers a split printed failure beside a passing test", async () => {
+    const r = await read([
+      "1. Quality IEC Constancy Noise OK......1",
+      "2. Quality IEC",
+      "Constancy Homogeneity NOT",
+      "OK......1",
+    ]);
+    expect(r.printedStatus).toBe("NOT OK");
+    expect(r.printedSections).toContainEqual({ label: "Homogeneity", page: 1, status: "NOT OK" });
+    expect(triage(r).needsReview).toBe(true);
+  });
+
+  it("retains the monthly test and page when labels wrap", async () => {
+    const r = await read([
+      "1. Quality Monthly External",
+      "Lightm. OK......1",
+      "2. Quality Monthly Table",
+      "Position NOT OK......1",
+    ]);
+    expect(r.printedSections).toEqual([
+      { label: "External Lightm.", page: 1, status: "OK" },
+      { label: "Table Position", page: 1, status: "NOT OK" },
+    ]);
+  });
+
+  it("keeps a split detail failure even with an OK summary", async () => {
+    const r = await read([
+      "1. Quality Daily Noise OK......1",
+      "Quality Daily Noise",
+      "Test Results NOT",
+      "OK",
+    ]);
+    expect(r.printedStatus).toBe("NOT OK");
+    expect(triage(r).needsReview).toBe(true);
+  });
+
+  it("reads split system headings without losing tube identity", async () => {
+    const dual = scanner !== "edge";
+    const r = await read([
+      "1. Quality Daily Noise OK......1",
+      "Quality Daily Noise",
+      "Test: Body",
+      "Voltage 120 kV",
+      "Kernel Br40",
+      "Results for",
+      "System A",
+      ...(dual ? ["System B"] : []),
+      dual ? "Slice 1 3 HU 5 HU 2 ... 4 HU 3 ... 6 HU" : "Slice 1 3 HU 2 ... 4 HU",
+    ]);
+    expect(r.measurements).toMatchObject([
+      { metric: "noise", tube: "A", value: 3, lower: 2, upper: 4, kv: 120, kernel: "Br40" },
+      ...(dual
+        ? [{ metric: "noise", tube: "B", value: 5, lower: 3, upper: 6, kv: 120, kernel: "Br40" }]
+        : []),
+    ]);
+    expect(readingQuality(r).state).toBe("verified");
+    const saved = {
+      ...r,
+      originalUrl: "ctqa://app/saved-report/synthetic.pdf",
+      extractionNotes: [],
+      extractionIncomplete: true,
+    };
+    expect(needsParserRefresh(saved, true)).toBe(true);
+    expect(needsParserRefresh(refreshParsedReport(saved, r), true)).toBe(false);
   });
 });

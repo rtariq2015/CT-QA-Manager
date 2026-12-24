@@ -44,7 +44,12 @@ export function distinctMeasurements(
   });
 }
 
-export const XCITE_MARKER_NOTE = "Checked X.cite summary line breaks and table movement limits.";
+// A PDF's U+2212 is a minus sign. Never treat a range dash as a sign.
+export const signedNumbers = (line: string) => line.replace(/\u2212[ \t\u00a0]*(?=\d)/g, "-");
+
+export const VB_LAYOUT_NOTE = "Checked VB summary line breaks and system columns.";
+export const XCITE_MARKER_NOTE =
+  "Checked X.cite summary line breaks, movement limits and minus signs.";
 export const wrappedExternalNote = (page: number) =>
   `Joined a wrapped external light marker label on page ${page}.`;
 export const wrappedPrefixNote = (page: number) =>

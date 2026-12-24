@@ -2,6 +2,8 @@ import { headerIdentityEvidence } from "./qa-identity";
 import { printedProgram } from "./qa-filing-evidence";
 import { PdfReadError } from "./qa-read-error";
 import {
+  VB_LAYOUT_NOTE,
+  signedNumbers,
   distinctMeasurements,
   isReferenceTest,
   normalizeTestLabel,
@@ -44,6 +46,51 @@ const limits = new RegExp(
 );
 const positionValue = new RegExp(`^(${NUMBER})(?:\\s*\\((${NUMBER})\\))?$`);
 const positionLimits = new RegExp(`^(${NUMBER})\\s*(?:\\.\\.\\.|…)\\s*(${NUMBER})$`);
+
+// PDF.js can return each fragment of one VB heading on a separate line.
+// Only join adjacent, recognizable fragments within the same page. A bare
+// OK must never complete an arbitrary heading or a preceding page's NOT.
+function vbLines(input: string[]): string[] {
+  const lines = input.map((line) => normalizeTestLabel(signedNumbers(line)));
+  const result: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    const next = () => lines[i + 1] ?? "";
+    const append = () => {
+      line += " " + lines[++i]!;
+    };
+    if (/^(?:\d+\.\s*)?Quality IEC$/i.test(line) && /^(?:Constancy|Acceptance) \S/i.test(next()))
+      append();
+    if (detailHeading.test(line)) {
+      if (
+        (/\bExternal$/i.test(line) && /^Light(?:m\.|marker\b)/i.test(next())) ||
+        (/\bTable$/i.test(line) && /^Position(?:ing)?\b/i.test(next())) ||
+        (/\bSag\.\/Cor\.$/i.test(line) && /^Lightm\./i.test(next())) ||
+        (/\bReference$/i.test(line) &&
+          /^(?:MTF|Slice|Noise|Homogeneity|Contrast|Lightmarker)\b/i.test(next()))
+      )
+        append();
+      if (/^\d+\.\s*Quality\b/i.test(line) && !/[.…]{2,}/.test(line)) {
+        if (/\sNOT$/i.test(line) && /^OK(?:[.… ]+\d+)?$/i.test(next())) append();
+        else if (
+          !/\s(?:OK|Aborted)$/i.test(line) &&
+          /^(?:NOT OK|Aborted|OK)[.… ]+\d+$/i.test(next())
+        )
+          append();
+      }
+    }
+    if (/^(?:Test Parameters )?Test Results NOT$/i.test(line) && /^OK$/i.test(next())) append();
+    if (/^(?:Water Value )?Results for$/.test(line) && /^System [AB](?: System B)?$/.test(next()))
+      append();
+    if (
+      /^(?:(?:Water Value )?Results for )?System A$/.test(line) &&
+      /^(?:Results for )?System B$/.test(next())
+    )
+      append();
+    result.push(line);
+  }
+  return result;
+}
 
 function detailLabel(line: string) {
   const label =
@@ -198,6 +245,7 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
       "invalid-report-date",
       "Report date could not be read. This PDF needs manual review.",
     );
+  pages = pages.map(({ page, lines }) => ({ page, lines: vbLines(lines) }));
   const sections: PrintedSection[] = [];
   for (const p of pages)
     for (const raw of p.lines) {
@@ -535,6 +583,7 @@ export function parseSiemensPages(pages: PdfTextPage[], filename: string, sizeKb
     software: /Software Version\s+([^\n]+)/.exec(all)?.[1]?.trim() ?? "Not available",
     extractionIncomplete,
     extractionNotes: [
+      VB_LAYOUT_NOTE,
       "Readings are extracted from supported tables with printed limits. See the original PDF for the complete report.",
       ...(detailResult ? ["Printed result read from the test details."] : []),
       ...(sections.length ? [] : ["Printed summary not available; no QA result inferred."]),
