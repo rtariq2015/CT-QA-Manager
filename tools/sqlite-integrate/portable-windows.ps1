@@ -5,7 +5,7 @@ $base = Join-Path $env:RUNNER_TEMP ("ctqa-portable-" + [guid]::NewGuid())
 New-Item -Type Directory -Path $base | Out-Null
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $recoveryTest = Join-Path $base 'DriveRecoveryTest.exe'
-& $compiler /nologo /main:DriveRecoveryTest "/out:$recoveryTest" scripts/NetworkLogin.cs tools/sqlite-integrate/DriveRecoveryTest.cs
+& $compiler /nologo /main:DriveRecoveryTest "/out:$recoveryTest" (Join-Path $PWD 'scripts\NetworkLogin.cs') (Join-Path $PSScriptRoot 'DriveRecoveryTest.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Drive recovery tests failed to compile' }
 & $recoveryTest
 if ($LASTEXITCODE -ne 0) { throw 'Drive recovery safeguards failed' }
