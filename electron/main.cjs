@@ -350,9 +350,15 @@ async function openSourceFolder(source, open, trialPassword, restore = false) {
       const accountKey = networkAccountKey(source);
       if (login && !trialPassword && failedNetworkAccounts.has(accountKey)) {
         const failure = failedNetworkAccounts.get(accountKey);
-        return folderFailure(source, failure.code, failure.message, failure.nativeCode);
+        // An operator may have restored this share outside the app. Only
+        // reuse a confirmed matching session. Never replay a rejected secret.
+        if (![86, 1326].includes(failure.nativeCode) || !login.user ||
+            await netUse(root, { user: login.user }, p, true) !== "active")
+          return folderFailure(source, failure.code, failure.message, failure.nativeCode);
+        loginResult = "active";
+      } else {
+        loginResult = await netUse(root, login, restore && !trialPassword ? p : undefined);
       }
-      loginResult = await netUse(root, login, restore ? p : undefined);
       if (["network-login-failed", "network-login-unknown", "guest-blocked"].includes(loginResult?.code)) {
         const message = loginResult.code === "guest-blocked"
           ? "Windows blocked guest access. Ask IT to verify that the share accepts your named account. Keep guest access disabled."

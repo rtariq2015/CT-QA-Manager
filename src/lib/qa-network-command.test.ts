@@ -90,3 +90,22 @@ it("only uses the restore helper for eligible scans and keeps the path and login
   expect(fields(0)).toEqual(["", "", "", "J:\\"]);
   expect(fields(1)).toEqual([root, "fixture", "synthetic", root + "\\reports"]);
 });
+
+it("uses a password-free, read-only probe limited to the exact share", async () => {
+  const end = vi.fn();
+  const exec = vi.fn((_cmd, args, _options, done) => {
+    expect(args).toEqual(["--active"]);
+    done(null, "active\r\n");
+    return { stdin: { on: vi.fn(), end } };
+  });
+  const run = createNetUse(exec, "win32");
+  const root = String.raw`\\synthetic\QA`;
+  const login = { user: "fixture" };
+  expect(await run(root, login, root + "\\reports", true)).toBe("active");
+  expect(
+    end.mock.calls[0]![0].split("\n").map((s: string) => Buffer.from(s, "base64").toString()),
+  ).toEqual([root, "fixture", "", root + "\\reports", ""]);
+  expect(await run(root, login, root + "2", true)).toBe("skipped");
+  expect(await run(root, { ...login, password: "fixture" }, root, true)).toBe("skipped");
+  expect(exec).toHaveBeenCalledOnce();
+});

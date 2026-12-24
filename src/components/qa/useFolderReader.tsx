@@ -547,8 +547,11 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               "folder",
               `${res.error} (${issue.code}${issue.nativeCode === undefined ? "" : `, code ${issue.nativeCode}`})`,
             );
-            if (!repeated || trigger === "manual" || !retries.current!.pending(s.id!))
-              toast.error(connectionReason(issue));
+            if (!repeated || trigger === "manual" || !retries.current!.pending(s.id!)) {
+              if (issue.code === "network-login-failed")
+                toast.error(connectionReason(issue), { id: "folder-login-" + issue.nativeCode });
+              else toast.error(connectionReason(issue));
+            }
             continue;
           }
           let ended = false;

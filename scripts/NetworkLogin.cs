@@ -26,6 +26,9 @@ class NetworkLogin {
     [DllImport("mpr.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int WNetCancelConnection2W(string drive, uint flags, bool force);
 
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int WNetGetUserW(string name, StringBuilder user, ref int length);
+
     // A drive letter, never a server or UNC path. No profile deletion or forced disconnect.
     internal class Drives {
         public virtual string Remembered(string letter) {
@@ -41,6 +44,11 @@ class NetworkLogin {
             int code = WNetGetConnectionW(letter, buffer, ref length);
             target = buffer.ToString();
             return code;
+        }
+        public virtual string ConnectedUser(string name) {
+            int length = 1024;
+            var user = new StringBuilder(length);
+            return WNetGetUserW(name, user, ref length) == 0 ? user.ToString() : null;
         }
         public virtual int Connect(string letter, string remote, string user, string password) {
             var resource = new Resource { type = 1, local = letter, remote = remote };
@@ -63,6 +71,23 @@ class NetworkLogin {
         foreach (var part in parts)
             if (part.Length == 0 || part.EndsWith(".") || part.Trim() != part) return false;
         return true;
+    }
+
+    // Query existing sessions only. Never authenticate or infer an account from
+    // a drive label, a partial path, or a username without its printed domain.
+    internal static bool Active(Drives drives, string root, string folder, string user) {
+        if (!ValidShare(root) || root.Split('\\').Length != 4 || !ValidShare(folder) ||
+            !(Same(root, folder) || folder.StartsWith(root + @"\", StringComparison.OrdinalIgnoreCase)) ||
+            String.IsNullOrWhiteSpace(user)) return false;
+        if (Same(drives.ConnectedUser(root), user)) return true;
+        for (char c = 'A'; c <= 'Z'; c++) {
+            string letter = c + ":", actual;
+            if (Same(drives.Remembered(letter), folder) &&
+                drives.State(letter, out actual) == 0 && Same(actual, folder) &&
+                Same(drives.ConnectedUser(letter), user) &&
+                drives.State(letter, out actual) == 0 && Same(actual, folder)) return true;
+        }
+        return false;
     }
 
     const int Unavailable = 1201;
@@ -90,8 +115,17 @@ class NetworkLogin {
             remote = path;
         }
         if (drive == null || !Stale(drives, drive, remote, false)) return null;
-        int result = drives.Connect(drive, remote, user, password);
-        if (result == 85 || result == 1202) {
+        // For an identified stale letter, release before attempting sign-in.
+        // Windows can otherwise try obsolete session credentials first (86).
+        bool identified = Stale(drives, drive, remote, true);
+        int result;
+        if (identified) {
+            result = drives.Release(drive);
+            if (result != 0) return result;
+            if (!Same(drives.Remembered(drive), remote)) return Unavailable;
+        } else if (!Stale(drives, drive, remote, false)) return null;
+        result = drives.Connect(drive, remote, user, password);
+        if (!identified && (result == 85 || result == 1202)) {
             // A remembered letter can be reserved. Check again in case Explorer
             // restored it while we waited. Never clear a live or changed mapping.
             // A letter-only source has no separate UNC identity. In that case
@@ -119,12 +153,19 @@ class NetworkLogin {
                 IntPtr library = LoadLibrary(System.IO.Path.Combine(Environment.SystemDirectory, "mpr.dll"));
                 return library != IntPtr.Zero && GetProcAddress(library, method.Name) != IntPtr.Zero ? 0 : 1;
             }
+            if (args.Length == 1 && args[0] == "--active") {
+                if (password != "" || !Active(new Drives(), root, Field(), user)) return 2250;
+                Console.WriteLine("active");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--restore") {
                 string folder = Field();
                 if (password != "" && (!ValidShare(root) ||
                     !(Same(folder, root) || folder.StartsWith(root + @"\", StringComparison.OrdinalIgnoreCase))))
                     return 87;
-                int? result = Restore(new Drives(), folder, user == "" ? null : user, password == "" ? null : password);
+                var drives = new Drives();
+                if (password != "" && Active(drives, root, folder, user)) return 0;
+                int? result = Restore(drives, folder, user == "" ? null : user, password == "" ? null : password);
                 if (result.HasValue) return result.Value;
                 if (password == "") return 0;
             }

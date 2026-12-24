@@ -7,7 +7,9 @@ function nativeAccess(status = "saved", user = "synthetic") {
     main.indexOf("function folderFailure("),
     main.indexOf("async function bindingConfig("),
   );
-  const netUse = vi.fn(async () => ({ code: "network-login-failed" }));
+  const netUse = vi.fn(async (): Promise<{ code: string; nativeCode?: number } | string> => ({
+    code: "network-login-failed",
+  }));
   const failed = new Map<string, string>();
   const open = new Function(
     "networkLogins",
@@ -60,7 +62,7 @@ it("refuses account conflict and missing explicit-account credentials", async ()
 it("allows existing Windows access with no explicit account and refuses disabled folders", async () => {
   const h = nativeAccess("none", ""),
     read = vi.fn(async () => ({}));
-  h.netUse.mockResolvedValue("skipped" as never);
+  h.netUse.mockResolvedValue("skipped");
   expect((await h.open(h.source, read)).ok).toBe(true);
   expect(read).toHaveBeenCalledTimes(1);
   expect((await h.open({ ...h.source, enabled: false }, read)).ok).toBe(false);
@@ -72,7 +74,7 @@ it("does not latch transient offline failures but pauses unknown sign-in errors"
   h.netUse.mockResolvedValue({ code: "folder-unavailable" });
   expect((await h.open(h.source, read)).diagnostic.code).toBe("folder-unavailable");
   expect(h.failed.size).toBe(0);
-  h.netUse.mockResolvedValue("ok" as never);
+  h.netUse.mockResolvedValue("ok");
   expect((await h.open(h.source, read)).ok).toBe(true);
   h.netUse.mockResolvedValue({ code: "network-login-unknown" });
   await h.open(h.source, read);
@@ -91,4 +93,39 @@ it("keeps a guest refusal visible without falling back or repeating the saved si
   }
   expect(h.netUse).toHaveBeenCalledOnce();
   expect(read).not.toHaveBeenCalled();
+});
+
+it.each([86, 1326])(
+  "rechecks a restored session after %i without resending the password",
+  async (nativeCode) => {
+    const h = nativeAccess();
+    const read = vi.fn(async () => ({ total: 2 }));
+    const issue = { code: "network-login-failed", nativeCode };
+    h.netUse
+      .mockResolvedValueOnce(issue)
+      .mockResolvedValueOnce("skipped")
+      .mockResolvedValueOnce("active")
+      .mockResolvedValueOnce("skipped");
+    const retry = () => h.open(h.source, read, undefined, true);
+    expect((await retry()).diagnostic).toEqual(issue);
+    expect((await retry()).diagnostic).toEqual(issue);
+    expect(read).not.toHaveBeenCalled();
+    expect(await retry()).toMatchObject({ ok: true, total: 2 });
+    expect((await retry()).diagnostic).toEqual(issue);
+    expect(read).toHaveBeenCalledOnce();
+    for (const call of h.netUse.mock.calls.slice(1))
+      expect(call).toEqual(["synthetic-share", { user: "synthetic" }, h.source.path, true]);
+  },
+);
+
+it("does not treat session confirmation alone as readable folder access", async () => {
+  const h = nativeAccess();
+  const read = vi.fn(async () => {
+    throw Object.assign(new Error(), { code: "EACCES" });
+  });
+  h.netUse
+    .mockResolvedValueOnce({ code: "network-login-failed", nativeCode: 86 })
+    .mockResolvedValueOnce("active");
+  await h.open(h.source, read);
+  expect((await h.open(h.source, read)).diagnostic.code).toBe("folder-access-denied");
 });

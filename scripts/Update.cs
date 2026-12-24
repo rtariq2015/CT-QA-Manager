@@ -86,7 +86,7 @@ internal static class Update {
         var old = ReadVersion(root);
         var next = ReadVersion(Source);
         if (old.Major != 6 || old.Minor > 9 || old.Build < 0 || old.Revision != -1 || old >= next)
-            throw new IOException("Choose an earlier 6.0.x through 6.9.0 release. Installed version: " + old);
+            throw new IOException("Choose an earlier 6.0.x through 6.9.1 release. Installed version: " + old);
         RequireClosed();
         if (interactive && MessageBox.Show("Update " + old + " to " + next + " here?\n\n" + root +
             "\n\nKeep the drive connected. Old program files will be backed up. Reports and settings stay in place.",

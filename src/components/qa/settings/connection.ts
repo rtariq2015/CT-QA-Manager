@@ -44,6 +44,8 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     return "Windows cannot reach the server. Check the server name or IP and network access (Windows error 53).";
   if (diagnostic?.nativeCode === 67)
     return "Windows cannot find this share. Check the shared folder name (Windows error 67).";
+  if (diagnostic?.nativeCode === 86)
+    return "Windows rejected the login (Windows error 86). Check the account or restore the drive in Windows, then choose Retry folder and scan.";
   if (diagnostic?.nativeCode === 1909)
     return "Windows reports this account is locked. Contact IT before retrying (Windows error 1909).";
   if (

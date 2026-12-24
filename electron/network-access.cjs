@@ -6,18 +6,20 @@ const networkAccountKey = (source) =>
     (source.user ?? "").trim().toLowerCase(),
   ]);
 function createNetUse(execFile, platform = process.platform) {
-  return (root, login, restoreFolder) =>
+  return (root, login, restoreFolder, activeOnly = false) =>
     new Promise((resolve) => {
       if (platform !== "win32") return resolve("skipped");
       const target = restoreFolder?.trim().replace(/\//g, "\\").replace(/\\+$/, "");
       const mapped = target && /^[a-z]:($|\\)/i.test(target);
       const restore = target && (mapped ? !login : shareRoot(target) && shareRoot(target) === root);
+      if (activeOnly && (!restore || mapped || !login?.user || login.password)) return resolve("skipped");
       if (!restore && (!root || !login)) return resolve("skipped");
       const child = execFile(
         require("node:path").join(__dirname, "NetworkLogin.exe"),
-        restore ? ["--restore"] : [],
+        activeOnly ? ["--active"] : restore ? ["--restore"] : [],
         { windowsHide: true, timeout: restore ? 20_000 : 8_000, killSignal: "SIGTERM", maxBuffer: 64 * 1024 },
         (err, stdout) => {
+          if (activeOnly) return resolve(!err && stdout?.trim() === "active" ? "active" : "skipped");
           if (!err) return resolve(restore && stdout?.trim() === "restored" ? "restored" : "ok");
           const nativeCode = Number.isInteger(err.code) ? err.code : undefined;
           if (nativeCode === 1272) return resolve({ code: "guest-blocked", nativeCode });
