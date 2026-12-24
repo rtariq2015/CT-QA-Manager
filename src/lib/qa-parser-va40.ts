@@ -2,6 +2,8 @@ import { headerIdentityEvidence } from "./qa-identity";
 import { printedProgram } from "./qa-filing-evidence";
 import { PdfReadError } from "./qa-read-error";
 import {
+  wrappedExternalNote,
+  XCITE_MARKER_NOTE,
   distinctMeasurements,
   isReferenceTest,
   normalizeTestLabel,
@@ -64,7 +66,8 @@ function time24(h: string, mi: string, s: string, ap: string) {
 function metricFor(test: string): MetricId | undefined {
   test = test.replace(/^Reference\s+/i, "");
   if (/Sagittal/.test(test)) return "sagcor";
-  if (/^Lightmarker/.test(test)) return "lightmarker";
+  if (/^External Light\s*marker$/i.test(test)) return "externalmarker";
+  if (/^Light\s*marker/i.test(test)) return "lightmarker";
   if (/Topogram/.test(test)) return "topogram";
   if (/^Slice/.test(test)) return "slice";
   if (/Homogeneity/.test(test)) return "water";
@@ -106,13 +109,23 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     .replaceAll("\u00a0", " ");
   // Summary rows; the printed result may sit on the following line.
   const sections: PrintedSection[] = [];
+  const wrappedLabels = new Set<string>();
   let summaryIncomplete = false;
   let stamp: { date: string; time: string } | undefined;
   const summaryPages = pages.filter((p) =>
     p.lines.some((l) => /^\s*Summary(?:\s*\(continued\))?\s*$/i.test(l)),
   );
   for (const summaryPage of summaryPages) {
-    const summaryLines = summaryPage.lines.map(normalizeTestLabel);
+    // PDF text extraction can split a single function label across lines.
+    // Join only known pairs so an external marker cannot become a regular one.
+    const rawSummary = summaryPage.lines.map(normalizeTestLabel).join("\n");
+    if (/^External\nLight\s*marker\b/im.test(rawSummary))
+      wrappedLabels.add(wrappedExternalNote(summaryPage.page));
+    const summaryLines = rawSummary
+      .replace(/^((?:Reference )?External)\n(?=Light\s*marker\b)/gim, "$1 ")
+      .replace(/^((?:Reference )?(?:External )?Light)\n(?=marker\b)/gim, "$1 ")
+      .replace(/^((?:Reference )?Table)\n(?=Positioning\b)/gim, "$1 ")
+      .split("\n");
     // Validate every recognizable dated row, including rows omitted by the full parser.
     for (let i = 0; i < summaryLines.length; i++) {
       // A supported summary label may be followed immediately by its dated row.
@@ -477,6 +490,8 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     software: /Software\s+Version\s+(\S+)/.exec(all)?.[1] ?? "Not available",
     extractionIncomplete,
     extractionNotes: [
+      XCITE_MARKER_NOTE,
+      ...wrappedLabels,
       "Partial extraction: tables with printed limits only. Check the original PDF for other tests.",
       ...(sections.length ? [] : ["Printed summary not available; no QA result inferred."]),
       ...(unique.length ? [] : ["No supported measurement tables found."]),

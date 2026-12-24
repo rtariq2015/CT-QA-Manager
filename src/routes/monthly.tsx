@@ -393,6 +393,12 @@ function Monthly() {
               )}
               {noResult > 0 && <Pill tone="warn">{noResult} with no result found</Pill>}
             </div>
+            {noResult > 0 && (
+              <p className="mb-4 text-sm text-muted-foreground">
+                This checklist counts matching tests across reports filed as Monthly for this scanner.
+                “No result found” means no match was found. It does not mean the test failed.
+              </p>
+            )}
             {monthlyReview.length > 0 && (
               <p className="mb-4 rounded-md border border-warn/50 bg-warn/15 px-4 py-3 text-sm">
                 <Link

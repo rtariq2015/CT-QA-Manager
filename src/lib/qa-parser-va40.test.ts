@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parseSiemensPages, type PdfTextPage } from "./qa-parser";
 import { triage } from "./qa-triage";
 
+import { monthlyCoverage } from "./qa-monthly-status";
+import { needsParserRefresh, refreshParsedReport } from "./qa-parser-upgrade";
+
 const footer = "Example Imaging Center | SOMATOM X.cite | Serial Number: 123456 | Customer ID: 7890";
 const cover: PdfTextPage = { page: 1, lines: ["SOMATOM X.cite", "Daily QA", footer] };
 const dailySummary: PdfTextPage = { page: 3, lines: ["Summary", "Function Start Time Result", "Homogeneity (IEC Constancy) 08/01/2025 6:16:19 AM", " OK", "Noise (IEC Constancy) 08/01/2025 6:17:02 AM", " OK", footer] };
@@ -203,4 +206,43 @@ it("still flags a missing voltage on X.cite readings other than the table test",
   const r = parseSiemensPages([cover, dailySummary, { page: 7, lines: ["2 Noise (IEC Constancy)", "2.1.1 Body mode", "Slice Results for System A [HU] Status", "Tolerance: 6.83 … 9.25", "6 8.21 In Tol.", footer] }], "noise.pdf", 10);
   expect(r.measurements).toHaveLength(1);
   expect(r.extractionIncomplete).toBe(true);
+});
+
+describe("X.cite monthly evidence", () => {
+  const parse = (labels: string[], status = "OK", details: string[] = []) =>
+    parseSiemensPages([
+      { page: 1, lines: ["SOMATOM X.cite", "IEC Constancy", footer] },
+      { page: 3, lines: ["Summary", ...labels.flatMap(label => [
+        ...(`${label} (IEC Constancy) 02/01/2025 7:15:00 AM`).split("\n"), status,
+      ])] },
+      { page: 4, lines: details },
+    ], "synthetic.pdf", 10);
+  const base = ["Calibration", "Lightmarker", "Sagittal/Coronal Lightmarker", "Topogram Positioning", "Slice", "Homogeneity", "Noise", "MTF"];
+  it("counts distinct matches across reports without substituting other OK rows", () => {
+    const reports = [base, ["Contrast"], ["Table\nPositioning"], ["External\nLightmarker"]].map(labels => triage(parse(labels)));
+    for (const n of [1,2,3,4]) {
+      const c = monthlyCoverage(reports.slice(0,n), "xcite", "2025-02");
+      expect(c.done).toBe(4+n);
+      expect(c.missing.some(x => x.metric === "externalmarker")).toBe(n < 4);
+    }
+  });
+  it("keeps external marker readings separate and retains the printed failure", () => {
+    const r = triage(parse(["External Light Marker"], "Not OK", [
+      "3 External Light Marker (IEC Constancy)", "3.1.1 Body mode", "Voltage 120 kV",
+      "Mode Description Result [mm] Status", "Tolerance: -2.00 … 2.00", "120kV; FFS2x2;", "Body;", "4.00", "Out Tol.", footer,
+    ]));
+    expect(r.measurements[0]).toMatchObject({metric:"externalmarker", value:4});
+    expect(r).toMatchObject({printedStatus:"NOT OK", needsReview:true, type:"Monthly"});
+    expect(monthlyCoverage([r],"xcite","2025-02").done).toBe(1);
+  });
+  it("rechecks a saved report once and avoids double counting a repaired label", () => {
+    const saved = {...parse(["Lightmarker"]), originalUrl:"blob:test", extractionNotes:[], parserRevision:2};
+    expect(needsParserRefresh(saved)).toBe(true);
+    const updated = refreshParsedReport(saved, parse(["External\nLightmarker"]));
+    expect(needsParserRefresh(updated)).toBe(false);
+    expect(monthlyCoverage([triage(updated)],"xcite","2025-02").done).toBe(1);
+    const separate = refreshParsedReport(saved, parse(["External Lightmarker"]));
+    expect(monthlyCoverage([triage(separate)],"xcite","2025-02").done).toBe(2);
+    expect(triage(parse(["Reference External Lightmarker"])).type).toBe("Other");
+  });
 });

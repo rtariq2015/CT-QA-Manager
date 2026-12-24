@@ -1,6 +1,6 @@
 import type { Measurement, Report } from "./qa-data";
 import { hasUnassignedMonthlyReadings } from "./qa-monthly-status";
-import { distinctMeasurements, isReferenceTest, normalizeTestLabel } from "./qa-parser-validation";
+import { wrappedExternalNote, XCITE_MARKER_NOTE, distinctMeasurements, isReferenceTest, normalizeTestLabel } from "./qa-parser-validation";
 
 export const REPORT_PARSER_REVISION = 2;
 
@@ -55,6 +55,10 @@ const RECHECK_NOTES = [COMMON_VOLTAGE_NOTE, XCITE_ADDRESS_NOTE, MONTHLY_TABLES_N
 export function needsParserRefresh(report: Report, manuallyFiled = false) {
   const revision = report.parserRevision ?? 0;
   if (!report.originalUrl) return false;
+  if (report.scanner === "xcite" && report.program === "constancy" && report.suggested !== "Daily" &&
+      !report.extractionNotes?.includes(XCITE_MARKER_NOTE) &&
+      (report.type === "Monthly" || (report.type === "Other" && !manuallyFiled && report.needsReview)))
+    return true;
   if (missesCommonVoltage(report) || missesXciteAddress(report) || missesMonthlyTables(report))
     return true;
   if (revision >= REPORT_PARSER_REVISION) return false;
@@ -106,6 +110,13 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
     const index = printedSections.findIndex(
       (item) => item.label === label && item.page === section.page,
     );
+    // An older reader could drop a wrapped "External" prefix. Never credit
+    // both tests for the same row. Preserve all saved adverse evidence.
+    if (index < 0 && saved.scanner === "xcite" && section.status === "OK" &&
+        parsed.extractionNotes?.includes(wrappedExternalNote(section.page)) &&
+        /^light\s*marker$/i.test(label) && parsed.printedSections?.some(
+          (item) => item.page === section.page && /^external light\s*marker$/i.test(item.label)
+        )) continue;
     if (index < 0) printedSections.push({ ...section, label });
     else if (
       section.status === "NOT OK" ||
@@ -137,8 +148,9 @@ export function refreshParsedReport(saved: Report, parsed: Report): Report {
       (covered ? false : saved.extractionIncomplete) || parsed.extractionIncomplete,
     ),
     extractionNotes: [
-      ...(parsed.extractionNotes ?? []).filter((note) => !RECHECK_NOTES.includes(note)),
+      ...(parsed.extractionNotes ?? []).filter((note) => note !== XCITE_MARKER_NOTE && !RECHECK_NOTES.includes(note)),
       ...RECHECK_NOTES,
+      ...(saved.scanner === "xcite" ? [XCITE_MARKER_NOTE] : []),
     ],
   };
 }

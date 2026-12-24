@@ -21,7 +21,10 @@ export function inferRoutineFiling(report: Report): Exclude<ReportType, "Other">
 
   const tests = report.printedSections?.map(({ label }) => label.toLowerCase().trim().replace(/\s+/g, " ")) ?? [];
   const advanced = /^(?:mtf\b|light\s*marker\b|(?:external|sag\.\/cor\.)\s+lightm\.|topogram\b|slice(?: thickness)?$|table position\b|contrast(?: scale)?$)/;
-  if (tests.some((label) => advanced.test(label)) ||
+  // A standalone X.cite constancy report can have only a summary row.
+  const xciteTest = /^(?:external light\s*marker|sagittal\/coronal light\s*marker|table positioning)$/;
+  if ((report.scanner === "xcite" && tests.some((label) => xciteTest.test(label))) ||
+      tests.some((label) => advanced.test(label)) ||
       report.measurements.some(({ metric }) => ["mtf50", "mtf10", "sagcor", "lightmarker", "externalmarker", "topogram", "table", "slice"].includes(metric))) return "Monthly";
   if (tests.length === 2 && tests.includes("noise") &&
       tests.some((label) => /^(?:homogeneity(?:\s*\/\s*water)?|water ct)$/.test(label))) return "Daily";

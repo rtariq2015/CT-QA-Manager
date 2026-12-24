@@ -27,3 +27,6 @@ export function distinctMeasurements(measurements: Measurement[], acrossPages = 
     return true;
   });
 }
+
+export const XCITE_MARKER_NOTE = "Checked X.cite marker and positioning labels.";
+export const wrappedExternalNote = (page: number) => `Joined a wrapped external light marker label on page ${page}.`;
