@@ -70,7 +70,7 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
     ipcRenderer.on("ctqa:localChange", listener);
     return () => ipcRenderer.removeListener("ctqa:localChange", listener);
   },
-  startFolderScan: (source) => ipcRenderer.invoke("ctqa:startFolderScan", source),
+  startFolderScan: (source, restoreDrive) => ipcRenderer.invoke("ctqa:startFolderScan", source, restoreDrive === true),
   nextFolderBatch: (id) => ipcRenderer.invoke("ctqa:nextFolderBatch", id),
   endFolderScan: (id) => ipcRenderer.invoke("ctqa:endFolderScan", id),
   testFolder: (source, password) => ipcRenderer.invoke("ctqa:testFolder", source, password),

@@ -37,7 +37,7 @@ export interface CatalogMetadata {
 export type LoginStatus = "session" | "none" | "saved" | "legacy" | "required";
 export type FolderDiagnostic = { code: string; nativeCode?: number };
 export type FolderStart =
-  | { ok: true; id: string; total: number }
+  | { ok: true; id: string; total: number; driveRestored?: boolean }
   | { ok: false; error: string; diagnostic: FolderDiagnostic };
 export interface FolderBatch {
   issues?: FolderIssue[];
@@ -184,7 +184,7 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   ): Promise<{ ok: boolean; error?: string; diagnostic?: FolderDiagnostic }>;
   portableFolder?(source: Source): Promise<{ path: string; id: string } | null>;
   onLocalChange?(callback: (id: string, revision: number, available: boolean) => void): () => void;
-  startFolderScan(s: Source): Promise<FolderStart>;
+  startFolderScan(s: Source, restoreDrive?: boolean): Promise<FolderStart>;
   nextFolderBatch(id: string): Promise<FolderBatch>;
   endFolderScan(id: string): Promise<void>;
 }

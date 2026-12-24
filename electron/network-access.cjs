@@ -6,21 +6,25 @@ const networkAccountKey = (source) =>
     (source.user ?? "").trim().toLowerCase(),
   ]);
 function createNetUse(execFile, platform = process.platform) {
-  return (root, login) =>
+  return (root, login, restoreFolder) =>
     new Promise((resolve) => {
-      if (platform !== "win32" || !root || !login) return resolve("skipped");
+      if (platform !== "win32") return resolve("skipped");
+      const target = restoreFolder?.trim().replace(/\//g, "\\").replace(/\\+$/, "");
+      const mapped = target && /^[a-z]:($|\\)/i.test(target);
+      const restore = target && (mapped ? !login : shareRoot(target) && shareRoot(target) === root);
+      if (!restore && (!root || !login)) return resolve("skipped");
       const child = execFile(
         require("node:path").join(__dirname, "NetworkLogin.exe"),
-        [],
-        { windowsHide: true, timeout: 8_000, killSignal: "SIGTERM", maxBuffer: 64 * 1024 },
-        (err) => {
-          if (!err) return resolve("ok");
+        restore ? ["--restore"] : [],
+        { windowsHide: true, timeout: restore ? 20_000 : 8_000, killSignal: "SIGTERM", maxBuffer: 64 * 1024 },
+        (err, stdout) => {
+          if (!err) return resolve(restore && stdout?.trim() === "restored" ? "restored" : "ok");
           const nativeCode = Number.isInteger(err.code) ? err.code : undefined;
           if (nativeCode === 1272) return resolve({ code: "guest-blocked", nativeCode });
           const code =
             nativeCode === 5
               ? "folder-access-denied"
-              : nativeCode === 1219
+              : [85, 1202, 1219, 170, 2401, 2402, 2404].includes(nativeCode)
                 ? "credential-conflict"
                 : [86, 1326, 1330, 1331, 1909].includes(nativeCode)
                   ? "network-login-failed"
@@ -33,7 +37,7 @@ function createNetUse(execFile, platform = process.platform) {
       if (child?.stdin) {
         child.stdin.on("error", () => resolve({ code: "network-login-unknown" }));
         child.stdin.end(
-          [root, login.user ?? "", login.password]
+          [root ?? "", login?.user ?? "", login?.password ?? "", ...(restore ? [mapped && target.length === 2 ? target + "\\" : target] : [])]
             .map((value) => Buffer.from(value, "utf8").toString("base64"))
             .join("\n") + "\n",
         );

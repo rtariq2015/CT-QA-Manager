@@ -123,8 +123,8 @@ export function FolderEditor({
               {mapped
                 ? "Open this drive in File Explorer. If it stays disconnected, ask IT to restore the mapping or confirm the shared folder path."
                 : "Check the shared folder in File Explorer and verify the approved login."}{" "}
-              Retry checks this folder and imports new reports. Windows drive mappings stay in
-              place.
+              Retry checks this folder and imports new reports. Windows can reconnect a remembered
+              scanner drive.
             </p>
           )}
         </div>

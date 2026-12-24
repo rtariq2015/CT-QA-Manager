@@ -66,3 +66,27 @@ it("passes credentials over stdin only and accepts Unicode without shell parsing
       .map((x: string) => Buffer.from(x, "base64").toString()),
   ).toEqual([root, user, password]);
 });
+
+it("only uses the restore helper for eligible scans and keeps the path and login off argv", async () => {
+  const end = vi.fn();
+  const exec = vi.fn((_cmd, args, _opts, done) => {
+    expect(args).toEqual(["--restore"]);
+    done(null, "restored\r\n");
+    return { stdin: { on: vi.fn(), end } };
+  });
+  const run = createNetUse(exec, "win32");
+  expect(await run(undefined, undefined)).toBe("skipped");
+  expect(await run(undefined, undefined, "/tmp/fixture")).toBe("skipped");
+  expect(exec).not.toHaveBeenCalled();
+  expect(await run(undefined, undefined, "J:\\")).toBe("restored");
+  const root = String.raw`\\synthetic\qa`;
+  expect(await run(root, { user: "fixture", password: "synthetic" }, root + "\\reports")).toBe(
+    "restored",
+  );
+  const fields = (n: number) =>
+    end.mock.calls[n]![0].split("\n")
+      .slice(0, 4)
+      .map((v: string) => Buffer.from(v, "base64").toString());
+  expect(fields(0)).toEqual(["", "", "", "J:\\"]);
+  expect(fields(1)).toEqual([root, "fixture", "synthetic", root + "\\reports"]);
+});

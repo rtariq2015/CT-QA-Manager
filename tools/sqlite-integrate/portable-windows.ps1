@@ -3,6 +3,12 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REF -ne 'refs/heads/test/ctqa60-win-20261221') { throw 'Use the isolated Windows test branch' }
 $base = Join-Path $env:RUNNER_TEMP ("ctqa-portable-" + [guid]::NewGuid())
 New-Item -Type Directory -Path $base | Out-Null
+$compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$recoveryTest = Join-Path $base 'DriveRecoveryTest.exe'
+& $compiler /nologo /main:DriveRecoveryTest "/out:$recoveryTest" scripts/NetworkLogin.cs tools/sqlite-integrate/DriveRecoveryTest.cs
+if ($LASTEXITCODE -ne 0) { throw 'Drive recovery tests failed to compile' }
+& $recoveryTest
+if ($LASTEXITCODE -ne 0) { throw 'Drive recovery safeguards failed' }
 $template = Join-Path $base 'seed'
 Copy-Item -LiteralPath (Join-Path $PWD 'electron-release/CT QA Manager-win32-x64') -Destination $template -Recurse
 function Test-Update($Folder) {
@@ -14,7 +20,7 @@ function Test-Update($Folder) {
   $before = (Get-FileHash -LiteralPath $db).Hash
   $old = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
   $newVersion = $old.version
-  $old.version = if ($Folder -like '*CT QA local') { '6.0.8' } else { '6.7.2' }
+  $old.version = if ($Folder -like '*CT QA local') { '6.0.8' } else { '6.8.0' }
   $old | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $meta
   $previous = (Get-FileHash -LiteralPath $meta).Hash
   if ($Folder -like '*CT QA local') {

@@ -326,7 +326,7 @@ function folderFailure(source, code, message, nativeCode) {
   return { ok: false, error: `${source.name}: ${message}`, diagnostic: { code, nativeCode } };
 }
 
-async function openSourceFolder(source, open, trialPassword) {
+async function openSourceFolder(source, open, trialPassword, restore = false) {
   let loginResult;
   if (source.enabled === false) return folderFailure(source, "folder-unavailable", "Folder disabled in Settings.");
   try {
@@ -352,7 +352,7 @@ async function openSourceFolder(source, open, trialPassword) {
         const failure = failedNetworkAccounts.get(accountKey);
         return folderFailure(source, failure.code, failure.message, failure.nativeCode);
       }
-      loginResult = await netUse(root, login);
+      loginResult = await netUse(root, login, restore ? p : undefined);
       if (["network-login-failed", "network-login-unknown", "guest-blocked"].includes(loginResult?.code)) {
         const message = loginResult.code === "guest-blocked"
           ? "Windows blocked guest access. Ask IT to verify that the share accepts your named account. Keep guest access disabled."
@@ -360,7 +360,9 @@ async function openSourceFolder(source, open, trialPassword) {
         failedNetworkAccounts.set(accountKey, { code: loginResult.code, message, nativeCode: loginResult.nativeCode });
         return folderFailure(source, loginResult.code, message, loginResult.nativeCode);
       }
-      if (loginResult?.code === "credential-conflict") return folderFailure(source, loginResult.code, "Windows is using another account. Resolve the account conflict in Windows; no mappings were removed.", loginResult.nativeCode);
+      if (loginResult?.code === "credential-conflict") return folderFailure(source, loginResult.code,
+        loginResult.nativeCode === 1219 ? "Windows is using another account. Ask IT to check the conflicting login." :
+        "The drive is busy or reserved. Close files on the drive and check the mapping in Windows.", loginResult.nativeCode);
       if (loginResult?.code) {
         return folderFailure(
           source,
@@ -370,7 +372,7 @@ async function openSourceFolder(source, open, trialPassword) {
         );
       }
     }
-    return { ok: true, ...(await open(p)) };
+    return { ok: true, ...(loginResult === "restored" ? { driveRestored: true } : {}), ...(await open(p)) };
   } catch (error) {
     if (error.errno === 1272 || error.code === 1272)
       return folderFailure(source, "guest-blocked", "Windows blocked guest access. Ask IT to verify the approved account for this share.", 1272);
@@ -531,11 +533,16 @@ handleAppMessage("ctqa:testFolder", async (_e, source, trialPassword) => {
   requester.check();
   return result;
 });
-handleAppMessage("ctqa:startFolderScan", async (event, source) => {
+handleAppMessage("ctqa:startFolderScan", async (event, source, restoreDrive) => {
   const requester = captureRequester(event);
   const binding = sourceBinding(source);
   const initialConfig = await bindingConfig(binding, source);
   requester.check();
+  // Only the committed folder and account may determine the Windows mapping.
+  if (source.kind === "network") {
+    source = initialConfig.sources.find((s) => s.id === binding.sourceId);
+    if (source?.kind !== "network") throw new Error("Source binding changed; operation discarded");
+  }
   const owner = event.sender;
   const previous = folderScans.get(owner);
   if (previous?.frame === event.senderFrame)
@@ -600,7 +607,7 @@ handleAppMessage("ctqa:startFolderScan", async (event, source) => {
       await bindingConfig(binding, source, { fresh: true });
       requester.check();
       return { id: state.id, total: state.scan.total };
-    });
+    }, undefined, restoreDrive === true && source.kind === "network");
     requester.check();
     delivered = result.ok === true;
     return result;

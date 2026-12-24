@@ -253,7 +253,7 @@ it("groups refresh issues by scanner and rechecks only the requested scanner's f
   });
   start.mockClear();
   await act(async () => requestScannerRefresh(b.id));
-  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ unitId: b.id }));
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ unitId: b.id }), false);
   expect(lastRefreshResult()).toMatchObject({
     targeted: true,
     folders: 1,

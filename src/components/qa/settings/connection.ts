@@ -46,6 +46,12 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     return "Windows cannot find this share. Check the shared folder name (Windows error 67).";
   if (diagnostic?.nativeCode === 1909)
     return "Windows reports this account is locked. Contact IT before retrying (Windows error 1909).";
+  if (
+    diagnostic?.code === "credential-conflict" &&
+    diagnostic.nativeCode &&
+    diagnostic.nativeCode !== 1219
+  )
+    return `Drive busy or reserved. Close open files and check the mapping in Windows (Windows error ${diagnostic.nativeCode}).`;
   const reason =
     diagnostic && Object.hasOwn(reasons, diagnostic.code)
       ? reasons[diagnostic.code]!

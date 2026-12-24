@@ -63,7 +63,7 @@ function Settings() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-prose text-sm">
           {isDesktop
-            ? "Choose a scanner folder. Connect & Save checks access and saves your changes."
+            ? "Connect All can reconnect remembered scanner drives and scan for reports. Connect & Save checks access and saves your changes."
             : "Add a scanner, detect its model from a QA PDF, then choose its report folders."}
         </p>
         <Button

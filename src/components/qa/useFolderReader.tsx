@@ -498,7 +498,9 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         const connectionStart = performance.now();
         const kind = kindOf(s);
         try {
-          const res = await d.startFolderScan({ ...s, kind });
+          const restoreDrive =
+            kind === "network" && ["startup", "manual", "recovery"].includes(trigger);
+          const res = await d.startFolderScan({ ...s, kind }, restoreDrive);
           if (localStorage.getItem(SETTINGS_KEY) !== saved) {
             totals.partial = true;
             if (res.ok) await d.endFolderScan(res.id);
@@ -506,7 +508,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           }
           recordFolderCheck(s, res.ok);
           if (res.ok) {
-            if (retries.current!.pending(s.id!))
+            if (res.driveRestored)
+              log(
+                "success",
+                "folder",
+                `Folder ${index + 1} · Windows drive reconnected. Checking PDFs now.`,
+              );
+            else if (retries.current!.pending(s.id!))
               log("success", "folder", `Folder ${index + 1} reconnected. Checking PDFs now.`);
             retries.current!.recover(s.id!);
           }

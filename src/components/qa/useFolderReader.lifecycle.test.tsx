@@ -174,6 +174,8 @@ it("keeps retrying a temporary network outage, scans on recovery and isolates de
       renderHook(() => useFolderReader(undefined, true));
     });
     expect(start.mock.calls[0]?.[0].id).toBe(local.id);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ id: local.id }), false);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ id: a.id }), true);
     expect(refreshSchedule()?.interval).toBe("5");
     expect(getScanHistory().at(-1)?.trigger).toBe("startup");
     for (const delay of [30, 60, 120])
@@ -183,11 +185,12 @@ it("keeps retrying a temporary network outage, scans on recovery and isolates de
     ready = true;
     await act(async () => vi.advanceTimersByTimeAsync(90000));
     expect(next).toHaveBeenCalledWith(a.id);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ id: a.id }), false);
     expect(getScanHistory().at(-1)?.trigger).toBe("scheduled");
     expect(start.mock.calls.filter(([s]) => s.id === b.id)).toHaveLength(1);
     start.mockClear();
     await act(async () => retryFolder(a.id!));
-    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: a.id }));
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: a.id }), true);
     expect(getScanHistory().at(-1)?.trigger).toBe("manual");
     start.mockClear();
     await act(async () => vi.advanceTimersByTimeAsync(211000));

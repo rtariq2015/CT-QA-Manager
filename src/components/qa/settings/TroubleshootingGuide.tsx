@@ -6,7 +6,7 @@ const topics = [
     "A folder will not connect",
     "Open the saved folder in Windows File Explorer. If it does not open, confirm the path and access with your IT team.",
     "Check the scanner name and model in Settings. For a drive letter already connected in Windows, choose Mapped Windows drive. For a shared folder, choose Network.",
-    "For a saved folder, select Retry folder and scan. After an edit, select Connect & Save. Windows drive mappings stay in place.",
+    "For a saved folder, select Retry folder and scan. After an edit, select Connect & Save. Startup and Connect All try to restore disconnected scanner drives remembered by Windows. A missing mapping or a different login may need IT support.",
   ],
   [
     "New reports are missing",
