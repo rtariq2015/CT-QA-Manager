@@ -69,3 +69,39 @@ it("keeps the scanner change tucked away for a matched report", () => {
   render(<ReportPreview report={report({})} />);
   expect(screen.getByText("Not matched to a scanner yet")).toBeInTheDocument();
 });
+
+const noise = {
+  metric: "noise", value: 4, unit: "HU", context: "100 kV", lower: 3, upper: 5,
+  baseline: null, page: 2, referenceTest: false, limitSource: "printed",
+} as const;
+const summary = [{ label: "Noise", status: "OK" as const, page: 1 }];
+
+it("shows the pages behind verified readings", () => {
+  render(<ReportPreview report={report({ printedSections: summary, measurements: [noise] })} />);
+  expect(screen.getByText("Verified")).toBeTruthy();
+  expect(screen.getByText(/readings on p\. 2/)).toBeTruthy();
+});
+
+it("opens a discrepancy without changing the printed result", () => {
+  const input = report({ printedSections: summary, measurements: [{ ...noise, value: 6 }] });
+  render(<ReportPreview report={input} />);
+  expect(screen.getByText("Discrepancy").closest("details")?.open).toBe(true);
+  expect(screen.getByText(/outside printed limits on p\. 2/)).toBeTruthy();
+  expect(input.printedStatus).toBe("OK");
+});
+
+it.each([{ referenceTest: true }, { unit: "mm" }, "no printed limits"])(
+  "leaves unmatched readings partial for %o",
+  (change) => {
+    const item: Report["measurements"][number] = { ...noise };
+    if (typeof change === "string") delete item.limitSource;
+    else Object.assign(item, change);
+    render(<ReportPreview report={report({ printedSections: summary, measurements: [item] })} />);
+    expect(screen.getByText("Partial")).toBeTruthy();
+  },
+);
+
+it("identifies an unreadable report", () => {
+  render(<ReportPreview report={report({ printedStatus: "Not available" })} />);
+  expect(screen.getByText("Unreadable")).toBeTruthy();
+});

@@ -1,3 +1,4 @@
+import { ReadingQuality } from "./ReadingQuality";
 import { unitDisplayName } from "@/lib/qa-unit-name";
 import { useQa } from "@/lib/qa-store";
 import { unitLabel } from "@/lib/qa-identity";
@@ -46,6 +47,7 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
           {alert === "out-of-limit" && <Pill tone={QA_ALERTS[alert].tone}>{QA_ALERTS[alert].label}</Pill>}
           <Pill tone="muted">{filingLabel(report)}</Pill>
         </div>
+        <ReadingQuality report={report} />
         {report.originalUrl
           ? <div className="flex flex-wrap gap-2">
               <Button size="sm" variant={showPdf ? "default" : "outline"} aria-pressed={showPdf} onClick={() => setShowPdf(v => !v)}><FileText />{showPdf ? "Show readings" : "View PDF"}</Button>
@@ -71,7 +73,7 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
         return <section key={page} id={`page-${page}`} aria-label={`Page ${page}`} className={`min-w-0 rounded-md border bg-card p-4 text-sm ${highlightPage === page ? "ring-2 ring-primary" : ""}`}>
           <div className="flex flex-wrap justify-between gap-2 border-b pb-2 font-mono text-xs text-muted-foreground"><span>SIEMENS · {report.software ?? scanner.software}</span><span>Page {page}/{report.pages}</span></div>
           {!ms.length && !sections.length && <p className="mt-3 text-muted-foreground">No results could be read from this report. Open the PDF to see it.</p>}
-          {sections.length > 0 && <ul className="my-3 space-y-2">{sections.map(s => <li key={s.label} className="flex flex-wrap items-center justify-between gap-2"><span>{s.label}</span><Pill tone={s.status === "NOT OK" ? "bad" : s.status === "Aborted" ? "warn" : s.status === "OK" ? "ok" : "muted"}>{s.status}</Pill></li>)}</ul>}
+          {sections.length > 0 && <ul className="my-3 space-y-2">{sections.map((s, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-2"><span>{s.label}</span><Pill tone={s.status === "NOT OK" ? "bad" : s.status === "Aborted" ? "warn" : s.status === "OK" ? "ok" : "muted"}>{s.status}</Pill></li>)}</ul>}
           {ms.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[640px] text-left">
             <thead className="text-xs text-muted-foreground"><tr>{["Test / context", "Value", "Reference", "Limits", "Result"].map(h => <th key={h} className="px-2 py-2 font-normal">{h}</th>)}</tr></thead>
             <tbody>{ms.map((m, i) => <tr key={i} className={`border-t ${isOutOfLimit(m) ? "text-destructive" : ""}`}>

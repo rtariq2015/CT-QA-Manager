@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { describe, afterEach, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
@@ -15,6 +15,7 @@ import {
 import { assignment, newSource, newUnit, rememberPrintedIdentifier } from "./qa-identity";
 import { DEFAULT, normalizeConfig } from "./qa-settings";
 import { pauseImports, resumeImports, waitForImports } from "./qa-import-gate";
+import { needsParserRefresh, refreshParsedReport } from "./qa-parser-upgrade";
 import { triage } from "./qa-triage";
 vi.mock("./qa-pdf-worker", () => ({
   default: pathToFileURL(
@@ -300,4 +301,93 @@ it("suppresses only repeated empty bytes and reads a newly populated PDF at the 
   const changed = await prepareQaPdf(pdf().file, a, "same", binding);
   expect(changed.report.scanner).toBe("xcite");
   discardPreparedPdf(changed);
+});
+
+describe("X.cite layout variations through PDF.js", () => {
+  async function read(lines: string[]) {
+    resumeImports(normalizeConfig(DEFAULT));
+    const bytes = syntheticPdf([
+      "Product Name SOMATOM X.cite",
+      "Serial Number: SYNTHETIC-01",
+      "IEC Constancy",
+      "Summary",
+      "Calibration 02/01/2025 7:00:00 AM OK",
+      ...lines,
+    ]);
+    const file = new File([bytes], "layout.pdf", { type: "application/pdf" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.slice().buffer });
+    const prepared = await prepareQaPdf(file, actions());
+    discardPreparedPdf(prepared);
+    return prepared.report;
+  }
+
+  it("retains the failure when the IEC suffix wraps", async () => {
+    const report = await read(["MTF (IEC", "Constancy) 02/01/2025 7:05:00 AM Not OK"]);
+    expect(report.printedStatus).toBe("NOT OK");
+    expect(report.printedSections).toContainEqual({ label: "MTF", page: 1, status: "NOT OK" });
+  });
+
+  it("keeps a directional marker distinct from the plain light marker", async () => {
+    const report = await read([
+      "Sagittal/Coronal",
+      "Lightmarker (IEC Constancy) 02/01/2025 7:05:00 AM OK",
+    ]);
+    expect(report.printedSections?.at(-1)?.label).toBe("Sagittal/Coronal Lightmarker");
+  });
+
+  it("keeps a wrapped reference separate from routine results", async () => {
+    const report = await read(["Reference", "MTF (IEC Constancy) 02/01/2025 7:05:00 AM OK"]);
+    expect(report.printedSections?.at(-1)?.label).toBe("Reference MTF");
+  });
+
+  it.each(["Not OK", "Aborted", "OK"])(
+    "flags an unreadable label followed by %s without inventing a test",
+    async (status) => {
+      const report = await read([`??? (IEC Constancy) 02/01/2025 7:05:00 AM ${status}`]);
+      expect(report.extractionIncomplete).toBe(true);
+      expect(triage(report).needsReview).toBe(true);
+      if (status === "OK") expect(report.printedSections).toHaveLength(1);
+      else expect(report.printedStatus).toBe(status === "Aborted" ? "Aborted" : "NOT OK");
+    },
+  );
+
+  it("rechecks a saved layout once, retaining the original filing and earlier alerts", async () => {
+    const fresh = await read([
+      "Sagittal/Coronal",
+      "Lightmarker (IEC Constancy) 02/01/2025 7:05:00 AM OK",
+    ]);
+    const saved = {
+      ...fresh,
+      type: "Monthly" as const,
+      originalUrl: "ctqa://app/saved-report/layout.pdf",
+      extractionNotes: ["Checked X.cite marker and positioning labels."],
+      printedStatus: "NOT OK" as const,
+      printedSections: [
+        { label: "Lightmarker", page: 1, status: "OK" as const },
+        { label: "Slice", page: 1, status: "NOT OK" as const },
+      ],
+    };
+    expect(needsParserRefresh(saved, true)).toBe(true);
+    const updated = refreshParsedReport(saved, fresh);
+    expect(needsParserRefresh(updated, true)).toBe(false);
+    expect(updated).toMatchObject({ type: "Monthly", printedStatus: "NOT OK" });
+    expect(updated.printedSections?.map((s) => s.label)).toEqual([
+      "Calibration",
+      "Sagittal/Coronal Lightmarker",
+      "Slice",
+    ]);
+  });
+
+  it("preserves table movement values and limits printed with three dots", async () => {
+    const report = await read([
+      "Table Positioning (IEC Constancy) 02/01/2025 7:05:00 AM OK",
+      "1 Table Positioning (IEC Constancy)",
+      "Position Continuous Move [mm] Stepwise Move [mm]",
+      "Position 1 -0.5 -1 ... 1 0.2 -2 ... 2",
+    ]);
+    expect(report.measurements.map((m) => [m.value, m.lower, m.upper])).toEqual([
+      [-0.5, -1, 1],
+      [0.2, -2, 2],
+    ]);
+  });
 });

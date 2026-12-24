@@ -10,12 +10,28 @@ export function validReportTimestamp(date: string, time: string): boolean {
 }
 
 /** Preserve any distinct result or limit even when the printed context repeats. */
-export function distinctMeasurements(measurements: Measurement[], acrossPages = false): Measurement[] {
+export function distinctMeasurements(
+  measurements: Measurement[],
+  acrossPages = false,
+): Measurement[] {
   const keys = measurements.map((measurement) => {
-    const { metric, context, value, lower, upper, baseline, unit, referenceDate, page } = measurement;
-    return JSON.stringify([metric, normalizeTestLabel(context), value, lower, upper, baseline, unit, referenceDate, acrossPages ? null : page]);
+    const { metric, context, value, lower, upper, baseline, unit, referenceDate, page } =
+      measurement;
+    return JSON.stringify([
+      metric,
+      normalizeTestLabel(context),
+      value,
+      lower,
+      upper,
+      baseline,
+      unit,
+      referenceDate,
+      acrossPages ? null : page,
+    ]);
   });
-  const attributed = new Set(keys.filter((_, index) => measurements[index]?.referenceTest !== undefined));
+  const attributed = new Set(
+    keys.filter((_, index) => measurements[index]?.referenceTest !== undefined),
+  );
   const seen = new Set<string>();
   return measurements.filter(({ referenceTest }, index) => {
     const key = keys[index]!;
@@ -28,5 +44,8 @@ export function distinctMeasurements(measurements: Measurement[], acrossPages = 
   });
 }
 
-export const XCITE_MARKER_NOTE = "Checked X.cite marker and positioning labels.";
-export const wrappedExternalNote = (page: number) => `Joined a wrapped external light marker label on page ${page}.`;
+export const XCITE_MARKER_NOTE = "Checked X.cite summary line breaks and table movement limits.";
+export const wrappedExternalNote = (page: number) =>
+  `Joined a wrapped external light marker label on page ${page}.`;
+export const wrappedPrefixNote = (page: number) =>
+  `Rejoined reference or directional marker labels on page ${page}.`;

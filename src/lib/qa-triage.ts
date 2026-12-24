@@ -8,6 +8,7 @@ const reviewLabels = {
   "missing-printed-summary": "The printed summary could not be read",
   "no-supported-readings": "No supported measurements with printed limits could be read",
   "incomplete-readings": "Some measurements or printed limits could not be read",
+  "cross-check": "Compare the summary with the original measurement pages",
   "non-routine-report": "Not a routine Daily or Monthly report",
 } as const;
 
@@ -21,6 +22,8 @@ export function reviewReasonCode(r: Report): keyof typeof reviewLabels | null {
   if (!r.measurements.length && (r.suggested !== "Other" || r.extractionIncomplete))
     return "no-supported-readings";
   if (r.extractionIncomplete) return "incomplete-readings";
+  if (r.printedSections?.some((s) => s.status === "NOT OK" || s.status === "Aborted"))
+    return "cross-check";
   if (r.suggested === "Other") return "non-routine-report";
   return null;
 }
@@ -60,5 +63,6 @@ export function reviewAction(r: Report): string {
   if (r.printedStatus === "Aborted") return "Open the original PDF to see where the QA test stopped.";
   if (r.measurements.some(isOutOfLimit)) return "Check the red reading below against the original PDF. Tell your physicist if it is confirmed.";
   if (r.printedStatus !== "OK" || !r.measurements.length || r.extractionIncomplete) return "Check the printed summary and readings in the original PDF before filing.";
+  if (reviewReasonCode(r) === "cross-check") return "Expand Reading quality and check the listed pages against the original PDF.";
   return "Open the original PDF to see what test this is (for example acceptance or service). File it as Other unless it is a Daily or Monthly.";
 }

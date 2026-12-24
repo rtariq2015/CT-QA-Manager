@@ -20,7 +20,7 @@ function Test-Update($Folder) {
   $before = (Get-FileHash -LiteralPath $db).Hash
   $old = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
   $newVersion = $old.version
-  $old.version = if ($Folder -like '*CT QA local') { '6.0.8' } else { '6.8.0' }
+  $old.version = if ($Folder -like '*CT QA local') { '6.0.8' } else { '6.8.2' }
   $old | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $meta
   $previous = (Get-FileHash -LiteralPath $meta).Hash
   if ($Folder -like '*CT QA local') {

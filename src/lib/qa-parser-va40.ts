@@ -3,6 +3,7 @@ import { printedProgram } from "./qa-filing-evidence";
 import { PdfReadError } from "./qa-read-error";
 import {
   wrappedExternalNote,
+  wrappedPrefixNote,
   XCITE_MARKER_NOTE,
   distinctMeasurements,
   isReferenceTest,
@@ -118,14 +119,26 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
   for (const summaryPage of summaryPages) {
     // PDF text extraction can split a single function label across lines.
     // Join only known pairs so an external marker cannot become a regular one.
-    const rawSummary = summaryPage.lines.map(normalizeTestLabel).join("\n");
+    const rawSummary = summaryPage.lines.map(normalizeTestLabel).filter(Boolean).join("\n");
+    const text = rawSummary
+      .replace(/\(IEC\nConstancy\)/gi, "(IEC Constancy)")
+      .replace(/^((?:Reference )?Sagittal\s*\/)\n(?=Coronal\b)/gim, "$1")
+      .replace(/^((?:Reference )?Sagittal\/Coronal)\n(?=Light\s*marker\b)/gim, "$1 ")
+      .replace(/^((?:Reference )?External)\n(?=Light\s*marker\b)/gim, "$1 ")
+      .replace(
+        /^((?:Reference )?(?:(?:External|Sagittal\/Coronal) )?Light)\n(?=marker\b)/gim,
+        "$1 ",
+      )
+      .replace(/^((?:Reference )?Table)\n(?=Positioning\b)/gim, "$1 ")
+      .replace(
+        /^Reference\n(?=(?:(?:(?:External|Sagittal\/Coronal) )?Light\s*marker|MTF|Slice|Noise|Homogeneity|Contrast|Table Positioning|Topogram Positioning)\b)/gim,
+        "Reference ",
+      );
     if (/^External\nLight\s*marker\b/im.test(rawSummary))
       wrappedLabels.add(wrappedExternalNote(summaryPage.page));
-    const summaryLines = rawSummary
-      .replace(/^((?:Reference )?External)\n(?=Light\s*marker\b)/gim, "$1 ")
-      .replace(/^((?:Reference )?(?:External )?Light)\n(?=marker\b)/gim, "$1 ")
-      .replace(/^((?:Reference )?Table)\n(?=Positioning\b)/gim, "$1 ")
-      .split("\n");
+    if (/^(?:Reference|(?:Reference )?Sagittal\/(?:Coronal)?)\n/im.test(rawSummary))
+      wrappedLabels.add(wrappedPrefixNote(summaryPage.page));
+    const summaryLines = text.split("\n");
     // Validate every recognizable dated row, including rows omitted by the full parser.
     for (let i = 0; i < summaryLines.length; i++) {
       // A supported summary label may be followed immediately by its dated row.
@@ -148,10 +161,11 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       )
         summaryIncomplete = true;
     }
-    const text = summaryLines.join("\n");
+    const matchedDates = new Set<number>();
     const row =
       /([A-Z][A-Za-z/ ]+?)(?:\s*\(IEC Constancy\))?\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)\s*\n?\s*(Not\s+OK|OK|Aborted)\b/gi;
     for (const m of text.matchAll(row)) {
+      matchedDates.add(m.index + m[0].search(/\d{2}\/\d{2}\/\d{4}/));
       const label = normalizeTestLabel(
         (m[1] ?? "").replace(/^(?:Function Start Time Result|Result)\s*/, ""),
       );
@@ -163,6 +177,21 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       });
       if (!stamp)
         stamp = { date: iso(m[2]!, m[3]!, m[4]!), time: time24(m[5]!, m[6]!, m[7]!, m[8]!) };
+    }
+    // A damaged name must not hide a printed exception behind another row's OK.
+    // Keep the page for review without assigning a test or crediting a pass.
+    const dated =
+      /\b\d{2}\/\d{2}\/\d{4}\s+\d{1,2}:\d{2}:\d{2}\s*[AP]M\b[ \t]*(?:\n[ \t]*)?(Not\s+OK|Aborted|OK)\b/gi;
+    for (const entry of text.matchAll(dated)) {
+      if (matchedDates.has(entry.index)) continue;
+      summaryIncomplete = true;
+      const status = entry[1];
+      if (status && /^(Not\s+OK|Aborted)$/i.test(status))
+        sections.push({
+          label: "Unmatched summary row",
+          status: /^Aborted$/i.test(status) ? "Aborted" : "NOT OK",
+          page: summaryPage.page,
+        });
     }
   }
   if (!stamp) {
@@ -438,7 +467,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       } else if (kind === "table") {
         const r = new RegExp(
           `^Position (\\d)\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*…\\s*(${NUM})`,
-        ).exec(line);
+        ).exec(line.replace(/(?<!\.)\.{3}(?!\.)/g, "…"));
         if (r) {
           push("table", num(r[2]!), [num(r[3]!), num(r[4]!)], p.page, {
             where: `Position ${r[1]} · Continuous`,
