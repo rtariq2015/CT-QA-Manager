@@ -1,6 +1,6 @@
 # CT QA Manager reliability audit
 
-Reviewed against the 6.9.2 test build. These changes are local to the working branch. The Windows restart procedure below remains open.
+Version 6.9.3 includes these changes following the 6.9.2 test build. The Windows restart procedure below remains open.
 
 ## Findings by screen
 

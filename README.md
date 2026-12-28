@@ -2,13 +2,20 @@
 
 **A Windows program that keeps track of Siemens CT quality assurance reports.** It reads the QA PDFs your scanners produce, shows which Daily and Monthly checks are in, and files a copy of each report in a library on your own computer. It works without the internet.
 
-[**Download the full Windows program**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Windows-x64.zip) · [**Update an existing 6.0.x installation**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest/download/CT-QA-Manager-Update-x64.zip) · [What's new](https://github.com/rtariq2015/CT-QA-Manager/releases/latest)
+[**Latest official Windows release**](https://github.com/rtariq2015/CT-QA-Manager/releases/latest) · [**6.9.3 Windows release**](https://github.com/rtariq2015/CT-QA-Manager/releases/tag/v6.9.3)
 
 ![Today page with four example scanners](docs/images/today.png)
 
 *All pictures use made-up reports.*
 
-## In version 6.0.8
+## Testing version 6.9.3
+
+Download the single Windows ZIP and extract it to a new folder. It includes the full application, offline updater and setup guide. Use a separate test copy of your library. Keep the original folder backed up and closed during testing.
+
+- Check startup without running a mapping script first. See the [folder setup and QA guide](docs/qa-review.md).
+- Review the [audit and test plan](docs/program-audit.md) for the Siemens reader, trends and export checks.
+
+## Earlier changes in 6.0.8
 
 - **Scanner tabs** use the same model colors as Today. Check the name to distinguish scanners of the same model.
 - **Log** shows dates, areas and counts. Search for a message, area or level. Choose **Download filtered log** to save just the matching entries. Detailed logs may contain file and folder names.
@@ -41,14 +48,14 @@ Keep one copy open. Windows watches enabled local scanner folders and their subf
 
 In **Reports → Calendar**, select the physical scanner and the month printed on the report. A filled dot marks Monthly reports and a hollow dot marks Other reports. Neither counts as a Daily result.
 
-## Update an existing 6.0.x Windows or USB installation
+## Update an existing 6.x Windows or USB installation
 
 1. Finish any scan and close CT QA Manager. Keep a separate backup of your library.
-2. Download **CT-QA-Manager-Update-x64.zip** from the desired release and extract it outside your program folder.
+2. Extract the release ZIP outside your program folder and open **CT QA Manager Update**.
 3. Run **Apply-Update.cmd**, select the existing **CT QA Manager.exe** and confirm the version and location. Keep the drive connected until it finishes.
 4. Open the same shortcut and check the version in the sidebar. Confirm your scanners and saved reports.
 
-The offline updater checks the installed runtime, stages verified code, and keeps the old launcher and app in a **Program backup** folder. This is a program backup only. QA State, QA Library, settings and Windows logins stay in place. If interrupted, keep the entire folder and backup intact for recovery. For a fresh installation use **CT-QA-Manager-Windows-x64.zip** separately.
+The offline updater checks the installed runtime, stages verified code, and keeps the old launcher and app in a **Program backup** folder. This is a program backup only. QA State, QA Library, settings and Windows logins stay in place. If interrupted, keep the entire folder and backup intact for recovery. For a fresh installation use the **CT QA Manager-win32-x64** folder in the same ZIP.
 
 ## Upgrade from 5.9.15 to 6.0
 
