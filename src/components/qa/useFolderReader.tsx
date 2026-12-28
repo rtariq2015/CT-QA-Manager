@@ -24,8 +24,13 @@ import { bindingIsCurrent, type ImportBinding } from "@/lib/qa-identity";
 import type { Source } from "@/lib/qa-settings";
 import { RepeatedEmptyPdf, placeSavedReport } from "@/lib/qa-pdf";
 import { PdfReadError, pdfReadErrorCode } from "@/lib/qa-read-error";
-import { useEffect, useRef, useState } from "react";
-import { desktop, type DesktopBridge, type FolderIssue } from "@/lib/qa-desktop";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  desktop,
+  type DesktopBridge,
+  type FolderIssue,
+  type FolderPreparation,
+} from "@/lib/qa-desktop";
 import {
   hasFolderPath,
   normalizeConfig,
@@ -126,16 +131,19 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     settingsReady,
   } = useQa();
   const [rescan, setRescan] = useState(false);
-  const fullRescan = useRef(false);
-  const pendingTrigger = useRef<ScanTrigger>("manual");
-  const identification = usePdfIdentification(
-    autoConnect
-      ? () => {
-          fullRescan.current = true;
-          setRescan(true);
-        }
-      : undefined,
-  );
+  // Keep each folder's reason while another scan is running. A scheduled tick
+  // must not downgrade an explicit Retry or unpause a different account.
+  const fullRescan = useRef<ScanTrigger | undefined>(undefined);
+  const pendingFolders = useRef(new Map<string, ScanTrigger>());
+  const scanning = useRef(false);
+  const enqueue = useCallback((trigger: ScanTrigger, id?: string) => {
+    if (id) {
+      if (trigger === "manual" || pendingFolders.current.get(id) !== "manual")
+        pendingFolders.current.set(id, trigger);
+    } else if (fullRescan.current !== "manual") fullRescan.current = trigger;
+    if (!scanning.current) setRescan(true);
+  }, []);
+  const identification = usePdfIdentification(autoConnect ? () => enqueue("manual") : undefined);
   const [sourceChoice, setSourceChoice] = useState("");
   const bindingFor = (s?: Source): ImportBinding =>
     s?.id ? { sourceId: s.id, unitId: s.unitId!, bindingRevision: s.bindingRevision! } : {};
@@ -144,8 +152,6 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     return raw ? bindingIsCurrent(normalizeConfig(JSON.parse(raw)), binding) : false;
   };
   const [busy, setBusy] = useState<string | null>(null);
-  const scanning = useRef(false);
-  const reconnectPending = useRef(false);
   const initialConnection = useRef(false);
   const input = useRef<HTMLInputElement>(null);
 
@@ -162,7 +168,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   ) {
     const binding = bindingFor(source);
     let imported = false;
-    const scan = startScan(kind, sourceReadMs, configuredFolder, 0, session?.trigger);
+    const scan = startScan(kind, sourceReadMs, configuredFolder, 0, session?.trigger, source);
     let ok = 0,
       bad = 0,
       skipped = 0,
@@ -395,14 +401,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   }
 
   /** Desktop program only: connect every configured scanner folder with its saved login. */
-  const retryTargets = useRef(new Set<string>());
   const retries = useRef<ReturnType<typeof createFolderRetries> | null>(null);
-  if (!retries.current)
-    retries.current = createFolderRetries((id) => {
-      if (!fullRescan.current && !retryTargets.current.size) pendingTrigger.current = "recovery";
-      retryTargets.current.add(id);
-      setRescan(true);
-    });
+  if (!retries.current) retries.current = createFolderRetries((id) => enqueue("recovery", id));
   useEffect(() => {
     retries.current!.reconcile(config.sources);
   }, [config.sources]);
@@ -431,19 +431,21 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         log("warning", "folder", "Local change detection unavailable. Scheduled checks continue.");
         return;
       }
-      if (!fullRescan.current && !retryTargets.current.size) pendingTrigger.current = "file-change";
-      retryTargets.current.add(id);
-      setRescan(true);
+      enqueue("file-change", id);
     });
-  }, [autoConnect]);
-  async function connectAll(targets?: Set<string>, trigger: ScanTrigger = "manual") {
+  }, [autoConnect, enqueue]);
+  async function connectAll(
+    targets?: Set<string>,
+    batchTrigger: ScanTrigger = "manual",
+    perFolder = new Map<string, ScanTrigger>(),
+  ) {
     const d = desktop();
     if (!d || !catalogReadyForScan || !settingsReady) return;
     if (identification.hasPending()) return;
     if (scanning.current) {
-      if (!reconnectPending.current) pendingTrigger.current = trigger;
-      if (targets) for (const id of targets) retryTargets.current.add(id);
-      else reconnectPending.current = true;
+      if (!targets) enqueue(batchTrigger);
+      else for (const id of targets) enqueue(perFolder.get(id) ?? batchTrigger, id);
+      if (!targets) for (const [id, reason] of perFolder) enqueue(reason, id);
       return;
     }
     const saved = localStorage.getItem(SETTINGS_KEY);
@@ -459,9 +461,44 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
     const known = new Set((latestReports?.() ?? []).map((r) => r.id));
     scanning.current = true;
     try {
-      const ordered = Array.from(cfg.sources.entries());
-      // Let local folders load first while Windows restores its network sessions.
-      if (trigger === "startup")
+      const ordered = Array.from(cfg.sources.entries()).filter(
+        ([, s]) =>
+          (!targets || targets.has(s.id!)) &&
+          s.enabled !== false &&
+          hasFolderPath(s) &&
+          !cfg.units.some((unit) => unit.id === s.unitId && unit.retired),
+      );
+      const reasonFor = (s: Source) =>
+        batchTrigger === "manual" && !targets ? "manual" : (perFolder.get(s.id!) ?? batchTrigger);
+      const paused = (s: Source) =>
+        ["scheduled", "recovery"].includes(reasonFor(s)) && retries.current!.blocked(s);
+      const prepared = new Map<string, { result: FolderPreparation; ms: number }>();
+      // The first scan (even a USB scan) checks other folders for aliases.
+      // Give saved accounts first use of Windows before any folder probe.
+      if (ordered.length > 1 && d.prepareNetworkFolder) {
+        const accountsFirst = [...ordered].sort(
+          ([, a], [, b]) => Number(!!b.user?.trim()) - Number(!!a.user?.trim()),
+        );
+        for (const [, s] of accountsFirst) {
+          if (localStorage.getItem(SETTINGS_KEY) !== saved) break;
+          if (
+            kindOf(s) !== "network" ||
+            paused(s) ||
+            (!s.user?.trim() &&
+              (reasonFor(s) === "scheduled" || !/^[a-z]:[\\/]/i.test(s.path.trim())))
+          )
+            continue;
+          setBusy("Connecting " + s.name + "…");
+          const start = performance.now();
+          const result = await d.prepareNetworkFolder({ ...s, kind: "network" }).catch(() => ({
+            ok: false as const,
+            error: "Could not verify network folder settings.",
+            diagnostic: { code: "source-unsafe" },
+          }));
+          prepared.set(s.id!, { result, ms: performance.now() - start });
+        }
+      }
+      if (batchTrigger === "startup")
         ordered.sort(
           ([, a], [, b]) => Number(kindOf(a) === "network") - Number(kindOf(b) === "network"),
         );
@@ -470,13 +507,6 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           overall.partial = true;
           break;
         }
-        if (
-          (targets && !targets.has(s.id!)) ||
-          s.enabled === false ||
-          !hasFolderPath(s) ||
-          cfg.units.find((u) => u.id === s.unitId)?.retired
-        )
-          continue;
         const unit = cfg.units.find((u) => u.id === s.unitId);
         const key = unit?.id ?? s.id!;
         const totals = rows.get(key) ?? {
@@ -485,7 +515,8 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           reasons: new Set<string>(),
         };
         rows.set(key, totals);
-        if ((trigger === "scheduled" || trigger === "recovery") && retries.current!.blocked(s)) {
+        const trigger = reasonFor(s);
+        if (paused(s)) {
           totals.partial = true;
           totals.issues++;
           totals.reasons.add(
@@ -498,17 +529,21 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         const connectionStart = performance.now();
         const kind = kindOf(s);
         try {
+          const prior = prepared.get(s.id!);
           const restoreDrive =
-            kind === "network" && ["startup", "manual", "recovery"].includes(trigger);
-          const res = await d.startFolderScan({ ...s, kind }, restoreDrive);
+            !prior && kind === "network" && ["startup", "manual", "recovery"].includes(trigger);
+          const res =
+            prior && !prior.result.ok
+              ? prior.result
+              : await d.startFolderScan({ ...s, kind }, restoreDrive);
           if (localStorage.getItem(SETTINGS_KEY) !== saved) {
             totals.partial = true;
             if (res.ok) await d.endFolderScan(res.id);
             break;
           }
-          recordFolderCheck(s, res.ok);
+          recordFolderCheck(s, res.ok, res.ok ? undefined : res.diagnostic);
           if (res.ok) {
-            if (res.driveRestored)
+            if (res.driveRestored || (prior?.result.ok && prior.result.driveRestored))
               log(
                 "success",
                 "folder",
@@ -518,13 +553,13 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
               log("success", "folder", `Folder ${index + 1} reconnected. Checking PDFs now.`);
             retries.current!.recover(s.id!);
           }
-          const sourceReadMs = Math.round(performance.now() - connectionStart);
+          const sourceReadMs = Math.round(performance.now() - connectionStart + (prior?.ms ?? 0));
           if (res.ok && cfg.units.find((u) => u.id === s.unitId)?.provisional) {
             totals.issues++;
             totals.reasons.add("Confirm the scanner model in Settings.");
             // Nothing from this folder can be filed yet, so say it once instead of once per PDF.
             await d.endFolderScan(res.id);
-            startScan(kind, sourceReadMs, index + 1, 0, trigger).finish(0, {
+            startScan(kind, sourceReadMs, index + 1, 0, trigger, s).finish(0, {
               code: "scanner-unconfirmed",
             });
             const message = `Confirm the model of ${s.name} in Settings. Its ${res.total} PDFs were not read.`;
@@ -541,7 +576,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
             if (kind === "network" && retries.current!.pending(s.id!)) {
               totals.reasons.add("This folder will retry automatically and scan when available.");
             }
-            startScan(kind, sourceReadMs, index + 1, 0, trigger).finish(0, issue);
+            startScan(kind, sourceReadMs, index + 1, 0, trigger, s).finish(0, issue);
             log(
               "error",
               "folder",
@@ -606,11 +641,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       scanning.current = false;
       finishRefresh(overall, Boolean(targets), [...rows.values()]);
       setBusy(null);
-      if (reconnectPending.current || retryTargets.current.size) {
-        if (reconnectPending.current) fullRescan.current = true;
-        reconnectPending.current = false;
-        setRescan(true);
-      }
+      if (fullRescan.current || pendingFolders.current.size) setRescan(true);
     }
   }
   useEffect(() => {
@@ -638,9 +669,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
           timer = window.setInterval(
             () => {
               publishSchedule(sync);
-              pendingTrigger.current = "scheduled";
-              fullRescan.current = true;
-              setRescan(true);
+              enqueue("scheduled");
             },
             Number(sync) * 60_000,
           );
@@ -664,11 +693,7 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
   // Saving settings pauses reading for a moment. A request made meanwhile is kept, not lost.
   useEffect(() => {
     if (!autoConnect) return;
-    const again = () => {
-      pendingTrigger.current = "manual";
-      fullRescan.current = true;
-      setRescan(true);
-    };
+    const again = () => enqueue("manual");
     window.addEventListener(reconnectEvent, again);
     const retry = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -677,19 +702,15 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
         !config.sources.some((s) => s.id === id && s.enabled !== false && hasFolderPath(s))
       )
         return;
-      pendingTrigger.current = "manual";
-      retryTargets.current.add(id);
-      setRescan(true);
+      enqueue("manual", id);
     };
     window.addEventListener(folderRetryEvent, retry);
     const one = (event: Event) => {
-      pendingTrigger.current = "manual";
       const id = (event as CustomEvent<string>).detail;
       if (!id) return;
       for (const s of config.sources)
         if (s.unitId === id && s.id && s.enabled !== false && hasFolderPath(s))
-          retryTargets.current.add(s.id);
-      if (retryTargets.current.size) setRescan(true);
+          enqueue("manual", s.id);
     };
     const online = () => retries.current!.online(config.sources);
     window.addEventListener(scannerRefreshEvent, one);
@@ -700,17 +721,18 @@ export function useFolderReader(onDone?: () => void, autoConnect = false) {
       window.removeEventListener(scannerRefreshEvent, one);
       window.removeEventListener("online", online);
     };
-  }, [autoConnect, config.sources]);
+  }, [autoConnect, config.sources, enqueue]);
   // A requested reading waits until the program may read, and then uses the current settings.
   useEffect(() => {
     if (!rescan || !catalogReadyForScan || !settingsReady) return;
     setRescan(false);
-    const targets = fullRescan.current ? undefined : new Set(retryTargets.current);
-    retryTargets.current.clear();
-    fullRescan.current = false;
-    const trigger = pendingTrigger.current;
-    pendingTrigger.current = "manual";
-    void connectAll(targets, trigger).catch((error) => toast.error(String(error)));
+    if (scanning.current) return;
+    const perFolder = pendingFolders.current;
+    const targets = fullRescan.current ? undefined : new Set(perFolder.keys());
+    const trigger = fullRescan.current ?? "manual";
+    pendingFolders.current = new Map();
+    fullRescan.current = undefined;
+    void connectAll(targets, trigger, perFolder).catch((error) => toast.error(String(error)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rescan, catalogReadyForScan, settingsReady]);
 

@@ -6,7 +6,7 @@ import type { Report } from "@/lib/qa-data";
 import { folderParts, tidyFileName } from "@/lib/qa-library";
 import { Pill } from "@/components/qa/ui";
 import { cn } from "@/lib/utils";
-import { QA_ALERTS, reportAlert } from "@/lib/qa-report-status";
+import { QA_ALERTS, reportAlert, strongestPrintedStatus } from "@/lib/qa-report-status";
 
 const MONTHS = [
   "January",
@@ -66,7 +66,7 @@ export function FolderExplorer({
       const k = parts.get(r)![depth]!;
       const e = m.get(k) ?? { count: 0, bad: 0 };
       e.count++;
-      if (r.printedStatus === "NOT OK") e.bad++;
+      if (strongestPrintedStatus(r) === "NOT OK") e.bad++;
       m.set(k, e);
     }
     return [...m.entries()].sort((a, b) =>

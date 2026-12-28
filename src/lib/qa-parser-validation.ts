@@ -2,6 +2,24 @@ import type { Measurement } from "./qa-data";
 
 export const normalizeTestLabel = (label: string) => label.replace(/\s+/g, " ").trim();
 export const isReferenceTest = (label: string) => /^Reference\s+/i.test(label.trim());
+export function referenceSummary(sections: { label: string }[]) {
+  return (
+    sections.some(({ label }) => isReferenceTest(label)) &&
+    sections.every(({ label }) => isReferenceTest(label) || /^Calibration$/i.test(label))
+  );
+}
+
+// The checklist and reading checks must recognize the same printed names.
+export const monthlyTestNames = {
+  lightmarker: /^light\s*marker$/i,
+  sagcor: /^(?:sagittal\s*\/\s*coronal|sag\.?\s*\/\s*cor\.?) light\s*(?:marker|m\.)$/i,
+  topogram: /^topogram (?:position(?:ing)?|pos\.)$/i,
+  slice: /^slice(?: thickness)?$/i,
+  mtf50: /^mtf(?: \(spatial resolution\))?$/i,
+  table: /^table position(?:ing)?$/i,
+  externalmarker: /^external light\s*(?:marker|m\.)$/i,
+  contrast: /^contrast(?: scale)?$/i,
+};
 
 export function validReportTimestamp(date: string, time: string): boolean {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) return false;
@@ -20,6 +38,11 @@ export function distinctMeasurements(
     return JSON.stringify([
       metric,
       normalizeTestLabel(context),
+      measurement.tube,
+      measurement.slice,
+      measurement.mode,
+      measurement.kv,
+      measurement.kernel,
       value,
       lower,
       upper,
@@ -50,6 +73,9 @@ export const signedNumbers = (line: string) => line.replace(/\u2212[ \t\u00a0]*(
 export const VB_LAYOUT_NOTE = "Checked VB summary line breaks and system columns.";
 export const XCITE_MARKER_NOTE =
   "Checked X.cite summary line breaks, movement limits and minus signs.";
+export const XCITE_TABLE_LAYOUT_NOTE =
+  "Checked X.cite per-slice limits, position rows and split measurement headers.";
+export const XCITE_REFERENCE_NOTE = "Reference-only X.cite constancy summary.";
 export const wrappedExternalNote = (page: number) =>
   `Joined a wrapped external light marker label on page ${page}.`;
 export const wrappedPrefixNote = (page: number) =>

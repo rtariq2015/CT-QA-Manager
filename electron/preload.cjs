@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld("ctqaDesktop", {
   forgetLogin: (source) => ipcRenderer.invoke("ctqa:forgetLogin", source),
   approveLegacyLogin: (source) => ipcRenderer.invoke("ctqa:approveLegacyLogin", source),
   loginStatus: (source) => ipcRenderer.invoke("ctqa:loginStatus", source),
+  mappedSharePath: (source) => ipcRenderer.invoke("ctqa:mappedSharePath", source),
+  prepareNetworkFolder: (source) => ipcRenderer.invoke("ctqa:prepareNetworkFolder", source),
   saveCopy: (rel, data, previous, metadata) => ipcRenderer.invoke("ctqa:saveCopy", rel, data, previous, metadata),
   openLibrary: () => ipcRenderer.invoke("ctqa:openLibrary"),
   recoverLibrary: () => ipcRenderer.invoke("ctqa:recoverLibrary"),

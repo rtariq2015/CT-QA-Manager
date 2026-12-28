@@ -7,6 +7,7 @@ import "pdfjs-dist/legacy/build/pdf.mjs";
 import { syntheticPdf } from "@/test/synthetic-pdf";
 import {
   canonicalDecisionConfig,
+  recoverArchivedReport,
   prepareQaPdf,
   inspectPreparedPdf,
   commitPreparedPdf,
@@ -480,4 +481,21 @@ describe.each([
     expect(needsParserRefresh(saved, true)).toBe(true);
     expect(needsParserRefresh(refreshParsedReport(saved, r), true)).toBe(false);
   });
+});
+
+it("checks the saved digest before refreshing even when model, date and time match", async () => {
+  resumeImports(normalizeConfig(DEFAULT));
+  const original = pdf();
+  const prepared = await prepareQaPdf(original.file, actions());
+  const saved = { ...prepared.report, originalUrl: "blob:test", contentDigest: prepared.digest };
+  discardPreparedPdf(prepared);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  fetch.mockResolvedValueOnce({
+    ok: true,
+    arrayBuffer: async () => pdf("002-B").bytes.slice().buffer,
+  });
+  await expect(recoverArchivedReport(saved)).rejects.toThrow("does not match");
+  fetch.mockResolvedValueOnce({ ok: true, arrayBuffer: async () => original.bytes.slice().buffer });
+  expect((await recoverArchivedReport(saved)).updated.printedStatus).toBe("NOT OK");
 });

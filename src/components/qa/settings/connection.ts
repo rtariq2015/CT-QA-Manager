@@ -36,7 +36,7 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
     return "The system could not open this folder (system error -4094). Check the folder in File Explorer. The exact cause is unknown.";
   if (diagnostic?.nativeCode === 1222 || diagnostic?.nativeCode === 1201)
     return (
-      "Windows reports a disconnected network or drive. Reconnect it, then choose Refresh all on Today (Windows error " +
+      "Windows reports a disconnected network or drive. The scanner will retry when available. You can also choose Retry folder and scan (Windows error " +
       diagnostic.nativeCode +
       ")."
     );
@@ -45,7 +45,7 @@ export function connectionReason(diagnostic?: FolderDiagnostic) {
   if (diagnostic?.nativeCode === 67)
     return "Windows cannot find this share. Check the shared folder name (Windows error 67).";
   if (diagnostic?.nativeCode === 86)
-    return "Windows rejected the login (Windows error 86). Check the account or restore the drive in Windows, then choose Retry folder and scan.";
+    return "Windows rejected the login (Windows error 86). Check the saved account or restore Windows access, then choose Retry folder and scan.";
   if (diagnostic?.nativeCode === 1909)
     return "Windows reports this account is locked. Contact IT before retrying (Windows error 1909).";
   if (

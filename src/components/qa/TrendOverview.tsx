@@ -1,3 +1,4 @@
+import { strongestPrintedStatus } from "@/lib/qa-report-status";
 import { useMemo, useState } from "react";
 import {
   addDays,
@@ -29,7 +30,7 @@ function overviewData(reports: Report[], groups: TrendCohort[], range: TrendWind
     const key = r.date.slice(0, 7);
     const row = months.get(key) ?? { total: 0, flagged: 0 };
     row.total++;
-    if (r.printedStatus === "NOT OK") row.flagged++;
+    if (strongestPrintedStatus(r) === "NOT OK") row.flagged++;
     months.set(key, row);
   }
   const withData = new Set<Report>();
@@ -109,7 +110,7 @@ function overviewCsv(name: string, data: Summary) {
         m.upper,
         m.baseline ?? "",
         m.referenceDate ?? "",
-        r.printedStatus ?? "Unknown",
+        strongestPrintedStatus(r),
         String(!!r.extractionIncomplete),
         line ? "Line" : "Points",
       ]);

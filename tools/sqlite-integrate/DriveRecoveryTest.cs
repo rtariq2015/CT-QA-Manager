@@ -6,6 +6,9 @@ class DriveRecoveryTest {
         public int calls, releases, checks, first, busy, state = 1201;
         public bool duplicate, changed, live, wrong, missing, unnamed;
         public bool switched;
+        public override string[] LogicalDrives() {
+            return new string[] { @"J:\" };
+        }
         public override string ConnectedUser(string name) {
             return name == "J:" ? @"LAB\qa" : null;
         }
@@ -19,7 +22,7 @@ class DriveRecoveryTest {
         public override int State(string drive, out string path) {
             if (drive != "J:") throw new Exception("Unrelated letter");
             checks++;
-            path = unnamed ? "" : wrong ? @"\\other\QA" : Folder;
+            path = unnamed ? "" : wrong || (switched && checks >= 2) ? @"\\other\QA" : Folder;
             return live && calls > 0 ? 0 : state;
         }
         public override int Connect(string drive, string remote, string user, string password) {
@@ -42,6 +45,15 @@ class DriveRecoveryTest {
             throw new Exception("Recovery contract failed");
     }
     static void Main() {
+        var offline = new Fake { unnamed = true };
+        if (NetworkLogin.Lookup(offline, "J:") != Folder || offline.calls != 0 || offline.releases != 0 ||
+            NetworkLogin.Lookup(new Fake { state = 0, missing = true }, "J:") != Folder ||
+            NetworkLogin.Lookup(new Fake { state = 2250 }, "J:") != null ||
+            NetworkLogin.Lookup(new Fake { missing = true }, "J:") != null ||
+            NetworkLogin.Lookup(new Fake { wrong = true }, "J:") != null ||
+            NetworkLogin.Lookup(new Fake { switched = true }, "J:") != null ||
+            NetworkLogin.Lookup(offline, @"J:\path") != null)
+            throw new Exception("Drive lookup contract failed");
         Check(new Fake(), 0, 1, 1);
         Check(new Fake(), 0, 1, 1, @"J:\Incoming");
         Check(new Fake(), null, 0, 0, @"E:\USB");
@@ -62,6 +74,10 @@ class DriveRecoveryTest {
         var connected = new Fake { state = 0 };
         const string root = @"\\synthetic\QA";
         if (!NetworkLogin.Active(connected, root, Folder, @"lab\QA") ||
+            !NetworkLogin.Active(new Fake { state = 0, missing = true }, root, Folder, @"LAB\qa") ||
+            !NetworkLogin.Active(connected, root, Folder + @"\Incoming", @"LAB\qa") ||
+            NetworkLogin.Active(connected, root, Folder + "-old", @"LAB\qa") ||
+            NetworkLogin.Active(new Fake { state = 0, missing = true, switched = true }, root, Folder, @"LAB\qa") ||
             NetworkLogin.Active(connected, root, Folder, @"OTHER\qa") ||
             NetworkLogin.Active(connected, root, Folder, "qa") ||
             NetworkLogin.Active(connected, root + "2", Folder, @"LAB\qa") ||

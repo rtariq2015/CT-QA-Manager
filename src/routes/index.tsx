@@ -70,7 +70,7 @@ function Today() {
   const byUnit = useMemo(() => {
     const index = new Map<string, typeof reports>();
     for (const report of reports) {
-      if (report.identity?.state !== "assigned") continue;
+      if (report.identity?.state !== "assigned" || report.date > today) continue;
       const id = report.identity.unitId;
       if (!id) continue;
       const rows = index.get(id);
@@ -78,7 +78,7 @@ function Today() {
       else index.set(id, [report]);
     }
     return index;
-  }, [reports]);
+  }, [reports, today]);
   const summaries = useMemo(
     () =>
       groups.map((group) => {

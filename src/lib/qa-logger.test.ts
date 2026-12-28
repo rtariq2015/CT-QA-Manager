@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { _reset, exportDiagnostic, exportText, getConnection, getLog, log, markFolderOpened, MAX_LINES, redact } from "./qa-logger";
+import { _reset, exportDiagnostic, exportText, getConnection, getLog, log, markFolderOpened, MAX_LINES, recordFolderCheck, redact } from "./qa-logger";
 import { clearScanHistory, getScanHistory, startScan } from "./qa-scan-log";
 import { PdfReadError } from "./qa-read-error";
 import { parseSiemensPages } from "./qa-parser";
@@ -43,6 +43,21 @@ describe("activity log", () => {
 
 describe("support diagnostics", () => {
   beforeEach(() => { _reset(); clearScanHistory(); });
+
+  it("keeps network details out of portable records and private identifiers out of the support file", () => {
+    const folder = { name:"private-label", path:"\\\\private-server\\private-share", kind:"network" as const, user:"private-user" };
+    const error = {code:"network-login-failed",nativeCode:86};
+    recordFolderCheck(folder,false,error);
+    startScan("network", 100, 1, 0, "startup", folder).finish(0,error);
+    const text = exportDiagnostic({reports:0,waitingInReview:0,app:"desktop"});
+    expect(text).not.toContain("private-");
+    expect(JSON.parse(text).scans[0]).toMatchObject({networkAccess:"shared-account",sourceError:error});
+    expect(localStorage.getItem("qa-scan-history")).not.toContain("networkAccess");
+    expect(localStorage.getItem("qa-folder-checks")).not.toContain("diagnostic");
+    expect(JSON.stringify(getConnection().checks)).not.toContain("diagnostic");
+    recordFolderCheck(folder,true);
+    expect(Object.values(getConnection().checks)[0]?.diagnostic).toBeUndefined();
+  });
 
   it("retains scan totals after detailed entries roll off and excludes raw messages", () => {
     const scan = startScan("network", 480, 2);

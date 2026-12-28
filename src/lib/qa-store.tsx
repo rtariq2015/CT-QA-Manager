@@ -220,7 +220,7 @@ export function QaProvider({ children }: { children: ReactNode }) {
     startupError,
     loaded,
     filingBusy,
-    currentReports,
+    reportsRef,
     currentOverrides,
     setLocalReports,
     setCatalogReadyForScan,

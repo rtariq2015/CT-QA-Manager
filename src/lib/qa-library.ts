@@ -1,4 +1,5 @@
-import { unitLabel } from "./qa-identity";
+import { strongestPrintedStatus } from "./qa-report-status";
+import { effectiveIdentity, unitLabel } from "./qa-identity";
 import type { Config } from "./qa-settings";
 import { filingLabel } from "./qa-triage";
 
@@ -116,7 +117,7 @@ export function buildTree(reports: Report[]): TreeNode {
   const root: TreeNode = { name: "Library", count: 0, notOk: 0, children: new Map() };
   for (const r of reports) {
     let node = root;
-    const bad = r.printedStatus === "NOT OK" ? 1 : 0;
+    const bad = strongestPrintedStatus(r) === "NOT OK" ? 1 : 0;
     node.count++;
     node.notOk += bad;
     for (const p of folderParts(r)) {
@@ -149,13 +150,13 @@ export interface ExportItem {
   reason: string;
   verification: string;
 }
-function listing(reports: Report[], inventory?: ExportItem[]): ExportItem[] {
-  if (inventory) return inventory;
+function listing(reports: Report[], config?: Config): ExportItem[] {
+  if (config) reports = reports.map((r) => ({ ...r, identity: effectiveIdentity(r, config) }));
   const paths = savedPaths(reports);
   return reports.map((r) => ({
     reportId: r.id,
     fileName: r.fileName,
-    unitId: r.identity?.unitId ?? "",
+    unitId: r.identity?.state === "assigned" ? (r.identity.unitId ?? "") : "",
     identityState: r.identity?.state ?? "unassigned",
     path: paths.get(r.id)!,
     state: "not-checked",
@@ -189,8 +190,11 @@ export function buildCsv(reports: Report[], config?: Config, inventory?: ExportI
     "ExtractionIncomplete",
     "PrintedReadings",
     "PrintedSections",
+    "StrongestPrintedStatus",
   ];
-  const items = new Map(listing(reports, inventory).map((item) => [item.reportId, item]));
+  const items = new Map(
+    (inventory ?? listing(reports, config)).map((item) => [item.reportId, item]),
+  );
   const rows = reports.map((r) => {
     const item = items.get(r.id)!;
     const path = item.path;
@@ -208,9 +212,9 @@ export function buildCsv(reports: Report[], config?: Config, inventory?: ExportI
       r.printedStatus ?? "Not available",
       r.measurements.filter((m) => m.value < m.lower || m.value > m.upper).length,
       r.id,
-      config ? unitLabel(r, config) : (r.identity?.unitId ?? "Not matched to a scanner"),
-      r.identity?.unitId ?? "",
-      r.identity?.state ?? "unassigned",
+      config ? unitLabel(r, config) : item.unitId || "Not matched to a scanner",
+      item.unitId,
+      item.identityState,
       path,
       r.importRelativePath ?? "",
       item.state,
@@ -219,6 +223,7 @@ export function buildCsv(reports: Report[], config?: Config, inventory?: ExportI
       String(Boolean(r.extractionIncomplete)),
       JSON.stringify(r.measurements),
       JSON.stringify(r.printedSections ?? []),
+      strongestPrintedStatus(r),
     ];
   });
   return [head, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
@@ -229,7 +234,8 @@ const esc = (s: string) =>
 
 // Offline, script-free charts. Printed results are independent of filing and PDF inclusion.
 function executiveSummary(reports: Report[]) {
-  const count = (status: string) => reports.filter((r) => r.printedStatus === status).length;
+  const statuses = reports.map(strongestPrintedStatus);
+  const count = (status: string) => statuses.filter((result) => result === status).length;
   const ok = count("OK"),
     failed = count("NOT OK"),
     aborted = count("Aborted");
@@ -256,7 +262,7 @@ function executiveSummary(reports: Report[]) {
     bar("Unavailable", reports.length - ok - failed - aborted, "#546679") +
     "</div></div><p>Incomplete extraction · " +
     reports.filter((r) => r.extractionIncomplete).length +
-    " reports. Check the source PDFs. Counts cover this selection only.</p></section>"
+    " reports. Check the source PDFs. Counts cover this selection only. Printed NOT OK and Aborted sections take priority over an overall OK.</p></section>"
   );
 }
 
@@ -266,16 +272,18 @@ export function buildSummaryHtml(
   config?: Config,
   inventory?: ExportItem[],
 ): string {
-  const items = new Map(listing(reports, inventory).map((item) => [item.reportId, item]));
+  const items = new Map(
+    (inventory ?? listing(reports, config)).map((item) => [item.reportId, item]),
+  );
   const rows = reports
     .map((r) => {
       const item = items.get(r.id)!;
-      return `<tr>${[config ? unitLabel(r, config) : (r.identity?.unitId ?? "Not matched to a scanner"), r.identity?.unitId ?? "", r.identity?.state ?? "unassigned", ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner, `${r.date} ${r.time}`, r.fileName, filingLabel(r), r.printedStatus ?? "Not available", r.id, item.path, item.state, item.reason, item.verification, String(Boolean(r.extractionIncomplete))].map((value) => `<td>${esc(value)}</td>`).join("")}</tr>`;
+      return `<tr>${[config ? unitLabel(r, config) : item.unitId || "Not matched to a scanner", item.unitId, item.identityState, ALL_SCANNERS.find((s) => s.id === r.scanner)?.name ?? r.scanner, `${r.date} ${r.time}`, r.fileName, filingLabel(r), strongestPrintedStatus(r), r.printedStatus ?? "Not available", r.id, item.path, item.state, item.reason, item.verification, String(Boolean(r.extractionIncomplete))].map((value) => `<td>${esc(value)}</td>`).join("")}</tr>`;
     })
     .join("");
-  const notOk = reports.filter((r) => r.printedStatus === "NOT OK").length;
+  const notOk = reports.filter((r) => strongestPrintedStatus(r) === "NOT OK").length;
   const included = inventory?.filter((i) => i.state === "included").length;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px;color:#18313e;overflow-wrap:anywhere}h1{font-size:22px}h2,h3{margin:6px 0}section{padding:14px;border:1px solid #a1b6bc;border-radius:8px;break-inside:avoid}.charts{display:grid;grid-template-columns:1fr 1fr;gap:32px}.bar{display:grid;grid-template-columns:108px 1fr 48px;gap:8px;align-items:center;margin:8px 0}.bar i{display:block;border-top:10px solid}.bar b{text-align:right}th{background:#e6f0f1}tr{break-inside:avoid}@page{size:landscape;margin:12mm}@media print{body{margin:0;font-size:10pt}table{table-layout:fixed;font-size:8pt}body th,body td{padding:3px}thead{display:table-header-group}}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}</style></head><body><h1>${esc(title)}</h1>${executiveSummary(reports)}<p>${reports.length} selected reports · ${notOk} with printed NOT OK. ${included === undefined ? "Metadata-only listing; PDF inclusion not checked." : `${included} PDFs included; ${reports.length - included} omitted.`} Filing labels are organisation only, not clinical sign-off. Structure checks are not clinical validation; absent stored digests cannot establish original byte identity.</p><table><thead><tr>${["Physical scanner", "Unit ID", "Identity state", "Model", "Date", "Original file", "Filing", "Printed result", "Report ID", "Export path", "PDF inclusion", "Reason", "Verification", "Incomplete extraction"].map((value) => `<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px system-ui;margin:24px;color:#18313e;overflow-wrap:anywhere}h1{font-size:22px}h2,h3{margin:6px 0}section{padding:14px;border:1px solid #a1b6bc;border-radius:8px;break-inside:avoid}.charts{display:grid;grid-template-columns:1fr 1fr;gap:32px}.bar{display:grid;grid-template-columns:108px 1fr 48px;gap:8px;align-items:center;margin:8px 0}.bar i{display:block;border-top:10px solid}.bar b{text-align:right}th{background:#e6f0f1}tr{break-inside:avoid}@page{size:landscape;margin:12mm}@media print{body{margin:0;font-size:10pt}table{table-layout:fixed;font-size:8pt}body th,body td{padding:3px}thead{display:table-header-group}}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}</style></head><body><h1>${esc(title)}</h1>${executiveSummary(reports)}<p>${reports.length} selected reports · ${notOk} with printed NOT OK. ${included === undefined ? "Metadata-only listing; PDF inclusion not checked." : `${included} PDFs included; ${reports.length - included} omitted.`} Filing labels are organisation only, not clinical sign-off. Structure checks are not clinical validation; absent stored digests cannot establish original byte identity.</p><table><thead><tr>${["Physical scanner", "Unit ID", "Identity state", "Model", "Date", "Original file", "Filing", "Strongest printed result", "Overall result", "Report ID", "Export path", "PDF inclusion", "Reason", "Verification", "Incomplete extraction"].map((value) => `<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
 }
 
 export function download(name: string, data: BlobPart, type: string) {
@@ -295,7 +303,7 @@ export async function buildExportFiles(reports: Report[], title: string, config?
   const { strToU8 } = await import("fflate");
   const { readExportPdf, ExportPdfError } = await import("./qa-export-pdf");
   const files: Record<string, Uint8Array> = Object.create(null);
-  const inventory = listing(reports);
+  const inventory = listing(reports, config);
   for (const [index, r] of reports.entries()) {
     const item = inventory[index]!;
     try {
@@ -378,7 +386,7 @@ export function inspectionTables(
     if (item.state === "included") row.pdfs++;
     if (r.needsReview) row.pending++;
     if (r.type === "Daily") row.daily.add(r.date);
-    if (r.printedStatus === "NOT OK") row.flagged++;
+    if (strongestPrintedStatus(r) === "NOT OK") row.flagged++;
     groups.set(key, row);
   }
   const summary: (string | number)[][] = [
@@ -442,7 +450,12 @@ export interface ExportDirectory {
     name: string,
     options?: { create: boolean },
   ): Promise<{
-    createWritable(): Promise<{ write(blob: Blob): Promise<void>; close(): Promise<void> }>;
+    getFile?(): Promise<{ size: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+    createWritable(): Promise<{
+      write(blob: Blob): Promise<void>;
+      close(): Promise<void>;
+      abort?(): Promise<void>;
+    }>;
   }>;
 }
 
@@ -463,14 +476,34 @@ export async function writeExportDirectory(
   }
   const directory = await root.getDirectoryHandle(name, { create: true });
   try {
-    for (const [relative, bytes] of Object.entries(files)) {
+    const inventory = "Export inventory.json";
+    const paths = Object.keys(files).filter((name) => name !== inventory);
+    if (Object.hasOwn(files, inventory)) paths.push(inventory);
+    for (const relative of paths) {
+      const bytes = files[relative]!;
       const parts = relative.split("/"),
         file = parts.pop()!;
       let target = directory;
       for (const part of parts) target = await target.getDirectoryHandle(part, { create: true });
-      const writer = await (await target.getFileHandle(file, { create: true })).createWritable();
-      await writer.write(new Blob([bytes as BlobPart]));
-      await writer.close();
+      const handle = await target.getFileHandle(file, { create: true });
+      const writer = await handle.createWritable();
+      try {
+        await writer.write(new Blob([bytes as BlobPart]));
+        await writer.close();
+      } catch (error) {
+        await writer.abort?.().catch(() => {});
+        throw error;
+      }
+      // Native file handles support readback. Verify each closed file before
+      // moving on to the next one, with the inventory written last.
+      if (handle.getFile) {
+        const saved = await handle.getFile();
+        if (saved.size !== bytes.length) throw new Error("Incomplete write");
+        const actual = new Uint8Array(await saved.arrayBuffer());
+        if (actual.length !== bytes.length) throw new Error("Incomplete readback");
+        for (let i = 0; i < actual.length; i++)
+          if (actual[i] !== bytes[i]) throw new Error("Write verification failed");
+      }
     }
   } catch {
     throw new Error(

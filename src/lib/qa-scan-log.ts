@@ -1,6 +1,7 @@
+import { strongestPrintedStatus } from "./qa-report-status";
 import type { PdfImportResult } from "./qa-pdf";
 import type { ReportType, ScannerId } from "./qa-data";
-import type { FolderKind } from "./qa-settings";
+import type { FolderKind, Source } from "./qa-settings";
 import { pdfReadErrorCode } from "./qa-read-error";
 import { reviewReasonCode } from "./qa-triage";
 
@@ -9,6 +10,7 @@ const HISTORY_LIMIT = 60;
 
 export type ScanTrigger = "startup" | "scheduled" | "recovery" | "manual" | "file-change";
 export interface ScanSummary {
+  networkAccess?: "mapped" | "shared-account" | "shared-windows";
   trigger?: ScanTrigger;
   at: string;
   source: FolderKind | "selected-files" | "saved-catalog";
@@ -40,7 +42,10 @@ const increment = (counts: Record<string, number>, key: string) => {
   counts[key] = (counts[key] ?? 0) + 1;
 };
 
-export function getScanHistory(): ScanSummary[] {
+// Keep access methods for this session's support export without changing the
+// portable history schema or making a library unreadable by an earlier build.
+const methods = new Map<string, NonNullable<ScanSummary["networkAccess"]>>();
+function storedHistory(): ScanSummary[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(SCAN_HISTORY_KEY) ?? "[]");
     return Array.isArray(saved) ? saved.slice(-HISTORY_LIMIT) as ScanSummary[] : [];
@@ -49,11 +54,19 @@ export function getScanHistory(): ScanSummary[] {
   }
 }
 
+export function getScanHistory(): ScanSummary[] {
+  return storedHistory().map((scan) => {
+    const networkAccess = methods.get(JSON.stringify(scan));
+    return networkAccess ? { ...scan, networkAccess } : scan;
+  });
+}
+
 export function clearScanHistory() {
+  methods.clear();
   try { localStorage.removeItem(SCAN_HISTORY_KEY); } catch { /* storage unavailable */ }
 }
 
-export function startScan(source: ScanSummary["source"], sourceReadMs = 0, configuredFolder?: number, unchanged = 0, trigger?: ScanTrigger) {
+export function startScan(source: ScanSummary["source"], sourceReadMs = 0, configuredFolder?: number, unchanged = 0, trigger?: ScanTrigger, folder?: Source) {
   const start = performance.now();
   const timings: number[] = [];
   const seenReports = new Set<string>();
@@ -67,6 +80,12 @@ export function startScan(source: ScanSummary["source"], sourceReadMs = 0, confi
     ...(unchanged ? { unchanged } : {}),
     ...(configuredFolder === undefined ? {} : { configuredFolder }),
   };
+  // Record the access method only, never the host, folder path or account.
+  if (source === "network" && folder) {
+    if (/^[a-z]:[\\/]/i.test(folder.path.trim())) summary.networkAccess = "mapped";
+    else if (/^(?:\\\\|\/\/)/.test(folder.path.trim()))
+      summary.networkAccess = folder.user?.trim() ? "shared-account" : "shared-windows";
+  }
   return {
     recordSourceBatch(readMs: number, unchanged: number) {
       summary.sourceReadMs += readMs;
@@ -84,7 +103,7 @@ export function startScan(source: ScanSummary["source"], sourceReadMs = 0, confi
       increment(summary.reportsByScanner, report.scanner);
       if (cached) summary.cached++;
       else timings.push(readMs);
-      if (report.printedStatus === "NOT OK") summary.printedNotOk++;
+      if (strongestPrintedStatus(report) === "NOT OK") summary.printedNotOk++;
       if (report.needsReview && !reviewReports.has(report.id)) {
         reviewReports.add(report.id);
         summary.queuedForReview++;
@@ -113,7 +132,13 @@ export function startScan(source: ScanSummary["source"], sourceReadMs = 0, confi
         };
       }
       try {
-        localStorage.setItem(SCAN_HISTORY_KEY, JSON.stringify([...getScanHistory(), summary].slice(-HISTORY_LIMIT)));
+        const { networkAccess, ...entry } = summary;
+        const history = [...storedHistory(), entry].slice(-HISTORY_LIMIT);
+        localStorage.setItem(SCAN_HISTORY_KEY, JSON.stringify(history));
+        if (networkAccess) {
+          methods.set(JSON.stringify(entry), networkAccess);
+          if (methods.size > HISTORY_LIMIT) methods.delete(methods.keys().next().value!);
+        }
       } catch { /* scan can finish without browser storage */ }
       return summary;
     },

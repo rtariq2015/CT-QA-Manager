@@ -27,6 +27,60 @@ afterEach(() => {
   delete (window as unknown as { ctqaDesktop?: unknown }).ctqaDesktop;
   localStorage.clear();
 });
+it("prepares saved Windows sessions before any folder probe and isolates a rejected account", async () => {
+  const unit = newUnit("Synthetic", "drive");
+  const mapped = newSource(unit, "J:\\QA", "network"),
+    direct = { ...newSource(unit, "\\\\synthetic\\qa", "network"), user: "LAB\\fixture" },
+    local = newSource(unit, "/synthetic/qa"),
+    disabled = { ...newSource(unit, "K:\\QA", "network"), enabled: false };
+  state.config = normalizeConfig({
+    ...DEFAULT,
+    schemaVersion: 2,
+    units: [unit],
+    sources: [local, mapped, direct, disabled],
+    assignments: {},
+  });
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.config));
+  const events: string[] = [];
+  const prepareNetworkFolder = vi.fn(async (s: typeof mapped) => {
+    events.push("prepare " + s.id);
+    return s.id === mapped.id
+      ? { ok: true, driveRestored: true }
+      : {
+          ok: false,
+          error: "Synthetic",
+          diagnostic: { code: "network-login-failed", nativeCode: 86 },
+        };
+  });
+  const startFolderScan = vi.fn(async (s: typeof mapped) => {
+    events.push("scan " + s.id);
+    return { ok: true, id: s.id, total: 0 };
+  });
+  Object.assign(window, {
+    ctqaDesktop: {
+      prepareNetworkFolder,
+      startFolderScan,
+      endFolderScan: vi.fn(),
+      nextFolderBatch: async () => ({ files: [], unreadableFiles: [], unchanged: 0, done: true }),
+    },
+  });
+  await act(async () => {
+    renderHook(() => useFolderReader(undefined, true));
+  });
+  expect(events).toEqual([
+    "prepare " + direct.id,
+    "prepare " + mapped.id,
+    "scan " + local.id,
+    "scan " + mapped.id,
+  ]);
+  expect(startFolderScan).toHaveBeenCalledWith(expect.objectContaining({ id: mapped.id }), false);
+  expect(getScanHistory().at(-1)).toMatchObject({
+    networkAccess: "shared-account",
+    sourceError: { nativeCode: 86 },
+  });
+  expect(getScanHistory().at(-2)?.networkAccess).toBe("mapped");
+  expect(JSON.stringify(getScanHistory().slice(-3))).not.toMatch(/fixture|synthetic|J:/i);
+});
 it("closes a successful native lease returned after renderer settings changed", async () => {
   const unit = newUnit("Synthetic", "xcite");
   state.config = normalizeConfig({
@@ -134,6 +188,59 @@ it("automatically retries only offline folders and resets after recovery without
   }
 });
 
+it("keeps a targeted Retry during a busy scan and a scheduled tick without retrying other rejected accounts", async () => {
+  const { retryFolder } = await import("./settings/connection");
+  vi.useFakeTimers();
+  const unit = newUnit("Synthetic", "edge");
+  const a = newSource(unit, "J:\\QA", "network");
+  const b = newSource(unit, "K:\\QA", "network");
+  const local = newSource(unit, "/synthetic/qa");
+  state.config = normalizeConfig({
+    ...DEFAULT,
+    sync: "1",
+    schemaVersion: 2,
+    units: [unit],
+    sources: [local, a, b],
+    assignments: {},
+  });
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.config));
+  let finish!: (r: FolderStart) => void;
+  const busy = new Promise<FolderStart>((resolve) => {
+    finish = resolve;
+  });
+  const start = vi.fn(async (s: typeof a): Promise<FolderStart> =>
+    s.id === local.id
+      ? { ok: true, id: "local", total: 0 }
+      : {
+          ok: false,
+          error: "Synthetic",
+          diagnostic: { code: "network-login-failed", nativeCode: 86 },
+        },
+  );
+  Object.assign(window, {
+    ctqaDesktop: {
+      startFolderScan: start,
+      endFolderScan: vi.fn(),
+      nextFolderBatch: async () => ({ files: [], unreadableFiles: [], unchanged: 0, done: true }),
+    },
+  });
+  try {
+    await act(async () => {
+      renderHook(() => useFolderReader(undefined, true));
+    });
+    start.mockClear().mockReturnValueOnce(busy);
+    await act(async () => retryFolder(local.id!));
+    await act(async () => retryFolder(a.id!));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(start).toHaveBeenCalledOnce();
+    await act(async () => finish({ ok: true, id: "local", total: 0 }));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ id: a.id }), true);
+    expect(start.mock.calls.some(([s]) => s.id === b.id)).toBe(false);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
 it("keeps retrying a temporary network outage, scans on recovery and isolates denied logins", async () => {
   const { retryFolder } = await import("./settings/connection");
   const { refreshSchedule } = await import("@/lib/qa-refresh-clock");

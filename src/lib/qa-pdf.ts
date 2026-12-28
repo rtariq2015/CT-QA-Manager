@@ -1,3 +1,4 @@
+import { strongestPrintedStatus } from "./qa-report-status";
 import { parseFilings } from "./qa-settings-transaction";
 import { captureImport, withAdmittedImport } from "./qa-import-gate";
 import {
@@ -465,10 +466,11 @@ async function readQaPdf(file: File, bytes: ArrayBuffer, digest: string) {
     }
     parsedReports.set(key, r);
     const ms = Math.round(performance.now() - t0);
+    const status = strongestPrintedStatus(r);
     log(
-      r.printedStatus === "NOT OK" ? "warning" : "success",
+      status !== "OK" ? "warning" : "success",
       "file",
-      `Read ${file.name}: ${r.scanner}${r.software && r.software !== "Not available" ? ` (${r.software})` : ""}, looks like ${r.suggested}, ${r.measurements.length} readings, printed ${r.printedStatus ?? "n/a"}, ${ms} ms`,
+      `Read ${file.name}: ${r.scanner}${r.software && r.software !== "Not available" ? ` (${r.software})` : ""}, looks like ${r.suggested}, ${r.measurements.length} readings, printed ${status}, ${ms} ms`,
     );
     return { report: r, cached: false };
   } catch (e) {
@@ -603,6 +605,9 @@ export async function recoverArchivedReport(report: Report) {
   const response = await fetch(report.originalUrl!);
   if (!response.ok) throw new Error("The saved PDF could not be opened");
   const bytes = await response.arrayBuffer();
+  if (report.contentDigest && (await sha256Hex(bytes)) !== report.contentDigest.toLowerCase()) {
+    throw new Error("The saved PDF does not match this report");
+  }
   const parsed = await readInner(report.fileName, bytes.slice(0));
   if (
     parsed.scanner !== report.scanner ||

@@ -9,7 +9,7 @@ import { ExternalLink, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { METRICS, isOutOfLimit, scannerById, type Report } from "@/lib/qa-data";
 import { Pill } from "./ui";
-import { QA_ALERTS, reportAlert } from "@/lib/qa-report-status";
+import { QA_ALERTS, reportAlert, strongestPrintedStatus } from "@/lib/qa-report-status";
 
 const format = (value: number, unit: string) => unit === "1/HUcm" ? value.toExponential(2) : String(value);
 
@@ -22,7 +22,7 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
   const [showPdf, setShowPdf] = useState(initialView === "pdf" && Boolean(report.originalUrl));
   const tubes = [...new Set(report.measurements.flatMap(m => m.tube ? [m.tube] : []))];
   const pages = Array.from({ length: report.pages }, (_, i) => i + 1);
-  const status = report.printedStatus ?? "Not available";
+  const status = strongestPrintedStatus(report);
   const alert = reportAlert(report);
   const assigned = report.identity?.state === "assigned";
   const anyContent = report.measurements.length > 0 || Boolean(report.printedSections?.length);
@@ -44,6 +44,9 @@ export function ReportPreview({ report, highlightPage, initialView = "readings" 
         <p className="font-mono text-xs text-muted-foreground">{report.date} · {report.time}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone={status === "NOT OK" ? "bad" : status === "Aborted" ? "warn" : status === "OK" ? "ok" : "muted"}>{status === "Aborted" ? "Aborted" : status === "Not available" ? "Printed result unavailable" : `Printed ${status}`}</Pill>
+          {status !== (report.printedStatus ?? "Not available") && (
+            <span className="text-sm">A section differs from the overall result ({report.printedStatus ?? "Not available"}). Check the PDF.</span>
+          )}
           {alert === "out-of-limit" && <Pill tone={QA_ALERTS[alert].tone}>{QA_ALERTS[alert].label}</Pill>}
           <Pill tone="muted">{filingLabel(report)}</Pill>
         </div>

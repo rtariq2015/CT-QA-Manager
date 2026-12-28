@@ -1,3 +1,4 @@
+import { strongestPrintedStatus } from "@/lib/qa-report-status";
 import { MoreOptions } from "@/components/qa/MoreOptions";
 import { log } from "@/lib/qa-logger";
 import { UnitFilter } from "@/components/qa/UnitFilter";
@@ -72,7 +73,7 @@ function Exports() {
           (year === "all" || r.date.startsWith(year)) &&
           (month === "all" || r.date.slice(5, 7) === month) &&
           (type === "all" || r.type === type) &&
-          (status === "all" || (r.printedStatus ?? "Not available") === status),
+          (status === "all" || strongestPrintedStatus(r) === status),
       ),
     [reports, scanner, year, month, type, status],
   );
@@ -103,7 +104,7 @@ function Exports() {
   const conn = useConnection();
   const reading = conn.state === "reading";
   const withPdf = list.filter((r) => r.originalUrl).length;
-  const flagged = list.filter((r) => r.printedStatus === "NOT OK").length;
+  const flagged = list.filter((r) => strongestPrintedStatus(r) === "NOT OK").length;
   const [receipt, setReceipt] = useState("");
   function period(previous: boolean) {
     const now = new Date();
@@ -294,7 +295,7 @@ function Exports() {
                   <span>{r.date}</span>
                   <span>{r.type}</span>
                   <span className="min-w-0 flex-1 break-all">{r.fileName}</span>
-                  <strong>{r.printedStatus ?? "Not available"}</strong>
+                  <strong>{strongestPrintedStatus(r)}</strong>
                 </li>
               ))}
             </ul>

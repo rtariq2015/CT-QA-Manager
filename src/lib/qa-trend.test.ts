@@ -1,3 +1,4 @@
+import { trendDetails } from "./qa-trend-details";
 import { describe, expect, it } from "vitest";
 import {
   trendWarnings,
@@ -507,4 +508,42 @@ it("counts distinct flagged reports per physical scanner and respects daily sche
   expect(result.issues).toEqual([
     { label: "Daily · Noise · NOT OK", count: 3, latest: "2026-11-03" },
   ]);
+});
+
+it.each([
+  [-1, 4, 6, 8],
+  [11, 6, 4, 2],
+])("rejects a Daily drift alert when the first sample %i is outside limits", (...values) => {
+  const rows = values.map((v, i) => rep("2026-11-0" + (i + 1), v));
+  expect(trendWarnings(rows, "flash")).toEqual([]);
+});
+
+it("uses the four latest Daily readings after an old exception and skips later non-Daily results", () => {
+  const rows = [-1, 5, 6, 7, 8, 14].map((v, i) =>
+    rep("2026-11-0" + (i + 1), v, { type: i === 5 ? "Monthly" : "Daily" }),
+  );
+  expect(trendWarnings(rows, "flash")).toMatchObject([{ direction: "rising", reportCount: 4 }]);
+});
+
+it("distinguishes multiple values at the latest timestamp from identical copies", () => {
+  for (const value of [4, 9]) {
+    const rows = [
+      rep("2026-11-01", 4),
+      rep("2026-11-01", value, { id: "second", time: "07:00:00" }),
+    ];
+    const details = trendDetails(trendCohorts(rows, "physical-a", "flash")[0], 7);
+    expect(details.conflictingLatest).toBe(value !== 4);
+    expect(details.chartPoints.map((p) => p.value)).toEqual([4, value]);
+    expect(details.printedLimits).toBe(true);
+  }
+});
+
+it("does not describe historic readings of unknown provenance as printed limits", () => {
+  const reading = m(15);
+  delete reading.limitSource;
+  const rows = [rep("2026-11-01", 15, { measurements: [reading] })];
+  const details = trendDetails(trendCohorts(rows, "physical-a", "flash")[0], 7);
+  expect(details.printedLimits).toBe(false);
+  expect(details.out).toHaveLength(1);
+  expect(details.watch).toBeUndefined();
 });

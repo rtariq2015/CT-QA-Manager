@@ -115,7 +115,15 @@ it("shows a checklist for the chosen or first scanner, and its links keep that s
     expect(href).toContain(`"unit":"${first}"`);
   cleanup();
   state.search = { unit: b.id };
+  state.reports.push({
+    ...state.reports[1]!,
+    id: "future-result",
+    date: "2026-12-16",
+    printedStatus: "OK",
+    printedSections: [{ label: "Table Positioning", status: "OK", page: 1 }],
+  });
   render(<Component />);
+  expect(screen.getByText("1 of 8 tests recorded")).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Latest Monthly results" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Flash" })).toBeNull();
   const links = screen.getAllByRole("link").map((link) => link.getAttribute("href")!);

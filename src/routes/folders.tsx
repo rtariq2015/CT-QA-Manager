@@ -60,22 +60,21 @@ function Folders() {
     [reports, source],
   );
   const tree = useMemo(() => (view === "tree" ? buildTree(shown) : null), [shown, view]);
-  const localCount = reports.filter((r) => r.source === "uploaded" && r.originalUrl).length;
+  const canCopy = shown.some((report) => report.originalUrl);
 
   const { busy, setBusy, openFolder, inputEl } = useFolderReader(() => setSource("local"));
 
   const reading = useConnection().state === "reading";
   async function saveOrganized() {
     const p = picker();
-    const local = reports;
-    if (!local.length) {
+    if (!canCopy) {
       toast.error("Open a folder of reports first.");
       return;
     }
     try {
       if (!p) {
         setBusy("Building ZIP…");
-        const { zip, pdfs, omitted } = await buildZip(local, "QA Library", config);
+        const { zip, pdfs, omitted } = await buildZip(shown, "QA Library", config);
         download("QA-Library.zip", zip, "application/zip");
         const message = `ZIP prepared: ${pdfs} verified PDFs included; ${omitted} omitted. Download requested; delivery is not confirmed.`;
         if (omitted) toast.warning(message);
@@ -85,7 +84,7 @@ function Folders() {
       }
       const root = await p({ mode: "readwrite" });
       setBusy("Verifying export PDFs…");
-      const prepared = await buildExportFiles(local, "QA Library", config);
+      const prepared = await buildExportFiles(shown, "QA Library", config);
       setBusy("Writing export files…");
       await writeExportDirectory(root, prepared.files);
       const message = `Organized export written: ${prepared.pdfs} verified PDFs included; ${prepared.omitted} omitted. See its inventory for reasons.`;
@@ -137,7 +136,7 @@ function Folders() {
       <MoreOptions title="Save a copy or export reports">
         <div className="grid gap-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
           <p className="text-muted-foreground">
-            Save an organized copy of the available PDFs. To choose a month or include a
+            Save an organized copy of the available PDFs in this selection. To choose a month or include a
             spreadsheet,{" "}
             <button
               className="font-medium text-primary underline"
@@ -151,7 +150,7 @@ function Folders() {
           <Button
             variant="outline"
             onClick={saveOrganized}
-            disabled={!!busy || reading || !localCount}
+            disabled={!!busy || reading || !canCopy}
           >
             {picker() ? <FolderInput /> : <Download />}
             {reading ? "Wait, still reading PDFs…" : "Save organized copy"}

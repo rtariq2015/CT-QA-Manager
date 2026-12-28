@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { DEFAULT, normalizeConfig, type UnitConfig } from "@/lib/qa-settings";
 import { settingsBaseToken } from "@/lib/qa-setup";
 import { newUnit, newSource } from "@/lib/qa-identity";
+import { _reset, getConnection, markFolderOpened, recordFolderCheck } from "@/lib/qa-logger";
 const state = vi.hoisted(() => ({
   config: null as UnitConfig | null,
   save: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock("@/lib/qa-store", () => ({
   }),
 }));
 vi.mock("@/components/qa/LiveLog", () => ({
-  useConnection: () => ({ state: "idle", opened: [], checks: {} }),
+  useConnection: () => getConnection(),
   LiveLogView: () => null,
 }));
 vi.mock("@/components/qa/DriveBackup", () => ({ DriveBackup: () => null }));
@@ -39,6 +40,7 @@ vi.mock("sonner", () => ({
 import { Route } from "@/routes/settings";
 const Component = (Route as unknown as { component: ComponentType }).component;
 beforeEach(() => {
+  _reset();
   localStorage.clear();
   const unit = newUnit("Synthetic original", "xcite"),
     source = newSource(unit, "/synthetic/intake", "network");
@@ -108,6 +110,52 @@ it("does not clobber dirty settings on external config refresh", () => {
   h.rerender(<Component />);
   expect(screen.getByLabelText("Scanner name")).toHaveValue("Keep pending name");
   expect(screen.getByRole("alert")).toHaveTextContent("Settings changed elsewhere");
+});
+it("keeps Retry available with the Windows error after a formerly opened drive fails", async () => {
+  const source = state.config!.sources[0]!;
+  source.path = "J:\\Reports";
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "none" } });
+  markFolderOpened("Reports", "network", 5, source);
+  recordFolderCheck(source, true);
+  recordFolderCheck(source, false, { code: "network-login-failed", nativeCode: 86 });
+  render(<Component />);
+  expect(await screen.findByRole("button", { name: "Retry folder and scan" })).toBeEnabled();
+  expect(screen.getByText(/Windows error 86/)).toBeVisible();
+});
+it("offers a mapped share as a draft and never saves it without a choice", async () => {
+  const source = state.config!.sources[0]!;
+  source.path = "J:\\Reports";
+  const path = "\\\\synthetic\\QA\\Reports";
+  const mappedSharePath = vi.fn(async () => path);
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "none", mappedSharePath } });
+  render(<Component />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  fireEvent.click(screen.getByRole("button", { name: "Find shared path" }));
+  const use = await screen.findByRole("button", { name: "Use shared path" });
+  expect(screen.getByLabelText("Folder path")).toHaveValue(source.path);
+  fireEvent.click(use);
+  expect(screen.getByLabelText("Folder path")).toHaveValue(path);
+  expect(screen.getByLabelText("Username")).toHaveValue("");
+  expect(screen.getByLabelText("Password")).toHaveValue("");
+  expect(source.path).toBe("J:\\Reports");
+  expect(state.save).not.toHaveBeenCalled();
+});
+it("discards a delayed share proposal if the drive has changed", async () => {
+  state.config!.sources[0]!.path = "J:\\Reports";
+  let finish!: (path: string) => void;
+  const mappedSharePath = () =>
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+  Object.assign(window, { ctqaDesktop: { loginStatus: async () => "none", mappedSharePath } });
+  render(<Component />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit folder" }));
+  fireEvent.click(screen.getByRole("button", { name: "Find shared path" }));
+  change("Folder path", "K:\\Reports");
+  await act(async () => finish("\\\\synthetic\\QA\\Reports"));
+  expect(screen.queryByRole("button", { name: "Use shared path" })).toBeNull();
+  expect(screen.getByLabelText("Folder path")).toHaveValue("K:\\Reports");
+  expect(state.save).not.toHaveBeenCalled();
 });
 it("Setup Save does not save a password or approve a login, and reads the folders again", async () => {
   state.config!.sources[0]!.path = String.raw`\\synthetic\qa`;

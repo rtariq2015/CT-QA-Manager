@@ -33,7 +33,9 @@ Keep a separate backup before upgrading. Older builds may reject settings saved 
 
 ## Refresh reports on Windows
 
-In **Settings → General → Check folders**, choose an interval and save. New installations default to 30 minutes. Existing installations retain their choice. **On launch only** turns off background checks.
+In **Settings → General → Check folders**, choose an interval and save. New installations default to 5 minutes. Existing installations retain their choice. **On launch only** turns off periodic refresh. Temporary network failures have a separate recovery timer.
+
+If a drive keeps disconnecting after Windows restarts, see [reconnecting scanner folders and checking QA coverage](docs/qa-review.md). The direct network option can use a shared folder without relying on a mapped drive letter.
 
 Keep one copy open. Windows watches enabled local scanner folders and their subfolders for changes. After a short pause it queues a scan of the affected folder. All enabled folders, including network shares, are still checked at the selected interval. For a manual check use **Folders → Refresh now**. Let an active scan finish and check **Log** for the result.
 

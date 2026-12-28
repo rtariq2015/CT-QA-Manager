@@ -5,13 +5,17 @@
 // same storage origin for scanner settings and filing decisions across launches.
 const { app, BrowserWindow, dialog, shell, ipcMain, protocol, safeStorage, session } = require("electron");
 const { execFile } = require("child_process");
-const { createNetUse, networkAccountKey } = require("./network-access.cjs");
+const { createNetUse, networkAccountKey, mappedSharePath, scanNetworkSource } = require("./network-access.cjs");
 const path = require("path");
 const fs = require("fs");
 const { createCatalog } = require("./catalog.cjs");
 const { createInboxStore } = require("./inbox.cjs");
 const { createFolderScan, setupPreview } = require("./folder-scan.cjs");
-const realFolder = require("./real-folder.cjs").createRealFolder();
+// A drive letter and a direct share may point to the same scanner. Resolve
+// Windows drive letters to their native paths when checking folder ownership.
+const realFolder = require("./real-folder.cjs").createRealFolder(
+  process.platform === "win32" ? { realpath: (folder) => fs.promises.realpath(folder) } : {},
+);
 const { createNetworkLogins } = require("./network-logins.cjs");
 const { backupDestination, writeOffsiteBackup } = require("./offsite-backup.cjs");
 const { createHash, randomUUID } = require("crypto");
@@ -185,14 +189,14 @@ const nativeWrites = require("./write-barrier.cjs").createWriteBarrier({
 });
 const setupGuarded = new Set([
   "ctqa:saveSettings", "ctqa:compareSettings", "ctqa:resolveImport",
-  "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder", "ctqa:nextPreview",
+  "ctqa:startFolderScan", "ctqa:nextFolderBatch", "ctqa:testFolder", "ctqa:mappedSharePath", "ctqa:prepareNetworkFolder", "ctqa:nextPreview",
   "ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport",
   "ctqa:writeOffsiteBackup", "ctqa:recoverLibrary", "ctqa:openLibrary", "ctqa:saveLogin", "ctqa:forgetLogin",
   "ctqa:approveLegacyLogin", "ctqa:chooseBackupDestination", "ctqa:disconnectBackupDestination",
 ]);
 // Opening a scanner folder writes nothing and can wait for a network folder to time out. The
 // window saves its state through the same queue, so it would freeze behind these.
-const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder", "ctqa:nextPreview"]);
+const folderOpening = new Set(["ctqa:startFolderScan", "ctqa:testFolder", "ctqa:mappedSharePath", "ctqa:prepareNetworkFolder", "ctqa:nextPreview"]);
 const archiveWrites = new Set(["ctqa:saveCopy", "ctqa:saveFailedImport", "ctqa:reviewFailedImport"]);
 function handleAppMessage(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -357,7 +361,9 @@ async function openSourceFolder(source, open, trialPassword, restore = false) {
           return folderFailure(source, failure.code, failure.message, failure.nativeCode);
         loginResult = "active";
       } else {
-        loginResult = await netUse(root, login, restore && !trialPassword ? p : undefined);
+        // Direct shares can be used even when Explorer cannot restore a drive
+        // letter. A typed test password must always take the sign-in path.
+        loginResult = await netUse(root, login, (restore || login) && !trialPassword ? p : undefined);
       }
       if (["network-login-failed", "network-login-unknown", "guest-blocked"].includes(loginResult?.code)) {
         const message = loginResult.code === "guest-blocked"
@@ -411,7 +417,7 @@ async function openSourceFolder(source, open, trialPassword, restore = false) {
   }
 }
 
-async function bindingConfig(binding = {}, suppliedSource, { fresh = false, credentialsOnly = false } = {}) {
+async function bindingConfig(binding = {}, suppliedSource, { fresh = false, credentialsOnly = false, beforeLogin = false } = {}) {
   if (suppliedSource && (!binding.sourceId || !binding.unitId || !binding.bindingRevision))
     throw new Error(
       "A persisted source ID, unit and revision are required before native folder access",
@@ -463,6 +469,14 @@ async function bindingConfig(binding = {}, suppliedSource, { fresh = false, cred
         throw new Error("Portable folder changed. Choose the scanner folder again in Settings.");
     }
     const others = config.sources.filter((s) => s.unitId !== source.unitId && s.path.trim());
+    // realpath can initiate an SMB session with the default Windows identity.
+    // Validate the binding first, then resolve aliases after authentication and
+    // before enumeration. The post-enumeration check still guards against races.
+    if (beforeLogin && process.platform === "win32" && source.kind === "network") {
+      if (others.some((other) => schema.folderPathsOverlap(other.path, source.path)))
+        throw new Error("Legacy folder ownership is ambiguous; explicitly link or resolve it before scanning");
+      return config;
+    }
     const [actual, ...otherPaths] = await Promise.all([
       realFolder(source.path, { fresh: true }),
       ...others.map((other) => realFolder(other.path, { fresh })),
@@ -529,26 +543,52 @@ function captureRequester(event) {
 handleAppMessage("ctqa:testFolder", async (_e, source, trialPassword) => {
   const requester = captureRequester(_e);
   const binding = sourceBinding(source);
-  await bindingConfig(binding, source);
+  await bindingConfig(binding, source, { beforeLogin: true });
   requester.check();
   const result = await openSourceFolder(source, async (p) => {
+    if (process.platform === "win32" && source.kind === "network") {
+      await bindingConfig(binding, source, { fresh: true });
+      requester.check();
+    }
     await fs.promises.readdir(p);
-  }, trialPassword);
+  }, trialPassword, source.kind === "network" && !trialPassword && /^[a-z]:[\\/]/i.test(source.path.trim()));
   requester.check();
+  if (!result.ok) return result;
   await bindingConfig(binding, source, { fresh: true });
   requester.check();
+  return result;
+});
+handleAppMessage("ctqa:mappedSharePath", async (event, source) => {
+  const requester = captureRequester(event);
+  const cfg = await bindingConfig(sourceBinding(source), source, { credentialsOnly: true });
+  requester.check();
+  const saved = cfg.sources.find((s) => s.id === source.id);
+  const result = await mappedSharePath(execFile, saved);
+  requester.check();
+  if (settingsStore.read() !== cfg.nativeSnapshot) throw new Error("Settings changed during drive check");
+  return result;
+});
+// Multi-folder scans resolve aliases across every unit, including from a
+// local folder. Establish the selected Windows sessions before those checks.
+// Success here never grants file access or marks a scanner as connected.
+handleAppMessage("ctqa:prepareNetworkFolder", async (event, source) => {
+  const requester = captureRequester(event);
+  if (source.kind !== "network") throw new Error("Network folder required");
+  const binding = sourceBinding(source);
+  const cfg = await bindingConfig(binding, source, { beforeLogin: true });
+  requester.check();
+  const saved = scanNetworkSource(cfg, binding, source, Boolean(app.isPackaged || desktopSqlite));
+  const result = await openSourceFolder(saved, async () => ({}), undefined, true);
+  requester.check();
+  if (settingsStore.read() !== cfg.nativeSnapshot) throw new Error("Settings changed during connection");
   return result;
 });
 handleAppMessage("ctqa:startFolderScan", async (event, source, restoreDrive) => {
   const requester = captureRequester(event);
   const binding = sourceBinding(source);
-  const initialConfig = await bindingConfig(binding, source);
+  const initialConfig = await bindingConfig(binding, source, { beforeLogin: true });
   requester.check();
-  // Only the committed folder and account may determine the Windows mapping.
-  if (source.kind === "network") {
-    source = initialConfig.sources.find((s) => s.id === binding.sourceId);
-    if (source?.kind !== "network") throw new Error("Source binding changed; operation discarded");
-  }
+  if (source.kind === "network") source = scanNetworkSource(initialConfig, binding, source, Boolean(app.isPackaged || desktopSqlite));
   const owner = event.sender;
   const previous = folderScans.get(owner);
   if (previous?.frame === event.senderFrame)
@@ -579,6 +619,10 @@ handleAppMessage("ctqa:startFolderScan", async (event, source, restoreDrive) => 
   let delivered = false;
   try {
     const result = await openSourceFolder(source, async (p) => {
+      if (process.platform === "win32" && source.kind === "network") {
+        await bindingConfig(binding, source, { fresh: true });
+        requester.check();
+      }
       let changes;
       if (process.platform === "win32" && source.kind === "local") {
         requester.check();

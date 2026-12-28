@@ -185,3 +185,53 @@ it("retains the warning when two results share a timestamp", () => {
   const row = monthlyChecklistRows([good, bad]).find(({ metric }) => metric === "mtf50");
   expect(row?.current).toMatchObject({ status: "not-ok", report: bad });
 });
+
+it("keeps reference-only Monthly evidence in history without recording a routine test", () => {
+  const reference: Report = {
+    ...sample,
+    measurements: [{ ...mtf, referenceTest: true }],
+    printedSections: [{ label: "Reference MTF", status: "OK", page: 3 }],
+  };
+  const coverage = monthlyCoverage([reference], "flash", "2026-07");
+  expect(coverage).toMatchObject({ done: 0, passed: 0 });
+  expect(coverage.missing.find(({ metric }) => metric === "mtf50")).toMatchObject({
+    current: undefined,
+    history: [{ reference: true, report: reference, status: "ok" }],
+  });
+});
+
+it("does not count reference measurements alongside an unrelated routine section", () => {
+  const mixed: Report = {
+    ...sample,
+    measurements: [{ ...mtf, referenceTest: true }],
+    printedSections: [{ label: "Slice", status: "OK", page: 1 }],
+  };
+  expect(monthlyCoverage([mixed], "flash", "2026-07")).toMatchObject({ done: 1, passed: 1 });
+});
+
+it("does not credit unrecognized descriptions that start like a Monthly test", () => {
+  const report: Report = {
+    ...sample,
+    printedSections: ["Table Position Sensor", "MTF reference values", "Topogram dose", "External light monitor"].map(
+      (label) => ({ label, status: "OK", page: 2 }),
+    ),
+  };
+  expect(monthlyCoverage([report], "flash", "2026-07")).toMatchObject({ done: 0, passed: 0 });
+});
+
+it.each([["NOT OK", "not-ok"], ["Aborted", "aborted"]] as const)(
+  "keeps acknowledged Daily section %s visible despite an inconsistent overall OK",
+  (status, alert) => {
+    const mismatch: Report = { ...daily, printedSections: [{ label: "Noise", status, page: 1 }] };
+    expect(reportAlert(mismatch)).toBe(alert);
+    expect(calendarDayResults([mismatch]).latestDaily?.result.tone).not.toBe("ok");
+  },
+);
+
+it.each(["Sag/Cor light marker", "Sag./Cor. Lightm.", "Sagittal / Coronal Lightmarker"])(
+  "preserves supported positioning labels such as %s",
+  (label) => {
+    const report: Report = { ...sample, printedSections: [{ label, status: "OK", page: 1 }] };
+    expect(monthlyCoverage([report], "flash", "2026-07")).toMatchObject({ done: 1, passed: 1 });
+  },
+);

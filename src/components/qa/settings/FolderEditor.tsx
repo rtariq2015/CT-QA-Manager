@@ -2,9 +2,10 @@ import { useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useConnection } from "@/components/qa/LiveLog";
 import { Button } from "@/components/ui/button";
+import { desktop } from "@/lib/qa-desktop";
 import { folderCheck } from "@/lib/qa-logger";
 import { hasFolderPath, kindOf, type FolderKind, type Source } from "@/lib/qa-settings";
-import { retryFolder, loginKey, passwordKey } from "./connection";
+import { connectionKey, connectionReason, retryFolder, loginKey, passwordKey } from "./connection";
 import { inp } from "./styles";
 import type { SettingsEditor } from "./useSettingsEditor";
 
@@ -19,7 +20,7 @@ const access: Record<Method, { label: string; example: string; hint: string }> =
   mapped: {
     label: "Mapped Windows drive",
     example: String.raw`Z:\QA`,
-    hint: "Use the drive letter shown in File Explorer. Windows handles access. No password is submitted.",
+    hint: "Use the drive letter in File Explorer. Windows handles sign-in. No password is submitted.",
   },
   network: {
     label: "Network",
@@ -71,13 +72,18 @@ export function FolderEditor({
       (!accessChoice && !s.user?.trim() && /^[a-z]:[\\/]/i.test(s.path.trim())));
   const method = mapped ? "mapped" : kind;
   const { label, example, hint } = access[method];
-  const result = outcome(s);
   const check = folderCheck(conn, s);
+  const lastOutcome = outcome(s);
+  const result = !check || lastOutcome?.checkedAt === check.at ? lastOutcome : undefined;
   const configured = hasFolderPath(s);
   const key = loginKey(s);
   const login = saved[key];
   const secretKey = passwordKey(s);
   const [remember, setRemember] = useState(false);
+  const [lookup, setLookup] = useState<{ binding: string; path?: string | null }>();
+  const binding = connectionKey(s);
+  const proposal = lookup?.binding === binding ? lookup : undefined;
+  const findShare = desktop()?.mappedSharePath;
   const unc = /^\\\\([^\\]*)(?:\\(.*))?$/.exec(s.path.replaceAll("/", "\\"));
   const host = unc?.[1] ?? "";
   const share = unc?.[2] ?? "";
@@ -120,11 +126,10 @@ export function FolderEditor({
           </p>
           {check?.ok === false && kind === "network" && s.enabled !== false && (
             <p className="mt-1 max-w-prose text-sm">
+              {check.diagnostic && !result?.failed && connectionReason(check.diagnostic)}{" "}
               {mapped
-                ? "Open this drive in File Explorer. If it stays disconnected, ask IT to restore the mapping or confirm the shared folder path."
-                : "Check the shared folder in File Explorer and verify the approved login."}{" "}
-              Retry checks this folder and imports new reports. Windows can reconnect a remembered
-              scanner drive.
+                ? "Retry to reconnect the drive and scan for reports. If it keeps disconnecting, choose Edit folder → Find shared path."
+                : "Verify the approved login in Edit folder. Retry scans for new reports as soon as the folder opens."}
             </p>
           )}
         </div>
@@ -142,7 +147,7 @@ export function FolderEditor({
             configured &&
             s.enabled !== false &&
             !check?.ok &&
-            !opened &&
+            (!opened || check?.ok === false) &&
             !editing && (
               <Button
                 variant="outline"
@@ -190,6 +195,65 @@ export function FolderEditor({
               " A configured account is retained. Choose Network to clear it or enter its share path."}
           </p>
         </div>
+        {mapped &&
+          findShare &&
+          sourceCommitted(s) &&
+          s.enabled !== false &&
+          !s.user?.trim() &&
+          /^[a-z]:[\\/]/i.test(s.path.trim()) && (
+            <div className="space-y-2 sm:col-span-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!!proposal && proposal.path === undefined}
+                onClick={async () => {
+                  setLookup({ binding });
+                  const path = await findShare(s).catch(() => null);
+                  setLookup((current) =>
+                    current?.binding === binding ? { binding, path } : current,
+                  );
+                }}
+              >
+                {proposal && proposal.path === undefined ? "Checking drive…" : "Find shared path"}
+              </Button>
+              {proposal?.path === null && (
+                <p role="status" className="text-sm">
+                  Windows couldn’t confirm this drive’s location. Choose Network and enter the
+                  shared path provided by IT, or try again when the drive is connected.
+                </p>
+              )}
+              {proposal?.path && (
+                <div className="space-y-2 text-sm">
+                  <p role="status" className="break-all font-mono">
+                    {proposal.path}
+                  </p>
+                  <p>
+                    Check that this is the scanner’s folder. Use this path to bypass the drive
+                    letter. Enter the approved login if needed, then choose Connect &amp; Save.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      if (!proposal.path) return;
+                      setPw((current) => ({ ...current, [secretKey]: "" }));
+                      setRemember(false);
+                      setAccessChoice("network");
+                      setSrc(i, {
+                        path: proposal.path,
+                        kind: "network",
+                        kindMode: "manual",
+                        user: "",
+                      });
+                      setLookup(undefined);
+                    }}
+                  >
+                    Use shared path
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         {method === "network" && (
           <div className="grid gap-2 sm:grid-cols-2 sm:col-span-3">
             <label className="text-sm">

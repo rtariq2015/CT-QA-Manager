@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 type MockRoute = { component: ComponentType };
 const state = vi.hoisted(() => ({
   build: vi.fn(),
+  prepare: vi.fn(),
+  write: vi.fn(),
+  picker: vi.fn(),
+  reports: vi.fn(),
   csv: vi.fn(),
   html: vi.fn(),
   download: vi.fn(),
@@ -55,7 +59,7 @@ vi.mock("@/lib/qa-store", () => {
     theme: "light",
     compact: false,
   };
-  return { useQa: () => qa };
+  return { useQa: () => ({ ...qa, reports: state.reports(qa.reports) ?? qa.reports }) };
 });
 vi.mock("@/components/qa/LiveLog", () => ({
   useConnection: () => ({ state: "idle" }),
@@ -63,7 +67,7 @@ vi.mock("@/components/qa/LiveLog", () => ({
 }));
 vi.mock("@/components/qa/FolderExplorer", () => ({ FolderExplorer: () => null }));
 vi.mock("@/components/qa/useFolderReader", () => ({
-  picker: () => undefined,
+  picker: state.picker,
   useFolderReader: () => ({
     busy: null,
     setBusy: state.setBusy,
@@ -74,6 +78,8 @@ vi.mock("@/components/qa/useFolderReader", () => ({
 vi.mock("@/lib/qa-library", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/qa-library")>()),
   buildZip: state.build,
+  buildExportFiles: state.prepare,
+  writeExportDirectory: state.write,
   buildCsv: state.csv,
   buildSummaryHtml: state.html,
   download: state.download,
@@ -135,6 +141,24 @@ it.each(["reject", "partial", "complete", "download-throw"])(
       );
   },
 );
+it.each(["ZIP", "directory"])("Folders limits %s copies to the displayed source", async (mode) => {
+  state.reports.mockImplementation(([original]) => [
+    original,
+    { ...original, id: "other", source: undefined },
+  ]);
+  const output = { pdfs: 1, omitted: 0, files: {}, zip: new Uint8Array([1]) };
+  state.build.mockResolvedValue(output);
+  state.prepare.mockResolvedValue(output);
+  if (mode === "directory") state.picker.mockReturnValue(async () => ({}));
+  const Component = (FoldersRoute as unknown as MockRoute).component;
+  render(<Component />);
+  fireEvent.click(screen.getByRole("button", { name: "Imported PDFs" }));
+  fireEvent.click(screen.getByText("Save a copy or export reports"));
+  fireEvent.click(screen.getByRole("button", { name: /Save organized copy/ }));
+  await waitFor(() => expect(state.success).toHaveBeenCalled());
+  const pack = mode === "directory" ? state.prepare : state.build;
+  expect(pack.mock.calls[0]![0]).toEqual([expect.objectContaining({ id: "synthetic" })]);
+});
 it("Folders ZIP fallback consumes actual omission counts instead of selected length", async () => {
   state.build.mockResolvedValue({ zip: new Uint8Array([1]), pdfs: 0, omitted: 1 });
   const Component = (FoldersRoute as unknown as MockRoute).component;

@@ -266,6 +266,20 @@ it("requires exact cohort selection for ambiguous old context links and never mi
   expect(screen.getByText("0 … 10")).toBeInTheDocument();
   expect(localStorage.getItem("qa-filings")).toBe(f.stored);
 });
+it("Today excludes future reports from its warnings while keeping them in the library", async () => {
+  const f = await mount({
+    today: true,
+    change: (reports) => reports.map((r, i) => i === 3 ? { ...r, date: "2099-07-04" } : r),
+  });
+  expect(f.qa.reports.some((r) => r.date === "2099-07-04")).toBe(true);
+  const links = screen
+    .getAllByRole("link")
+    .filter((a) => a.textContent?.includes("across 4 distinct comparable reports"));
+  expect(links).toHaveLength(1);
+  fireEvent.click(links[0]!);
+  expect(router.links[0]?.search).toMatchObject({ unit: f.b.id });
+});
+
 it("Today warning navigates to the exact derived episode and physical scanner", async () => {
   const f = await mount({ today: true });
   expect(screen.getByRole("progressbar", { name: "Recorded monthly tests" })).toHaveAttribute(

@@ -34,7 +34,15 @@ const FAQ: [string, string][] = [
   ],
   [
     "Why is “Monthly” set by the department?",
-    "Monthly groups supported checks from filed Monthly PDFs. You can set the due day in Settings.",
+    "Monthly combines routine tests found in this scanner’s Monthly PDFs through today. The due day in Settings is a reminder. Use your department’s approved QA procedure to check which tests apply to this scanner.",
+  ],
+  [
+    "Does 7 of 8 mean the scanner failed?",
+    "It means the app found results for seven checklist items. A flagged result can count as recorded. Look for additional PDFs in Reports, check Review and compare the missing test with the original summaries. A reference run alone does not fill a routine test. Ask your medical physicist about any unresolved gap.",
+  ],
+  [
+    "What does daily coverage tell me?",
+    "It counts scheduled days with a filed Daily report. Check the original water, noise and uniformity results and complete the separate visual, artifact and safety checks in your site’s procedure. A report count alone cannot establish readiness for use.",
   ],
   [
     "One month, several PDFs?",
@@ -43,6 +51,10 @@ const FAQ: [string, string][] = [
   [
     "Which folder type should I choose on Windows?",
     "Choose Local / Desktop for this computer or a USB stick. Choose Mapped Windows drive for a network drive with a letter in File Explorer. Choose Network for a shared path such as \\\\server\\share.",
+  ],
+  [
+    "What if a network drive disconnects after every restart?",
+    "Choose Retry folder and scan. If the drive keeps disconnecting, open Edit folder → Find shared path. Confirm the location, choose Use shared path, then enter your approved account if needed. Choose Remember password on this computer only if permitted, then Connect & Save. The app can now use that folder without the drive letter.",
   ],
   [
     "Why can I see saved reports when a folder is offline?",

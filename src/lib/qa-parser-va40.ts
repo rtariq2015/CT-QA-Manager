@@ -5,6 +5,9 @@ import {
   wrappedExternalNote,
   wrappedPrefixNote,
   XCITE_MARKER_NOTE,
+  XCITE_TABLE_LAYOUT_NOTE,
+  XCITE_REFERENCE_NOTE,
+  referenceSummary,
   signedNumbers,
   distinctMeasurements,
   isReferenceTest,
@@ -13,6 +16,7 @@ import {
 } from "./qa-parser-validation";
 import { type Measurement, type MetricId, type Report } from "./qa-data";
 import type { PdfTextPage, PrintedSection, PrintedStatus } from "./qa-parser";
+import { va40ContrastHeader } from "./qa-va40-contrast";
 
 // syngo CT VA40 layout (SOMATOM X.cite): MM/DD/YYYY dates, a summary table of
 // "Test (IEC Constancy)  date time  OK|Not OK", single tube (System A) tables
@@ -26,6 +30,15 @@ const THICKNESS_ROW = new RegExp(
   `^(\\d+)\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})`,
 );
 const MARKER_STATUS = /\b(Not OK|Aborted|OK|In Tol\.|Out Tol\.)\s*$/i;
+// Unlike a table-wide tolerance, these limits belong only to this printed row.
+const INDIVIDUAL_LIMIT = new RegExp(
+  `^([1-9]\\d*|Center|Diff\\.(?:3|6|9|12))\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s*(?:…|\\.\\.\\.)\\s*(${NUM})(?:\\s+(?:In Tol\\.|Out Tol\\.|OK|Not OK))?$`,
+  "i",
+);
+const CONTRAST_ROW = new RegExp(
+  `^([1-9]\\d*)\\s+(${NUM})\\s+(${NUM})\\s+(${NUM})\\s+(?:In Tol\\.|Out Tol\\.|OK|Not OK)$`,
+  "i",
+);
 const firstWord = (s: string) => /^[A-Za-z]+/.exec(s)?.[0].toLowerCase();
 const num = (s: string) => Number(s.replaceAll(",", ""));
 const ranges = (s: string) =>
@@ -122,6 +135,15 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     // Join only known pairs so an external marker cannot become a regular one.
     const rawSummary = summaryPage.lines.map(normalizeTestLabel).filter(Boolean).join("\n");
     const text = rawSummary
+      // Some summary cells wrap the trailing Reference) below the date and result.
+      .replace(
+        /\((?:IEC )?Constancy (\d{2}\/\d{2}\/\d{4} [^\n]+(?:\n(?:Not OK|OK|Aborted))?)\nReference\)/gi,
+        "(IEC Constancy Reference) $1",
+      )
+      .replace(
+        /^([A-Z][A-Za-z/ ]+?) \((?:IEC\s+)?Constancy\s+Reference\)/gim,
+        "Reference $1 (IEC Constancy)",
+      )
       .replace(/\(IEC\nConstancy\)/gi, "(IEC Constancy)")
       .replace(/^((?:Reference )?Sagittal\s*\/)\n(?=Coronal\b)/gim, "$1")
       .replace(/^((?:Reference )?Sagittal\/Coronal)\n(?=Light\s*marker\b)/gim, "$1 ")
@@ -218,10 +240,24 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
   let metric: MetricId | undefined;
   let mode = "";
   let kv: number | undefined;
+  let sliceVoltage: number | undefined;
   let kernel = "";
   type Col = { metric: MetricId; band: [number, number]; position?: string; skipRef?: boolean };
   let cols: Col[] = [];
-  let kind: "rows" | "slice" | "marker" | "table" | "" = "";
+  let kind: "rows" | "slice" | "marker" | "table" | "individual" | "positions" | "contrast" | "" =
+    "";
+  let currentSlice: number | undefined;
+  const positions = new Set<string>();
+  let awaitingRow = false;
+  const finishTable = () => {
+    if (awaitingRow) extractionIncomplete = true;
+    awaitingRow = false;
+  };
+  const finishPositions = () => {
+    if (currentSlice !== undefined && positions.size !== 5) extractionIncomplete = true;
+    positions.clear();
+    currentSlice = undefined;
+  };
   let pending: MetricId[] = [];
   let pendingPos: (string | undefined)[] = [];
   let pendingRef = false;
@@ -287,10 +323,17 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         /\(IEC/.test(line + (lines[i + 1] ?? ""))
       ) {
         flushMarker();
-        test = h[2].trim();
+        finishTable();
+        finishPositions();
+        const heading = h[2].trim();
+        const referenceSuffix = /^[^(]*\(IEC\s+Constancy\s+Reference\)/i.test(
+          [line, lines[i + 1], lines[i + 2]].join(" "),
+        );
+        test = referenceSuffix && !isReferenceTest(heading) ? "Reference " + heading : heading;
         metric = metricFor(test);
         mode = "";
         kv = undefined;
+        sliceVoltage = undefined;
         kernel = "";
         cols = [];
         kind = "";
@@ -298,9 +341,11 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         continue;
       }
       const sub = /^\d+\.\d+\.\d+(?:\.\d+)?\s+(.+)$/.exec(line);
-      if (sub?.[1] && !/Single Source/.test(sub[1])) {
+      if (sub?.[1] && !/Single Source|^Results for System A$/.test(sub[1])) {
         flushMarker();
-        kv = undefined;
+        finishTable();
+        finishPositions();
+        kv = sliceVoltage;
         kernel = "";
         pending = [];
         mode = sub[1].replace(/^Typical\s+/, "").replace(/^./, (c) => c.toUpperCase());
@@ -308,7 +353,10 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         kind = "";
       }
       const v = /^Voltage\s+(\d+)\s*kV/.exec(line);
-      if (v?.[1]) kv = Number(v[1]);
+      if (v?.[1]) {
+        kv = Number(v[1]);
+        if (metric === "slice" && !mode) sliceVoltage = kv;
+      }
       const k = /^Kernel\s+(\S+)/.exec(line);
       if (k?.[1]) kernel = k[1];
       if (!metric) continue;
@@ -324,6 +372,68 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
       // Persist unfinished marker evidence before any new table discards it.
       if (/^(?:Slice |Mode Description |Position Continuous Move)/.test(line)) flushMarker();
       // Table headers
+      const next = lines[i + 1];
+      if (
+        (metric === "noise" &&
+          line === "Slice Results for System A [HU] Status" &&
+          next === "Reference Tolerance") ||
+        (metric === "water" &&
+          line === "Water Value Results" &&
+          next === "Slice Result [HU]" &&
+          lines[i + 2] === "Reference Tolerance")
+      ) {
+        finishPositions();
+        pending = [];
+        cols = [];
+        finishTable();
+        awaitingRow = true;
+        kind = "individual";
+        i += metric === "water" ? 2 : 1;
+        continue;
+      }
+      if (metric === "water" && /^Slice [1-9]\d*$/.test(line) && next === "Position Result [HU]") {
+        finishTable();
+        const slice = Number(line.slice(6));
+        // A continued slice repeats the slice number and column headings.
+        if (slice !== currentSlice) finishPositions();
+        currentSlice = slice;
+        pending = [];
+        cols = [];
+        if (lines[i + 2] !== "Reference Tolerance") {
+          kind = "";
+          extractionIncomplete = true;
+        } else {
+          kind = "positions";
+          i += 2;
+        }
+        continue;
+      }
+      if (metric === "water" && line === "Water Value Results" && next === "Slice Result [HU]") {
+        extractionIncomplete = true;
+        kind = "";
+        pending = [];
+        cols = [];
+        continue;
+      }
+      const contrast = metric === "contrast" ? va40ContrastHeader(lines, i) : undefined;
+      if (contrast) {
+        finishTable();
+        cols = [];
+        pending = [];
+        if (contrast.invalid) {
+          extractionIncomplete = true;
+          kind = "";
+        } else {
+          awaitingRow = true;
+          kind = "contrast";
+          cols = (["water", "air", "contrast"] as const).map((metric, j) => ({
+            metric,
+            band: contrast.bands[j]!,
+          }));
+          i = contrast.last;
+        }
+        continue;
+      }
       if (/^Slice Water Value Results for System A/.test(line)) {
         pending = ["water"];
         pendingPos = [undefined];
@@ -369,7 +479,12 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         cols = [];
         continue;
       }
-      if (/^Mode Description (?:Result \[mm\]|Sagittal Lightmarker)/.test(line)) {
+      const splitSagCor =
+        metric === "sagcor" &&
+        line === "Mode Description Status" &&
+        lines[i - 1] === "Sagittal Lightmarker Coronal Lightmarker" &&
+        next === "[mm] [mm]";
+      if (splitSagCor || /^Mode Description (?:Result \[mm\]|Sagittal Lightmarker)/.test(line)) {
         pending = metric === "sagcor" ? ["sagcor", "sagcor"] : [metric];
         pendingPos = metric === "sagcor" ? ["Sagittal", "Coronal"] : [undefined];
         kind = "marker";
@@ -397,7 +512,46 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         if (/Tolerance/.test(line) || ranges(line).length) continue;
       }
 
-      if (kind === "rows") {
+      if (kind === "individual" || kind === "positions") {
+        const byPosition = kind === "positions";
+        const row = INDIVIDUAL_LIMIT.exec(line);
+        if (!row || byPosition !== /^(?:Center|Diff\.)/.test(row[1]!)) {
+          if (/^(?:Center\b|Diff\.)/.test(line) || isIncompleteSliceRow(lines, i, INDIVIDUAL_LIMIT))
+            extractionIncomplete = true;
+          continue;
+        }
+        awaitingRow = false;
+        const slice = byPosition ? currentSlice! : Number(row[1]);
+        const position = byPosition && row[1]!.startsWith("Diff.") ? row[1]!.slice(5) : undefined;
+        if (byPosition) {
+          if (positions.has(row[1]!)) extractionIncomplete = true;
+          positions.add(row[1]!);
+        }
+        push(
+          position ? "homogeneity" : metric,
+          num(row[2]!),
+          [num(row[4]!), num(row[5]!)],
+          p.page,
+          {
+            slice,
+            baseline: num(row[3]!),
+            where: `Slice ${slice}${position ? " · " + position + " o'clock" : ""}`,
+          },
+        );
+      } else if (kind === "contrast") {
+        const row = CONTRAST_ROW.exec(line);
+        if (!row) {
+          if (isIncompleteSliceRow(lines, i, CONTRAST_ROW)) extractionIncomplete = true;
+          continue;
+        }
+        awaitingRow = false;
+        cols.forEach((col, j) =>
+          push(col.metric, num(row[j + 2]!), col.band, p.page, {
+            slice: Number(row[1]),
+            where: `Slice ${row[1]}`,
+          }),
+        );
+      } else if (kind === "rows") {
         const r = READING_ROW.exec(line);
         if (!r?.[1] || !r[2]) {
           if (isIncompleteSliceRow(lines, i, READING_ROW)) extractionIncomplete = true;
@@ -452,6 +606,14 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         }
         markerBuf = [];
         const head = block.slice(0, markerStatus.index) ?? "";
+        // The last word of the printed mode can wrap below the status.
+        const description = head + (/^(?:Head|Body);/.test(next ?? "") ? " " + next : "");
+        const voltage = /\b(\d+)\s*kV;/.exec(head);
+        const markerMode = /\b((?:Adult|Child) (?:Body|Head));/i.exec(
+          description.replace(/\s+[-+]?\d+(?:\.\d+)?(?=\s|$)/g, "").replace(/\s+/g, " "),
+        );
+        if (voltage) kv = Number(voltage[1]);
+        if (!mode && markerMode) mode = markerMode[1]!;
         const vals = (
           head
             .replace(/\d+kV|\d+x\d+(?:\.\d+)?mm|FFS\d+x\d+/g, "")
@@ -481,6 +643,8 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     }
   }
   // Centre water values repeat in the homogeneity table: keep one per mode/slice.
+  finishPositions();
+  finishTable();
   extractionIncomplete ||= markerUnresolved;
   const unique = distinctMeasurements(measurements, true);
   const printedStatus: PrintedStatus = sections.some((s) => s.status === "NOT OK")
@@ -491,14 +655,16 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
         ? "OK"
         : "Not available";
   const labels = sections.map((s) => s.label);
+  const referenceOnly = referenceSummary(sections) && unique.every((m) => m.referenceTest);
   const daily = sections.length === 2 && labels.includes("Noise") && labels.includes("Homogeneity");
-  const suggested = /Acceptance/.test(all.slice(0, 400))
-    ? "Other"
-    : daily
-      ? "Daily"
-      : sections.length > 2 && /IEC Constancy/.test(all.slice(0, 400))
-        ? "Monthly"
-        : "Other";
+  const suggested =
+    referenceOnly || /Acceptance/.test(all.slice(0, 400))
+      ? "Other"
+      : daily
+        ? "Daily"
+        : sections.length > 2 && /IEC Constancy/.test(all.slice(0, 400))
+          ? "Monthly"
+          : "Other";
   return {
     identity: { state: "unassigned", ...identityEvidence },
     id: `local-${filename}-${stamp.date}-${stamp.time}`,
@@ -509,7 +675,7 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     sizeKb,
     type: "Other",
     suggested,
-    program: printedProgram(all),
+    program: referenceOnly ? "other" : printedProgram(all),
     confidence: "uncertain",
     needsReview: true,
     measurements: unique,
@@ -521,6 +687,8 @@ export function parseVa40Pages(pages: PdfTextPage[], filename: string, sizeKb: n
     extractionIncomplete,
     extractionNotes: [
       XCITE_MARKER_NOTE,
+      XCITE_TABLE_LAYOUT_NOTE,
+      ...(referenceOnly ? [XCITE_REFERENCE_NOTE] : []),
       ...wrappedLabels,
       "Partial extraction: tables with printed limits only. Check the original PDF for other tests.",
       ...(sections.length ? [] : ["Printed summary not available; no QA result inferred."]),

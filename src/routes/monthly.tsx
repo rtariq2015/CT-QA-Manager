@@ -70,19 +70,19 @@ function Monthly() {
   } = useQa();
   const unit = defaultUnit(Route.useSearch().unit, config);
   const selectedUnit = config.units.find((u) => u.id === unit && u.model && !u.provisional);
-  const reports = reportsForUnit(allReports, config, selectedUnit?.id, true);
+  const scoped = reportsForUnit(allReports, config, selectedUnit?.id, true);
+  const reports = useMemo(
+    () => scoped.filter((report) => report.date <= today),
+    [scoped, today],
+  );
   const { month: monthPick } = Route.useSearch();
   const navigate = Route.useNavigate();
   // Without a chosen scanner there are no reports below, and the checklist is not shown.
   const scanner = selectedUnit?.model ?? "flash";
   const currentMonth = today.slice(0, 7);
   const months = useMemo(
-    () =>
-      monthOptions(
-        today,
-        reports.map((r) => r.date.slice(0, 7)).filter((m) => m <= currentMonth),
-      ),
-    [today, currentMonth, reports],
+    () => monthOptions(today, reports.map((r) => r.date.slice(0, 7))),
+    [today, reports],
   );
   const month = monthPick && monthPick <= currentMonth ? monthPick : currentMonth;
   const availableMonths = months.includes(month) ? months : [...months, month].sort().reverse();
@@ -393,12 +393,11 @@ function Monthly() {
               )}
               {noResult > 0 && <Pill tone="warn">{noResult} with no result found</Pill>}
             </div>
-            {noResult > 0 && (
-              <p className="mb-4 text-sm text-muted-foreground">
-                This checklist counts matching tests across reports filed as Monthly for this scanner.
-                “No result found” means no match was found. It does not mean the test failed.
-              </p>
-            )}
+            <p className="mb-4 text-sm text-muted-foreground">
+              Recorded tests include flagged results. Reference runs stay in history and don’t
+              count as routine tests.{" "}
+              {noResult > 0 && "“No result found” means no match was found. It does not mean the test failed."}
+            </p>
             {monthlyReview.length > 0 && (
               <p className="mb-4 rounded-md border border-warn/50 bg-warn/15 px-4 py-3 text-sm">
                 <Link

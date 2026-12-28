@@ -36,6 +36,9 @@ export interface CatalogMetadata {
 
 export type LoginStatus = "session" | "none" | "saved" | "legacy" | "required";
 export type FolderDiagnostic = { code: string; nativeCode?: number };
+export type FolderPreparation =
+  | { ok: true; driveRestored?: boolean }
+  | { ok: false; error: string; diagnostic: FolderDiagnostic };
 export type FolderStart =
   | { ok: true; id: string; total: number; driveRestored?: boolean }
   | { ok: false; error: string; diagnostic: FolderDiagnostic };
@@ -157,6 +160,8 @@ export interface DesktopBridge extends Partial<CaptureBridge> {
   saveLogin(source: Source, password: string, remember?: boolean): Promise<void>;
   approveLegacyLogin(source: Source): Promise<boolean>;
   loginStatus(source: Source): Promise<LoginStatus>;
+  mappedSharePath?(source: Source): Promise<string | null>;
+  prepareNetworkFolder?(source: Source): Promise<FolderPreparation>;
   saveCopy(
     rel: string,
     data: Uint8Array,

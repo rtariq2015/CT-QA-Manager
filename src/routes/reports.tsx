@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { usePdfIdentification } from "@/components/qa/usePdfIdentification";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { calendarDayResults, QA_ALERTS, reportAlert, reportResult } from "@/lib/qa-report-status";
+import { calendarDayResults, QA_ALERTS, reportAlert, reportResult, strongestPrintedStatus } from "@/lib/qa-report-status";
 import { dateFilter, monthFilter, scannerFilter } from "@/lib/qa-route-filters";
 
 const RESULT_FILTER = ["NOT OK", "Aborted", "OK", "exceptions", "out-of-limit", "local"] as const;
@@ -506,7 +506,7 @@ function matchesResult(report: Report, filter: ReportSearch["result"]) {
   if (filter === "exceptions")
     return Boolean(reportAlert(report)) && reportReviewLane(report) === "exceptions";
   if (filter === "out-of-limit") return report.measurements.some(isOutOfLimit);
-  return report.printedStatus === filter;
+  return strongestPrintedStatus(report) === filter;
 }
 
 function Calendar({

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useScannerSetup } from "@/components/qa/useScannerSetup";
 import { desktop, type LoginStatus } from "@/lib/qa-desktop";
-import { recordFolderCheck } from "@/lib/qa-logger";
+import { folderCheck, getConnection, recordFolderCheck } from "@/lib/qa-logger";
 import {
   hasFolderPath,
   kindOf,
@@ -117,17 +117,19 @@ export function useSettingsEditor() {
   const [editing, setEditing] = useState<string | null>(null);
   const editorId = editing;
   const [outcomes, setOutcomes] = useState<
-    Record<string, { binding: string; message: string; failed: boolean }>
+    Record<string, { binding: string; message: string; failed: boolean; checkedAt: string | undefined }>
   >({});
   const outcome = (source: Source) => {
     const found = outcomes[passwordKey(source)];
     return found?.binding === connectionKey(source) ? found : undefined;
   };
-  const showOutcome = (source: Source, message: string, failed = false) =>
+  const showOutcome = (source: Source, message: string, failed = false) => {
+    const checkedAt = folderCheck(getConnection(), source)?.at;
     setOutcomes((current) => ({
       ...current,
-      [passwordKey(source)]: { binding: connectionKey(source), message, failed },
+      [passwordKey(source)]: { binding: connectionKey(source), message, failed, checkedAt },
     }));
+  };
   const setup = useScannerSetup({
     previewModels: true,
     draft,
@@ -279,7 +281,7 @@ export function useSettingsEditor() {
       const result = trial
         ? await bridge.testFolder(source, trial)
         : await bridge.testFolder(source);
-      recordFolderCheck(source, result.ok);
+      recordFolderCheck(source, result.ok, result.diagnostic);
       showOutcome(
         source,
         result.ok

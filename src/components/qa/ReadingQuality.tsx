@@ -9,7 +9,7 @@ export function ReadingQuality({ report }: { report: Report }) {
     <details
       key={report.id}
       className="rounded-md border bg-card px-3 py-2 text-sm"
-      open={check.conflict || check.state === "unreadable"}
+      open={check.adverse || check.conflict || check.state === "unreadable"}
     >
       <summary className="cursor-pointer">
         <span className="font-medium">Reading quality</span>{" "}

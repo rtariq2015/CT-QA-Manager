@@ -9,9 +9,21 @@ export const QA_ALERTS = {
 
 export type QaAlert = keyof typeof QA_ALERTS;
 
+/** Keep the overall field intact. A printed section can contradict a saved summary. */
+export function strongestPrintedStatus(report: Report) {
+  let status = report.printedStatus ?? "Not available";
+  if (status === "NOT OK") return status;
+  for (const section of report.printedSections ?? []) {
+    if (section.status === "NOT OK") return section.status;
+    if (section.status === "Aborted") status = section.status;
+  }
+  return status;
+}
+
 export function reportAlert(report: Report): QaAlert | undefined {
-  if (report.printedStatus === "NOT OK") return "not-ok";
-  if (report.printedStatus === "Aborted") return "aborted";
+  const status = strongestPrintedStatus(report);
+  if (status === "NOT OK") return "not-ok";
+  if (status === "Aborted") return "aborted";
   if (report.measurements.some(isOutOfLimit)) return "out-of-limit";
   if (report.needsReview) return "review";
   return undefined;

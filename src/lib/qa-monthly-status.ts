@@ -1,18 +1,7 @@
 import { isOutOfLimit, MONTHLY_CHECKLIST, type Measurement, type MetricId, type Report, type ScannerId } from "./qa-data";
 import type { PrintedSection } from "./qa-parser";
-import { isReferenceTest, normalizeTestLabel } from "./qa-parser-validation";
+import { isReferenceTest, normalizeTestLabel, monthlyTestNames, referenceSummary } from "./qa-parser-validation";
 import { QA_ALERTS } from "./qa-report-status";
-
-const monthlyTestNames: Partial<Record<MetricId, RegExp>> = {
-  lightmarker: /^light\s*marker$/i,
-  sagcor: /^sag.*light\s*m/i,
-  topogram: /^topogram\b/i,
-  slice: /^slice(?: thickness)?$/i,
-  mtf50: /^mtf\b/i,
-  table: /^table position/i,
-  externalmarker: /^external light\s*m/i,
-  contrast: /^contrast(?: scale)?$/i,
-};
 
 export const MONTHLY_RESULTS = {
   "not-ok": QA_ALERTS["not-ok"],
@@ -30,7 +19,7 @@ type MonthlyRun = { report: Report; page: number; status: ResultStatus; referenc
 const reportTime = ({ date, time }: Report) => `${date} ${time.padEnd(8, ":00")}`;
 const newestRunFirst = (a: MonthlyRun, b: MonthlyRun) => reportTime(b.report).localeCompare(reportTime(a.report)) ||
   MONTHLY_RESULTS[b.status].rank - MONTHLY_RESULTS[a.status].rank;
-const hasOnlyReferenceSections = (report: Report) => Boolean(report.printedSections?.length && report.printedSections.every(({ label }) => isReferenceTest(label)));
+const hasOnlyReferenceSections = (report: Report) => referenceSummary(report.printedSections ?? []);
 
 export function monthlyResultAlert(status: ResultStatus) {
   return status === "not-ok" || status === "out-of-limit" || status === "aborted" || status === "unassigned";
@@ -41,7 +30,8 @@ function metricReadings(report: Report, metric: MetricId) {
 }
 
 function testSections(report: Report, metric: MetricId) {
-  return report.printedSections?.filter(({ label }) => monthlyTestNames[metric]?.test(normalizeTestLabel(label).replace(/^Reference /i, ""))) ?? [];
+  const pattern = (monthlyTestNames as Partial<Record<MetricId, RegExp>>)[metric];
+  return report.printedSections?.filter(({ label }) => pattern?.test(normalizeTestLabel(label).replace(/^Reference /i, ""))) ?? [];
 }
 
 export function hasUnassignedMonthlyReadings(report: Report) {
@@ -92,13 +82,13 @@ export function monthlyChecklistRows(reports: Report[], additionalReferences: Re
   return MONTHLY_CHECKLIST.map(({ metric, label }) => {
     const runs = reports.flatMap((report) => testRuns(report, metric)).sort(newestRunFirst);
     // Establishing a reference is separate evidence from a routine constancy retest.
-    const current = runs.find(({ reference }) => !reference) ?? runs[0];
+    const current = runs.find(({ reference }) => !reference);
     const history = runs.filter((run) => run !== current);
     if (additionalReferences.length) {
       history.push(...additionalReferences.flatMap((report) => testRuns(report, metric)).filter(({ reference }) => reference));
       history.sort(newestRunFirst);
     }
-    return { metric, label, current, history, recorded: runs.some((run) => run.recorded) };
+    return { metric, label, current, history, recorded: runs.some((run) => !run.reference && run.recorded) };
   });
 }
 

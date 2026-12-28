@@ -337,6 +337,8 @@ interface ReadingRow {
 // Reports are never edited in place, so each one is described once. Thousands of readings
 // share a few acquisitions, so those descriptions are stored once as well.
 const acquisitions = new Map<string, Acquisition>();
+// Limit retained labels even after many different report libraries have closed.
+const MAX_ACQUISITIONS = 4096;
 const readingRows = new WeakMap<
   Report,
   { unitId: string; scanner: ScannerId; rows: ReadingRow[] }
@@ -345,6 +347,7 @@ const readingRows = new WeakMap<
 function describeReadings(r: Report, unitId: string, scanner: ScannerId): ReadingRow[] {
   const known = readingRows.get(r);
   if (known?.unitId === unitId && known.scanner === scanner) return known.rows;
+  const validTime = validReportTimestamp(r.date, r.time);
   const rows = r.measurements.map((m, ordinal): ReadingRow => {
     const base = tuple([
       unitId,
@@ -391,7 +394,7 @@ function describeReadings(r: Report, unitId: string, scanner: ScannerId): Readin
       Number.isSafeInteger(m.page) &&
       m.page > 0 &&
       m.page <= r.pages &&
-      validReportTimestamp(r.date, r.time) &&
+      validTime &&
       !r.extractionIncomplete;
     let acquisition = acquisitions.get(full);
     if (!acquisition) {
@@ -414,6 +417,8 @@ function describeReadings(r: Report, unitId: string, scanner: ScannerId): Readin
         m.limitSource ?? "Limit provenance unknown",
       ].join(" · ");
       acquisition = { base, full, label };
+      if (acquisitions.size >= MAX_ACQUISITIONS)
+        acquisitions.delete(acquisitions.keys().next().value!);
       acquisitions.set(full, acquisition);
     }
     return { m, ordinal, acquisition, comparable };
@@ -491,13 +496,17 @@ function buildCohorts(
     for (let i = 0; i < stream.length;) {
       const first = stream[i]!;
       let end = i + 1;
-      while (stream[end]?.p.timestamp === first.p.timestamp) end++;
-      const simultaneous = stream.slice(i, end);
-      const ambiguous = new Set(simultaneous.map((x) => x.full)).size > 1;
-      const batch = ambiguous
-        ? simultaneous.sort((a, b) => a.full.localeCompare(b.full) || pointOrder(a.p, b.p))
-        : simultaneous;
-      for (const item of batch) {
+      let ambiguous = false;
+      while (stream[end]?.p.timestamp === first.p.timestamp) {
+        if (stream[end]!.full !== first.full) ambiguous = true;
+        end++;
+      }
+      // Only conflicting simultaneous acquisitions need their own sorted list.
+      const tied = ambiguous
+        ? stream.slice(i, end).sort((a, b) => a.full.localeCompare(b.full) || pointOrder(a.p, b.p))
+        : undefined;
+      for (let j = i; j < end; j++) {
+        const item = tied ? tied[j - i]! : stream[j]!;
         const connected = item.p.eligible && !ambiguous;
         if (
           !active ||
@@ -521,7 +530,7 @@ function buildCohorts(
         }
         active.points.push(item.p);
       }
-      i += batch.length;
+      i = end;
     }
   }
   return out;
@@ -542,22 +551,19 @@ export function trendRange(cohort: TrendCohort, days: TrendWindow): TrendPoint[]
 
 /** No selected/averaged sample is invented when a report has unequal readings. */
 export function trendEvidence(cohort: TrendCohort, points = cohort.points) {
-  const perReport = new Map<string, TrendPoint[]>();
+  const perReport = new Map<string, TrendPoint>();
+  let unambiguous = cohort.comparable;
   for (const p of points) {
-    const rows = perReport.get(p.r.id) ?? [];
-    rows.push(p);
-    perReport.set(p.r.id, rows);
+    const first = perReport.get(p.r.id);
+    if (!p.eligible || p.alias || (first && first.m.value !== p.m.value)) unambiguous = false;
+    if (!first) perReport.set(p.r.id, p);
   }
-  const unambiguous =
-    cohort.comparable &&
-    points.every((p) => p.eligible && !p.alias) &&
-    [...perReport.values()].every((rows) => new Set(rows.map((p) => p.m.value)).size === 1);
-  const samples = [...perReport.values()].map((rows) => rows[0]!).sort(pointOrder);
+  const samples = [...perReport.values()].sort(pointOrder);
   const successive = samples.every((p, i) => i === 0 || p.timestamp > samples[i - 1]!.timestamp);
   const sufficient = unambiguous && successive && samples.length >= 4;
   const recent = points.slice(-10);
   const offset =
-    unambiguous && [...perReport.values()].every((rows) => rows.length === 1) && recent.length
+    unambiguous && perReport.size === points.length && recent.length
       ? recent.reduce((sum, p) => sum + driftRatio(p.m), 0) / recent.length
       : undefined;
   return {
@@ -590,7 +596,7 @@ export function driftWatch(cohort: TrendCohort, points: TrendPoint[]) {
   if (!recent.every((p, i) => !i || direction * (p.m.value - recent[i - 1]!.m.value) > 0)) return;
   if (direction * (last.value - (last.lower + last.upper) / 2) <= 0) return;
   return {
-    direction: direction > 0 ? "rising" : "falling",
+    direction: direction > 0 ? ("rising" as const) : ("falling" as const),
     values: recent.map((p) => p.m.value),
     unit: last.unit,
     limit: direction > 0 ? last.upper : last.lower,
@@ -621,21 +627,10 @@ export function trendWarnings(reports: Report[], scanner: ScannerId): TrendWarni
       .filter(({ current, comparable }) => current && comparable)
       .map(nameEpisode)
       .sort(cohortOrder)) {
-      const evidence = trendEvidence(
-        cohort,
-        cohort.points.filter((p) => p.r.type === "Daily"),
-      );
-      if (!evidence.sufficient) continue;
-      const last = evidence.samples.slice(-4).map((p) => p.m),
-        end = last[3]!;
-      if (isOutOfLimit(end)) continue;
-      const up = last.every((m, i) => i === 0 || m.value > last[i - 1]!.value);
-      const down = last.every((m, i) => i === 0 || m.value < last[i - 1]!.value);
-      if (!(
-        (up && end.value > (end.lower + end.upper) / 2) ||
-        (down && end.value < (end.lower + end.upper) / 2)
-      ))
-        continue;
+      const daily = cohort.points.filter((p) => p.r.type === "Daily");
+      const watch = driftWatch(cohort, daily);
+      if (!watch) continue;
+      const end = daily.at(-1)!.m;
       out.push({
         scanner,
         metric: end.metric,
@@ -644,7 +639,7 @@ export function trendWarnings(reports: Report[], scanner: ScannerId): TrendWarni
         cohort: cohort.id,
         episode: cohort.episode,
         reportCount: 4,
-        direction: up ? "rising" : "falling",
+        direction: watch.direction,
       });
     }
   return out;

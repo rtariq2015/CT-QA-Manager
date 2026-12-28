@@ -25,6 +25,22 @@ export function makeBackup(
   };
 }
 
+// JSON.parse keeps only the last value of repeated keys. Scan the already
+// syntax-checked JSON before accepting a backup, including escaped key aliases.
+function rejectDuplicateKeys(text: string) {
+  const scopes: Set<string>[] = [];
+  for (const [token] of text.matchAll(/[{}]|"(?:[^"\\]|\\.)*"\s*:?/g)) {
+    if (token === "{") scopes.push(new Set());
+    else if (token === "}") scopes.pop();
+    else if (token.endsWith(":")) {
+      const key = JSON.parse(token.slice(0, -1)) as string;
+      const keys = scopes.at(-1)!;
+      if (keys.has(key)) throw new Error("Duplicate backup field or filing ID. Nothing restored.");
+      keys.add(key);
+    }
+  }
+}
+
 /** Returns a valid backup or throws a readable reason; never partially accepts a file. */
 export function parseBackup(text: string): QaBackup {
   let data: unknown;
@@ -33,6 +49,7 @@ export function parseBackup(text: string): QaBackup {
   } catch {
     throw new Error("This file is not a CT QA backup.");
   }
+  rejectDuplicateKeys(text);
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw new Error("This file is not a CT QA backup.");
   if (

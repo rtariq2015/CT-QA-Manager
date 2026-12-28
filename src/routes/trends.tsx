@@ -1,5 +1,6 @@
+import { strongestPrintedStatus } from "@/lib/qa-report-status";
 import { TrendOverview } from "@/components/qa/TrendOverview";
-import { driftWatch } from "@/lib/qa-data";
+import { trendDetails } from "@/lib/qa-trend-details";
 import { CompareScanners } from "@/components/qa/CompareScanners";
 import { UnitFilter } from "@/components/qa/UnitFilter";
 import { unitFilter, reportsForUnit, defaultUnit } from "@/lib/qa-unit-views";
@@ -16,14 +17,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  METRICS,
-  trendCohorts,
-  trendEvidence,
-  trendRange,
-  isOutOfLimit,
-  type MetricId,
-} from "@/lib/qa-data";
+import { METRICS, trendCohorts, isOutOfLimit, type MetricId } from "@/lib/qa-data";
 import { useQa } from "@/lib/qa-store";
 import { PageHeader, Pill } from "@/components/qa/ui";
 import { ReportPreview } from "@/components/qa/ReportPreview";
@@ -125,10 +119,11 @@ function Trends() {
     () => (range === -1 ? { start: "0001-01-01", end: "9999-12-31" } : range || { start, end }),
     [range, start, end],
   );
-  const points = selected && valid ? trendRange(selected, windowRange) : [];
-  const watch = selected ? driftWatch(selected, points) : undefined;
-  const evidence = selected ? trendEvidence(selected, points) : undefined;
-  const chartPoints = points.map((p) => ({ ...p.m, date: p.r.date }));
+  const detailCohort = !overview && valid ? selected : undefined;
+  const { points, watch, evidence, chartPoints, out, conflictingLatest, printedLimits } = useMemo(
+    () => trendDetails(detailCohort, windowRange),
+    [detailCohort, windowRange],
+  );
   const pickedPoint =
     picked?.scope === scope &&
     picked.cohort === selected?.id &&
@@ -153,7 +148,6 @@ function Trends() {
   const previous = evidence?.sufficient ? evidence.samples.at(-2) : undefined;
   const change =
     previous && last && previous.m.unit === last.unit ? last.value - previous.m.value : undefined;
-  const out = points.filter((p) => isOutOfLimit(p.m));
   const [limited, setLimited] = useState<string>();
   const tableScope = JSON.stringify([scope, selected?.id, selected?.episode, windowRange]);
   const onlyOut = limited === tableScope && out.length > 0;
@@ -382,7 +376,17 @@ function Trends() {
               )}
               <CompareScanners key={tableScope} selected={selected} range={windowRange} />
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Card label="Latest" value={last ? `${last.value} ${last.unit}` : "—"} />
+                <Card
+                  label="Latest"
+                  value={
+                    conflictingLatest
+                      ? "Multiple values at the same time"
+                      : last
+                        ? `${last.value} ${last.unit}`
+                        : "—"
+                  }
+                  tone={conflictingLatest ? "warn" : undefined}
+                />
                 <Card label="Limits" value={last ? `${last.lower} … ${last.upper}` : "—"} />
                 <Card
                   label="Out of limit"
@@ -408,7 +412,7 @@ function Trends() {
                 </span>
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden className="w-6 border-t-2 border-dashed border-destructive" />
-                  Printed limits
+                  {printedLimits ? "Printed limits" : "Limits · source unconfirmed"}
                 </span>
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden className="size-2.5 rounded-full bg-destructive" />
@@ -538,8 +542,8 @@ function Trends() {
                 >
                   <caption className="p-2 text-left text-muted-foreground">
                     {onlyOut
-                      ? "Table filtered to readings outside printed limits. The chart still shows all readings."
-                      : "All readings in this selection, as printed in the reports."}
+                      ? "Table filtered to readings outside limits. The chart still shows all readings."
+                      : "All readings in this selection."}
                   </caption>
                   <thead className="sticky top-0 bg-muted">
                     <tr>
@@ -573,7 +577,7 @@ function Trends() {
                           {isOutOfLimit(p.m) ? " · Out of limit" : ""}
                         </td>
                         <td>
-                          {p.r.printedStatus ?? "Unknown"}
+                          {strongestPrintedStatus(p.r)}
                           {p.r.extractionIncomplete ? " · Incomplete extraction" : ""}
                         </td>
                         <td>

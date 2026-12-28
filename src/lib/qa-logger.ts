@@ -1,4 +1,5 @@
 import { refreshSchedule } from "./qa-refresh-clock";
+import type { FolderDiagnostic } from "./qa-desktop";
 // Detailed local activity and a separate structured support export.
 import { version } from "../../package.json";
 import { clearScanHistory, getScanHistory } from "./qa-scan-log";
@@ -15,6 +16,7 @@ export interface LogEntry {
 }
 interface FolderCheck {
   ok: boolean | undefined;
+  diagnostic?: FolderDiagnostic;
   at: string;
   successfulAt?: string;
 }
@@ -144,15 +146,20 @@ const folderKey = (source: Source) =>
   ]);
 export const folderCheck = (state: Connection, source: Source) => state.checks[folderKey(source)];
 
-export function recordFolderCheck(source: Source, ok: boolean) {
+export function recordFolderCheck(source: Source, ok: boolean, diagnostic?: FolderDiagnostic) {
   const previous = getConnection();
   const key = folderKey(source);
   const at = new Date().toISOString();
   const successfulAt = ok ? at : previous.checks[key]?.successfulAt;
-  const checks = {
-    ...previous.checks,
-    [key]: { ok, at, ...(successfulAt ? { successfulAt } : {}) },
-  };
+  const check: FolderCheck = { ok, at, ...(successfulAt ? { successfulAt } : {}) };
+  // The portable checks format only accepts the result and timestamps.
+  // Keep the live diagnostic out of both normal and shutdown serialization.
+  if (!ok && diagnostic)
+    Object.defineProperty(check, "diagnostic", {
+      value: { code: diagnostic.code, nativeCode: diagnostic.nativeCode },
+      enumerable: false,
+    });
+  const checks = { ...previous.checks, [key]: check };
   connection = { ...previous, checks };
   try {
     localStorage.setItem(CHECKS_KEY, JSON.stringify(checks));

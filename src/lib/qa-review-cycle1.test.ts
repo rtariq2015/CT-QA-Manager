@@ -82,7 +82,9 @@ function nativeHandlers(
   options: {
     enumerate?: () => Promise<EnumeratedScan>;
     realpath?: (p: string) => string | Promise<string>;
-    login?: () => void;
+    login?: (s: Source) => void;
+    windows?: boolean;
+    packaged?: boolean;
   } = {},
 ) {
   let text = buildSettingsJson(config);
@@ -95,11 +97,15 @@ function nativeHandlers(
     )
     .replace('await import("./unit-schema.mjs")', "schemaModule");
   const args = {
+    process: { platform: options.windows ? "win32" : "linux" },
+    app: { isPackaged: options.packaged === true },
+    desktopSqlite: null,
     settingsStore: { read: () => text },
     schemaModule,
     fs: {
       promises: { readdir: async () => [] },
     },
+    scanNetworkSource: createRequire(import.meta.url)("../../electron/network-access.cjs").scanNetworkSource,
     realFolder: createRealFolder({ realpath: options.realpath ?? ((p: string) => p) }),
     randomUUID: crypto.randomUUID,
     handleAppMessage: (name: string, fn: NativeHandler) => (handlers[name] = fn),
@@ -108,7 +114,7 @@ function nativeHandlers(
       diagnostic: { code },
     }),
     openSourceFolder: async (s: Source, read: (p: string) => Promise<Record<string, unknown>>) => {
-      options.login?.();
+      options.login?.(s);
       return { ok: true, ...(await read(s.path)) };
     },
     localRefresh: { observe() {}, dispose() {} },
@@ -124,6 +130,68 @@ function nativeHandlers(
     event: { sender: {}, senderFrame: {} },
   };
 }
+it.each(["ctqa:prepareNetworkFolder", "ctqa:startFolderScan"])(
+  "%s keeps the installation's account for an exact portable binding without copying it to disk",
+  async (action) => {
+    const cfg = normalizeConfig(pair("\\\\synthetic\\qa\\reports", "/synthetic/other"));
+    const saved = cfg.sources[0]!;
+    saved.kind = "network";
+    const login = vi.fn(),
+      realpath = vi.fn((path: string) => path);
+    const h = nativeHandlers(cfg, { windows: true, packaged: true, login, realpath });
+    const request = { ...saved, user: "LAB\\fixture", password: "synthetic-only" };
+    await expect(
+      h.handlers[action]!(h.event, { ...request, path: "\\\\different\\qa" }),
+    ).rejects.toThrow(/changed/);
+    await expect(
+      h.handlers[action]!(h.event, { ...request, bindingRevision: 999 }),
+    ).rejects.toThrow(/changed/);
+    await expect(h.handlers[action]!(h.event, { ...request, name: "other" })).rejects.toThrow(
+      /changed/,
+    );
+    expect(login).not.toHaveBeenCalled();
+    expect((await h.handlers[action]!(h.event, request)).ok).toBe(true);
+    expect(login).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ path: saved.path, user: request.user }),
+    );
+    expect(login.mock.calls[0]![0]).not.toHaveProperty("password");
+    expect(buildSettingsJson(cfg)).not.toContain("fixture");
+    if (action === "ctqa:prepareNetworkFolder") expect(realpath).not.toHaveBeenCalled();
+  },
+);
+it("does not replace an explicitly committed network account", async () => {
+  const cfg = normalizeConfig(pair("\\\\synthetic\\qa", "/synthetic/other"));
+  Object.assign(cfg.sources[0]!, { kind: "network", user: "LAB\\approved" });
+  const login = vi.fn();
+  const h = nativeHandlers(cfg, { windows: true, packaged: true, login });
+  await h.handlers["ctqa:startFolderScan"]!(h.event, { ...cfg.sources[0]!, user: "LAB\\other" });
+  expect(login).toHaveBeenCalledWith(expect.objectContaining({ user: "LAB\\approved" }));
+});
+it.each(["ctqa:startFolderScan", "ctqa:testFolder"])(
+  "%s authenticates before a Windows probe and catches aliases before opening the folder",
+  async (action) => {
+    const cfg = normalizeConfig(pair("\\\\synthetic\\qa", "\\\\synthetic\\other"));
+    cfg.sources[0]!.kind = "network";
+    const calls: string[] = [];
+    const native = nativeHandlers(cfg, {
+      windows: true,
+      login: () => calls.push("login"),
+      realpath: () => {
+        calls.push("probe");
+        return "J:\\same";
+      },
+      enumerate: async () => {
+        calls.push("enumerate");
+        return { total: 0, next: async () => ({ done: true }) };
+      },
+    });
+    await expect(native.handlers[action]!(native.event, cfg.sources[0]!)).rejects.toThrow(
+      /ownership/,
+    );
+    expect(calls[0]).toBe("login");
+    expect(calls).not.toContain("enumerate");
+  },
+);
 it("releases failed native startup lease after delayed enumeration and permits another scan", async () => {
   const c = normalizeConfig(pair("/synthetic/a", "/synthetic/b"));
   let finish!: () => void;

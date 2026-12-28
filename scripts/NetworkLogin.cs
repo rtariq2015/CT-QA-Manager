@@ -31,6 +31,9 @@ class NetworkLogin {
 
     // A drive letter, never a server or UNC path. No profile deletion or forced disconnect.
     internal class Drives {
+        public virtual string[] LogicalDrives() {
+            return Environment.GetLogicalDrives();
+        }
         public virtual string Remembered(string letter) {
             using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Network\" + letter.Substring(0,1))) {
                 if (key == null || !Same(key.GetValue("ProviderName") as string, "Microsoft Windows Network"))
@@ -80,17 +83,44 @@ class NetworkLogin {
             !(Same(root, folder) || folder.StartsWith(root + @"\", StringComparison.OrdinalIgnoreCase)) ||
             String.IsNullOrWhiteSpace(user)) return false;
         if (Same(drives.ConnectedUser(root), user)) return true;
-        for (char c = 'A'; c <= 'Z'; c++) {
-            string letter = c + ":", actual;
-            if (Same(drives.Remembered(letter), folder) &&
-                drives.State(letter, out actual) == 0 && Same(actual, folder) &&
-                Same(drives.ConnectedUser(letter), user) &&
-                drives.State(letter, out actual) == 0 && Same(actual, folder)) return true;
+        // A script can map a drive just for this Windows session. A live
+        // mapping may therefore have no saved profile at all. Only query the
+        // account after Windows confirms the exact share and folder boundary.
+        foreach (string drive in drives.LogicalDrives()) {
+            if (drive.Length != 3 || drive[1] != ':' || drive[2] != '\\') continue;
+            string letter = drive.Substring(0, 2), actual, checkedAgain;
+            if (drives.State(letter, out actual) != 0 || !ValidShare(actual) ||
+                !(Same(actual, folder) || folder.StartsWith(actual + @"\", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            string saved = drives.Remembered(letter);
+            if (saved != null && !Same(saved, actual)) continue;
+            if (Same(drives.ConnectedUser(letter), user) &&
+                drives.State(letter, out checkedAgain) == 0 && Same(checkedAgain, actual)) return true;
         }
         return false;
     }
 
     const int Unavailable = 1201;
+    // Read only. A live, non-persistent script mapping may have no profile.
+    // For an offline letter require a stable remembered SMB mapping. Reject
+    // mismatched, unassigned, inaccessible and changed targets.
+    internal static string Lookup(Drives drives, string drive) {
+        if (drive == null || drive.Length != 2 || drive[1] != ':' ||
+            Char.ToUpperInvariant(drive[0]) < 'A' || Char.ToUpperInvariant(drive[0]) > 'Z') return null;
+        string first = null;
+        for (int i = 0; i < 2; i++) {
+            string path;
+            int code = drives.State(drive, out path);
+            string saved = drives.Remembered(drive);
+            if (code == Unavailable && String.IsNullOrEmpty(path)) path = saved;
+            if ((code != 0 && code != Unavailable) || !ValidShare(path) ||
+                ((code == Unavailable || saved != null) && !Same(path, saved)) ||
+                (i > 0 && !Same(path, first))) return null;
+            first = path;
+        }
+        return first;
+    }
+
     static bool Stale(Drives drives, string drive, string remote, bool requireTarget) {
         string target;
         return drives.State(drive, out target) == Unavailable &&
@@ -145,6 +175,12 @@ class NetworkLogin {
 
     static int Main(string[] args) {
         try {
+            if (args.Length == 1 && args[0] == "--lookup") {
+                string path = Lookup(new Drives(), Field());
+                if (path == null) return 2250;
+                Console.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(path)));
+                return 0;
+            }
             string root = Field(), user = Field(), password = Field();
             // Empty root is reserved for an offline packaging check. Never request a share.
             if (root == "" && user == "fixture" && password == "synthetic") {

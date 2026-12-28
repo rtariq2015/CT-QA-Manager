@@ -44,7 +44,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { QA_ALERTS, reportAlert } from "@/lib/qa-report-status";
+import { QA_ALERTS, reportAlert, strongestPrintedStatus } from "@/lib/qa-report-status";
 import { monthFilter, scannerFilter } from "@/lib/qa-route-filters";
 
 const REVIEW_LANES = ["exceptions", "filing", "failed"] as const;
@@ -681,7 +681,7 @@ function Review() {
               <p
                 className={cn(
                   "text-sm font-semibold",
-                  current.printedStatus === "NOT OK" && "text-destructive",
+                  strongestPrintedStatus(current) === "NOT OK" && "text-destructive",
                 )}
               >
                 {reviewReason(current) ?? "Check this report"}
@@ -804,7 +804,7 @@ function Review() {
             key={current.id}
             report={current}
             initialView={
-              current.printedStatus === "Aborted" ||
+              strongestPrintedStatus(current) === "Aborted" ||
               current.printedStatus === "Not available" ||
               !current.printedStatus
                 ? "pdf"

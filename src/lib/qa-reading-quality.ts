@@ -1,19 +1,24 @@
-import { METRICS, isOutOfLimit, type MetricId, type Report } from "./qa-data";
-import { isReferenceTest, normalizeTestLabel } from "./qa-parser-validation";
+import { METRICS, isOutOfLimit, type Measurement, type MetricId, type Report } from "./qa-data";
+import {
+  XCITE_TABLE_LAYOUT_NOTE,
+  isReferenceTest,
+  normalizeTestLabel,
+  monthlyTestNames,
+} from "./qa-parser-validation";
 
 // Only explicit summary names can establish a match. Water and air may also
 // occur in contrast tables, so neither can establish a homogeneity match.
 const tests: [RegExp, MetricId[]][] = [
   [/^noise$/i, ["noise"]],
   [/^homogeneity(?:\s*\/\s*water)?$/i, ["homogeneity"]],
-  [/^light\s*marker$/i, ["lightmarker"]],
-  [/^external light(?:\s*marker|m\.)$/i, ["externalmarker"]],
-  [/^(?:sagittal\/coronal|sag\.\/cor\.) light(?:\s*marker|m\.)$/i, ["sagcor"]],
-  [/^topogram (?:position(?:ing)?|pos\.)$/i, ["topogram"]],
-  [/^table position(?:ing)?$/i, ["table"]],
-  [/^slice(?: thickness)?$/i, ["slice"]],
-  [/^mtf(?: \(spatial resolution\))?$/i, ["mtf50", "mtf10"]],
-  [/^contrast(?: scale)?$/i, ["contrast"]],
+  [monthlyTestNames.lightmarker, ["lightmarker"]],
+  [monthlyTestNames.externalmarker, ["externalmarker"]],
+  [monthlyTestNames.sagcor, ["sagcor"]],
+  [monthlyTestNames.topogram, ["topogram"]],
+  [monthlyTestNames.table, ["table"]],
+  [monthlyTestNames.slice, ["slice"]],
+  [monthlyTestNames.mtf50, ["mtf50", "mtf10"]],
+  [monthlyTestNames.contrast, ["contrast"]],
 ];
 
 export const qualityLabels = {
@@ -38,6 +43,87 @@ export const qualityLabels = {
     help: "No usable summary or readings. Open the original PDF for review.",
   },
 } as const;
+
+function comparable(m: Measurement) {
+  return (
+    m.limitSource === "printed" &&
+    METRICS.some((info) => info.id === m.metric && info.unit === m.unit) &&
+    [m.value, m.lower, m.upper].every(Number.isFinite) &&
+    m.lower <= m.upper
+  );
+}
+
+// These columns are emitted together by the VB and VA40 readers. A different
+// slice, tube or mode cannot provide a missing member of the same row.
+const columns: Partial<Record<MetricId, string[]>> = {
+  mtf50: ["mtf50", "mtf10"],
+  contrast: ["water", "air", "contrast"],
+  sagcor: ["Sagittal", "Coronal"],
+  table: ["Continuous", "Stepwise"],
+  homogeneity: ["3 o'clock", "6 o'clock", "9 o'clock", "12 o'clock"],
+};
+function measurementRow(m: Measurement, acrossPages = false) {
+  const parts = m.context.split(" · ");
+  const index = parts.findIndex((part) => columns[m.metric]?.includes(part));
+  const member = index < 0 ? m.metric : parts.splice(index, 1)[0]!;
+  const key = JSON.stringify([
+    acrossPages ? null : m.page,
+    m.tube,
+    m.slice,
+    m.kv,
+    m.kernel,
+    m.mode,
+    m.referenceDate,
+    parts,
+  ]);
+  return { member, key };
+}
+// VB repeats the centre water result in a second table. Keep both source
+// pages, but only count the identical printed centre once for cross-checks.
+function waterKey(m: Measurement) {
+  return JSON.stringify([
+    measurementRow(m, true).key,
+    m.referenceTest,
+    m.value,
+    m.unit,
+    m.lower,
+    m.upper,
+    m.baseline,
+    m.limitSource,
+  ]);
+}
+
+function completeColumns(primary: MetricId, readings: Measurement[], name: string, report: Report) {
+  const jointWater = primary === "homogeneity" && /\/\s*water$/i.test(name);
+  const required = jointWater ? [...columns.homogeneity!, "water"] : columns[primary];
+  if (!required) return true;
+  // Only the VA40 position reader checks that the slice heading continues
+  // across pages and that the five printed positions are unique.
+  const continued =
+    primary === "homogeneity" &&
+    !jointWater &&
+    report.scanner === "xcite" &&
+    !report.extractionIncomplete &&
+    report.extractionNotes?.includes(XCITE_TABLE_LAYOUT_NOTE);
+  const groups = new Map<string, { members: Set<string>; first: number; last: number }>();
+  for (const m of readings) {
+    if (primary === "homogeneity" && !jointWater && m.metric === "water") continue;
+    const { member, key } = measurementRow(
+      m,
+      continued && m.slice !== undefined && m.baseline !== null,
+    );
+    if (!required.includes(member)) return false;
+    const group = groups.get(key) ?? { members: new Set<string>(), first: m.page, last: m.page };
+    group.first = Math.min(group.first, m.page);
+    group.last = Math.max(group.last, m.page);
+    if (group.members.has(member) || group.last - group.first > 1) return false;
+    group.members.add(member);
+    groups.set(key, group);
+  }
+  return [...groups.values()].every((group) =>
+    required.every((member) => group.members.has(member)),
+  );
+}
 
 export function readingQuality(report: Report) {
   const sections = report.printedSections ?? [];
@@ -73,27 +159,105 @@ export function readingQuality(report: Report) {
   if (!expected || !report.printedStatus || report.printedStatus === "Not available")
     issues.add("No complete printed summary to compare.");
   if (report.extractionIncomplete) issues.add("The reader found incomplete data or limits.");
-  for (const { section, name, metrics, ref } of rows) {
+  const auxiliary = new Map<(typeof rows)[number], Measurement[]>();
+  const primaryRows = new Map<(typeof rows)[number], Set<string>>();
+  for (const row of rows) {
+    if (!row.metrics?.some((metric) => metric === "contrast" || metric === "homogeneity")) continue;
+    primaryRows.set(
+      row,
+      new Set(
+        readings
+          .filter((m) => row.metrics?.includes(m.metric) && row.ref === m.referenceTest)
+          .map((m) => measurementRow(m).key),
+      ),
+    );
+  }
+  const centers = new Set<string>();
+  const detachedWater: Measurement[] = [];
+  const primaryAcrossPages = new Map<(typeof rows)[number], Set<string>>();
+  if (
+    report.scanner === "xcite" &&
+    !report.extractionIncomplete &&
+    report.extractionNotes?.includes(XCITE_TABLE_LAYOUT_NOTE)
+  ) {
+    for (const row of primaryRows.keys()) {
+      primaryAcrossPages.set(
+        row,
+        new Set(
+          readings
+            .filter((m) => row.metrics?.includes(m.metric) && row.ref === m.referenceTest)
+            .map((m) => measurementRow(m, true).key),
+        ),
+      );
+    }
+  }
+  for (const m of readings) {
+    if (m.metric !== "water" && m.metric !== "air") continue;
+    const owners = rows.filter(
+      (row) =>
+        row.ref === m.referenceTest &&
+        (row.metrics?.includes("contrast") ||
+          (m.metric === "water" && row.metrics?.includes("homogeneity"))),
+    );
+    const key = measurementRow(m).key;
+    let candidates = owners.filter((row) => primaryRows.get(row)?.has(key));
+    if (
+      m.metric === "water" &&
+      candidates.length === 0 &&
+      comparable(m) &&
+      m.slice !== undefined &&
+      m.mode &&
+      m.kv &&
+      m.tube
+    ) {
+      // VA40 deduplicates repeated centre results during import. A printed
+      // reference value belongs to a water table only if the entire acquisition
+      // matches one homogeneity summary and no other possible test.
+      if (primaryAcrossPages.size && Number.isFinite(m.baseline)) {
+        const across = measurementRow(m, true).key;
+        const possible = owners.filter((row) => primaryAcrossPages.get(row)?.has(across));
+        if (possible.length === 1 && possible[0]?.metrics?.includes("homogeneity"))
+          candidates = possible;
+      }
+      if (!candidates.length && owners.some((row) => row.metrics?.includes("homogeneity"))) {
+        detachedWater.push(m);
+        continue;
+      }
+    }
+    if (candidates.length === 0 && owners.length === 1) candidates = owners;
+    if (candidates.length !== 1) continue;
+    const owner = candidates[0]!;
+    if (
+      m.metric === "water" &&
+      owner.metrics?.includes("homogeneity") &&
+      primaryRows.get(owner)?.has(key) &&
+      comparable(m)
+    )
+      centers.add(waterKey(m));
+    const values = auxiliary.get(owner) ?? [];
+    values.push(m);
+    auxiliary.set(owner, values);
+  }
+  for (const m of detachedWater) {
+    if (centers.has(waterKey(m))) covered.add(m);
+  }
+  for (const current of rows) {
+    const { section, name, metrics, ref } = current;
     const title = name + " · p. " + section.page;
 
     if (!metrics) {
-      issues.add(title + " — summary only");
+      issues.add(title + " — printed " + section.status + " (summary only)");
       continue;
     }
 
     const related = readings.filter((m) => metrics.includes(m.metric) && m.referenceTest === ref);
-    const valid = related.filter(
-      (m) =>
-        m.limitSource === "printed" &&
-        METRICS.some((info) => info.id === m.metric && info.unit === m.unit) &&
-        [m.value, m.lower, m.upper].every(Number.isFinite) &&
-        m.lower <= m.upper,
-    );
-    for (const m of valid) covered.add(m);
-    const outside = valid.find(isOutOfLimit);
+    const valid = related.filter(comparable);
+    const linked = [...related, ...(auxiliary.get(current) ?? [])];
+    for (const m of linked) covered.add(m);
+    const outside = linked.find((m) => comparable(m) && isOutOfLimit(m));
     const sameTest = rows.filter((row) => row.ref === ref && row.metrics === metrics);
     if (sameTest.some((s) => s.section.status !== section.status)) {
-      issues.add(title + " — multiple printed results, check each run");
+      issues.add(title + " — printed " + section.status + ", check each run");
       continue;
     }
     if (section.status === "OK" && outside) {
@@ -103,7 +267,8 @@ export function readingQuality(report: Report) {
       issues.add(title + " — printed " + section.status);
     } else if (
       !metrics.every((metric) => valid.some((m) => m.metric === metric)) ||
-      related.length !== valid.length
+      !linked.every(comparable) ||
+      !completeColumns(metrics[0]!, linked, name, report)
     ) {
       issues.add(title + " — incomplete matching readings or limits");
     } else if (sameTest.length > 1) {
@@ -111,31 +276,14 @@ export function readingQuality(report: Report) {
     } else {
       matched++;
       matches.push(
-        title + " — readings on p. " + [...new Set(valid.map((m) => m.page))].join(", "),
+        title + " — readings on p. " + [...new Set(linked.map((m) => m.page))].join(", "),
       );
     }
   }
   for (const m of readings) {
     if (covered.has(m)) continue;
-    // Water can be printed under either contrast or homogeneity. Only
-    // associate an auxiliary value when exactly one section can own it.
-    if (
-      (m.metric === "water" || m.metric === "air") &&
-      m.limitSource === "printed" &&
-      METRICS.some((info) => info.id === m.metric && info.unit === m.unit) &&
-      [m.value, m.lower, m.upper].every(Number.isFinite) &&
-      m.lower <= m.upper
-    ) {
-      const candidates = rows.filter(
-        (row) =>
-          row.ref === m.referenceTest &&
-          (row.metrics?.includes("contrast") ||
-            (m.metric === "water" && row.metrics?.includes("homogeneity"))),
-      );
-      if (candidates.length === 1 && !isOutOfLimit(m)) continue;
-    }
-    issues.add("Some readings could not be linked to a single printed test.");
-    if (isOutOfLimit(m) && report.printedStatus === "OK" && m.limitSource === "printed") {
+    issues.add("Reading on p. " + m.page + " could not be linked to a single printed test.");
+    if (comparable(m) && isOutOfLimit(m) && report.printedStatus === "OK") {
       conflict = true;
       issues.add("Printed OK, outside printed limits on p. " + m.page);
     }
@@ -159,5 +307,10 @@ export function readingQuality(report: Report) {
     total: sections.length,
     matches,
     conflict,
+    adverse:
+      hasFailure ||
+      hasAbort ||
+      report.printedStatus === "NOT OK" ||
+      report.printedStatus === "Aborted",
   };
 }
